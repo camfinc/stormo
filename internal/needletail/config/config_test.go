@@ -214,7 +214,12 @@ func TestLoadWebSearch(t *testing.T) {
 	if c, err := Load(dir, env(nil)); err != nil || c.Web.Search.Provider != "tavily" || c.Web.Search.MaxResults != 3 {
 		t.Fatalf("%v %+v", err, c)
 	}
-	for _, bad := range []string{"web: {search: {provider: bing}}\n", "web: {search: {provider: brave, max_results: 50}}\n"} {
+	_ = os.WriteFile(filepath.Join(dir, File), []byte(base+"web: {trusted_hosts: [docs.example.org]}\n"), 0o644)
+	if c, err := Load(dir, env(nil)); err != nil || c.Web.Search != nil || len(c.Web.TrustedHosts) != 1 {
+		t.Fatalf("trusted hosts alone: %v %+v", err, c)
+	}
+	for _, bad := range []string{"web: {search: {provider: bing}}\n", "web: {search: {provider: brave, max_results: 50}}\n",
+		"web: {trusted_hosts: [\"*.example.org\"]}\n", "web: {trusted_hosts: [\"https://example.org\"]}\n"} {
 		_ = os.WriteFile(filepath.Join(dir, File), []byte(base+bad), 0o644)
 		if _, err := Load(dir, env(nil)); err == nil {
 			t.Errorf("%q accepted", bad)

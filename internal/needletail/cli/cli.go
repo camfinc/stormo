@@ -308,7 +308,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	// …and file_share hands one to another agent through the shared space (never a marked one)
 	agent.Tools.Add(files.ShareTool())
 	// the public web (§4.5): a page's readable text; what it says marks the run (§7)
-	agent.Tools.Add(web.ExtractTool(&web.Fetcher{CoreURLs: coreURLs(cfg)}, slack.Neutralise))
+	agent.Tools.Add(web.ExtractTool(&web.Fetcher{CoreURLs: coreURLs(cfg)}, slack.Neutralise, trustedHosts(cfg)))
 	if s := startSearch(cfg, sec, os.Getenv, logf); s != nil {
 		agent.Tools.Add(web.SearchTool(s, slack.Neutralise))
 	}
@@ -539,6 +539,15 @@ func coreURLs(cfg *config.Config) []string {
 		out = append(out, cfg.Core.MCPURL, cfg.Core.IngestURL)
 	}
 	return out
+}
+
+// trustedHosts are the documentation sites whose pages web_extract reads without marking the run
+// (web.trusted_hosts; none unless the owner lists them).
+func trustedHosts(cfg *config.Config) []string {
+	if cfg.Web == nil {
+		return nil
+	}
+	return cfg.Web.TrustedHosts
 }
 
 // luauGroup is the registry group of the Luau tools (found again every turn).

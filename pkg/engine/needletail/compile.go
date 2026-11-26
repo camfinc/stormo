@@ -376,6 +376,13 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 	if l := c.Limits.BackgroundLifetime; l < 0 || l > maxBackgroundLifetime {
 		return nil, fmt.Errorf("%s: limits.background_lifetime %d must be seconds, 1 to %d (0 or unset: the runtime's 7200, 2 h)", ConfigFile, l, maxBackgroundLifetime)
 	}
+	if w := c.Web; w != nil {
+		for _, h := range w.TrustedHosts {
+			if !wire.ValidTrustedHost(h) {
+				return nil, fmt.Errorf("%s: web.trusted_hosts %q must be a lower-case host name (no scheme, port, path, wildcard or IP)", ConfigFile, h)
+			}
+		}
+	}
 	if w := c.Web; w != nil && w.Search != nil {
 		if wire.SearchKeyEnv(w.Search.Provider) == "" {
 			return nil, fmt.Errorf("%s: web.search.provider %q: brave or tavily", ConfigFile, w.Search.Provider)
@@ -451,7 +458,7 @@ func renderConfig(a *manifest.Agent, conn instance.Connection, target manifest.T
 	}
 	c.Approvals = ac.Approvals
 	c.Files, c.STT = ac.Files, ac.STT
-	if ac.Web != nil && ac.Web.Search != nil {
+	if ac.Web != nil && (ac.Web.Search != nil || len(ac.Web.TrustedHosts) > 0) {
 		c.Web = ac.Web
 	}
 	c.Schedules.Turns = ac.Schedules.Turns

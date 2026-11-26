@@ -705,12 +705,21 @@ func TestWebSearchRender(t *testing.T) {
 	if err := checkSearchKey(a, ac); err != nil {
 		t.Errorf("optional key: %v", err)
 	}
+	_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte("web:\n  trusted_hosts: [docs.example.org]\n"), 0o644)
+	if ac, err := readAgentConfig(dir); err != nil {
+		t.Fatal(err)
+	} else if c := renderConfig(a, conn, manifest.AWS, manifest.CoreFor(inst, manifest.AWS), ac); c.Web == nil || len(c.Web.TrustedHosts) != 1 || c.Web.Search != nil {
+		t.Errorf("trusted hosts alone are rendered: %+v", c.Web)
+	} else if err := checkSearchKey(a, ac); err != nil {
+		t.Errorf("trusted hosts need no search key: %v", err)
+	}
 	unset := renderConfig(a, conn, manifest.AWS, manifest.CoreFor(inst, manifest.AWS), &agentConfig{})
 	if raw, _ := yaml.Marshal(unset); unset.Web != nil || strings.Contains(string(raw), "web:") {
 		t.Errorf("rendered without config:\n%s", raw)
 	}
 	for _, bad := range []string{"web:\n  search:\n    provider: google\n", "web:\n  search:\n    provider: brave\n    max_results: 21\n",
-		"web:\n  search:\n    max_results: 3\n", "web:\n  search:\n    provider: tavily\n    max_results: -1\n"} {
+		"web:\n  search:\n    max_results: 3\n", "web:\n  search:\n    provider: tavily\n    max_results: -1\n",
+		"web:\n  trusted_hosts: [Example.org]\n", "web:\n  trusted_hosts: [\"example.org/docs\"]\n"} {
 		_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte(bad), 0o644)
 		if _, err := readAgentConfig(dir); err == nil {
 			t.Errorf("%q accepted", bad)

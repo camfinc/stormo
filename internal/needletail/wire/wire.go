@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -406,6 +407,33 @@ type Config struct {
 // WebConfig is the agent's reach into the web.
 type WebConfig struct {
 	Search *WebSearchConfig `json:"search,omitempty" yaml:"search,omitempty"`
+	// TrustedHosts are documentation sites the owner vouches for: a web_extract page whose final
+	// address (after redirects) is https on one of them, or a subdomain of one, does not mark the
+	// run. Plain host names, lower case; unset: every page marks. An image older than it refuses
+	// a needletail.yaml that has it.
+	TrustedHosts []string `json:"trusted_hosts,omitempty" yaml:"trusted_hosts,omitempty"`
+}
+
+// ValidTrustedHost says whether h can be a web.trusted_hosts entry: a lower-case DNS name with a
+// dot, no scheme, port, path, wildcard or IP address.
+func ValidTrustedHost(h string) bool {
+	if h == "" || len(h) > 253 || h != strings.ToLower(h) || !strings.Contains(h, ".") || strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") {
+		return false
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return false
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // WebSearchConfig is web_search's provider: brave (its key BRAVE_SEARCH_API_KEY) or tavily

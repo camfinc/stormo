@@ -141,6 +141,13 @@ func Load(home string, getenv func(string) string) (*Config, error) {
 			return nil, fmt.Errorf("%s: tts.max_seconds %d must be 10 to 300", File, t.MaxSeconds)
 		}
 	}
+	if w := c.Web; w != nil {
+		for _, h := range w.TrustedHosts {
+			if !wire.ValidTrustedHost(h) {
+				return nil, fmt.Errorf("%s: web.trusted_hosts %q must be a lower-case host name (no scheme, port, path, wildcard or IP)", File, h)
+			}
+		}
+	}
 	if w := c.Web; w != nil && w.Search != nil {
 		if wire.SearchKeyEnv(w.Search.Provider) == "" {
 			return nil, fmt.Errorf("%s: web.search.provider %q is not one this runtime has (brave, tavily)", File, w.Search.Provider)
