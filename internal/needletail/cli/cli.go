@@ -305,6 +305,8 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	// people's uploads (§4.9, §6): the gateway keeps them, view_file looks at a conversation's own
 	files := &attach.Store{Home: cfg.Home, Retention: cfg.FileRetention(), Log: logf}
 	agent.Tools.Add(files.Tool(slack.Neutralise))
+	// …and file_share hands one to another agent through the shared space (never a marked one)
+	agent.Tools.Add(files.ShareTool())
 	// the public web (§4.5): a page's readable text; what it says marks the run (§7)
 	agent.Tools.Add(web.ExtractTool(&web.Fetcher{CoreURLs: coreURLs(cfg)}, slack.Neutralise))
 	if s := startSearch(cfg, sec, os.Getenv, logf); s != nil {

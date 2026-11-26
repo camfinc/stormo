@@ -13,6 +13,7 @@ import (
 
 	"github.com/camfinc/stormo/internal/needletail/api"
 	"github.com/camfinc/stormo/internal/needletail/approvals"
+	"github.com/camfinc/stormo/internal/needletail/attach"
 	"github.com/camfinc/stormo/internal/needletail/fsx"
 	"github.com/camfinc/stormo/internal/needletail/memory"
 	"github.com/camfinc/stormo/internal/needletail/messaging"
@@ -476,6 +477,13 @@ func (rt *runtime) describeCall(env *tools.Env, tool string, raw json.RawMessage
 			}
 			card.Payload = sched.UnifiedDiff(old, strings.Replace(old, str("old_string"), str("new_string"), n))
 		}
+	case tool == attach.ShareTool:
+		where := str("path")
+		if to := str("to"); to != "" {
+			where = "/shared/group/" + attach.Handoffs + "/" + to + "/"
+		}
+		card.Title = "put a file sent in this conversation in the shared space (" + where + ")"
+		card.Target = where
 	case tool == "skill_manage":
 		card.Title = fmt.Sprintf("%s the skill %s", orDefault(str("action"), "change"), str("name"))
 		card.Target = "skills/" + str("name")

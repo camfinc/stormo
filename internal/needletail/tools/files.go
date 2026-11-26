@@ -240,6 +240,44 @@ func writeFile(env *Env, real string, body []byte, mode os.FileMode) error {
 	return f.Close()
 }
 
+// WriteShared writes body to p, a file in the agent's shared space (/shared/group or
+// /shared/<unit>, never its home), under write_file's rules: a tainted run's write there waits for
+// a person (under approvals.marked internal too: a shared file keeps no mark), and the core is told
+// of it as of a file tool's write (fs_note). An existing file is replaced only with overwrite. It
+// gives the path as the agent sees it. file_share uses it.
+func WriteShared(ctx context.Context, env *Env, p string, body []byte, overwrite bool) (string, error) {
+	if env == nil {
+		return "", errors.New("files are written only in an agent's conversation")
+	}
+	resolved, err := env.Sandbox.Resolve(p)
+	if err != nil {
+		return "", err
+	}
+	if !env.Sandbox.InShared(resolved) {
+		return "", fmt.Errorf("%s is not in your shared space (/shared/group or your unit's /shared/<unit>)", env.Sandbox.Display(resolved))
+	}
+	real, err := writable(ctx, env, p)
+	if err != nil {
+		return "", err
+	}
+	display := env.Sandbox.Display(real)
+	mode := os.FileMode(fsx.FilePerm)
+	if info, err := os.Lstat(real); err == nil {
+		if !overwrite {
+			return "", fmt.Errorf("%s exists: give another path or name, or overwrite: true to replace it", display)
+		}
+		mode = info.Mode().Perm()
+	}
+	if err := writeFile(env, real, body, mode); err != nil {
+		return "", err
+	}
+	noteShared(ctx, env, real)
+	if env.Touched != nil {
+		env.Touched(display) // the tool_done hook names it (its arguments may name only an agent)
+	}
+	return display, nil
+}
+
 // noteSkillRead counts a read of a skill's SKILL.md with read_file as a view of it (skill_view
 // is the tool for it, but a model may use either).
 func noteSkillRead(env *Env, real string) {
