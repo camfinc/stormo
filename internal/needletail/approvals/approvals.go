@@ -268,6 +268,12 @@ type Options struct {
 	// Note puts a request's outcome in its conversation as a row the next turn reads; an error
 	// (the conversation busy) leaves it for the turn's start (Notes).
 	Note func(r *Request, text string) error
+	// FirstPass screens a request before it is put to a person (approvals.first_pass): by is who
+	// approved it ("screen:<capability>") when the screen passed it, else "" and held says why it
+	// goes to a person ("" when it was not screened: not one it may approve). Never a denial.
+	FirstPass func(ctx context.Context, r *Request) (by, held string)
+	// Context runs what a first pass approved (the runtime's own, outside the asking turn).
+	Context context.Context
 	// Wake brings a decided request's outcome back to its conversation as a turn of its own, so
 	// the agent picks the work back up (its turn reads the outcome through Notes); true when one
 	// is under way. nil or false: the outcome is a row for the next turn (Note).
@@ -519,6 +525,22 @@ func (s *Service) Request(ctx context.Context, a Ask) (*Request, error) {
 	snap := r.copy()
 	s.mu.Unlock()
 	s.audit("requested", snap, "")
+	if s.o.FirstPass != nil {
+		by, held := s.o.FirstPass(ctx, snap)
+		if by != "" {
+			if out, ok := s.firstPassed(ctx, snap.ID, by); ok {
+				return out, nil
+			}
+			held = "its approval could not be kept"
+		}
+		if held != "" {
+			s.mu.Lock()
+			r.Why = clip(r.Why+"; the first pass held it for a person: "+held, 1500)
+			_ = s.save()
+			snap = r.copy()
+			s.mu.Unlock()
+		}
+	}
 
 	posted := []Posted{}
 	var last error
@@ -557,6 +579,43 @@ func (s *Service) Request(ctx context.Context, a Ask) (*Request, error) {
 	}
 	s.logf("%s: %s waits for a decision until %s (%s)", snap.ID, snap.Card.Title, snap.Expires.UTC().Format(time.RFC3339), snap.Hash[:12])
 	return snap, nil
+}
+
+// firstPassed runs a request a first pass approved (by "screen:<capability>"): recorded approved
+// before it runs, exactly the stored action, endorsed, never the conversation trusted. Its outcome
+// goes back to the call that asked (it waits for it): noted, no card, no notice, no outcome turn.
+// ok is false when it was not carried out (it could not be kept, or is no longer pending): it is
+// then put to a person.
+func (s *Service) firstPassed(ctx context.Context, id, by string) (*Request, bool) {
+	s.mu.Lock()
+	r := s.file.Requests[id]
+	if r == nil || !r.Pending() {
+		s.mu.Unlock()
+		return nil, false
+	}
+	r.Status, r.DecidedBy, r.DecidedAt, r.Noted, r.Trusted = StatusApproved, by, s.o.Now(), true, false
+	if err := s.save(); err != nil {
+		r.Status, r.DecidedBy, r.DecidedAt, r.Noted = StatusPending, "", time.Time{}, false
+		s.mu.Unlock()
+		s.logf("%s: the first pass's approval could not be kept: %v", id, err)
+		return nil, false
+	}
+	s.busy[id] = true
+	snap := r.copy()
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.busy, id)
+		s.mu.Unlock()
+	}()
+	s.audit(StatusApproved, snap, by)
+	run := s.o.Context
+	if run == nil {
+		run = context.WithoutCancel(ctx)
+	}
+	out := s.carryOut(run, snap)
+	s.logf("%s: %s approved by %s: %s", id, out.Card.Title, by, out.Status)
+	return out, true
 }
 
 // Budget classes: a request's daily budget (Options.PerDay each).

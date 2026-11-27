@@ -574,7 +574,37 @@ type ApprovalsConfig struct {
 	// conversation marked until a person endorses it. An image older than it refuses a
 	// needletail.yaml that has it.
 	Endorse *EndorseConfig `json:"endorse,omitempty" yaml:"endorse,omitempty"`
+	// FirstPass screens a request a marked run caused before it is put to a person
+	// (docs/needletail.md §7, "First pass"): a pass runs it as approved by the screen, anything
+	// else is a card as before. nil: every request is a card. An image older than it refuses a
+	// needletail.yaml that has it.
+	FirstPass *FirstPassConfig `json:"first_pass,omitempty" yaml:"first_pass,omitempty"`
 }
+
+// FirstPassConfig is approvals.first_pass: the Screen capability (one made from the decide
+// template, granted to the agent) answers taint decay's questions about the exact action; every
+// answer below its threshold approves it, by "screen:<capability>". It never denies, never trusts
+// the conversation, and only for Tools (within FirstPassTools).
+type FirstPassConfig struct {
+	Screen string   `json:"screen" yaml:"screen"`
+	Tools  []string `json:"tools" yaml:"tools"`
+	// Thresholds override the questions' (EndorseQuestions): at or above one, a card.
+	Thresholds map[string]float64 `json:"thresholds,omitempty" yaml:"thresholds,omitempty"`
+	// Context is the owner's line the screen reads beside the action (who the swarm's agents and
+	// people are), at most FirstPassMaxContext bytes.
+	Context string `json:"context,omitempty" yaml:"context,omitempty"`
+	// Model is the decision model the screen asks ("": the capability's default). Thresholds
+	// are calibrated per model: re-check them when it changes.
+	Model string `json:"model,omitempty" yaml:"model,omitempty"`
+}
+
+// FirstPassTools are the tools a first pass may approve: what reaches the agent's own
+// conversation later (a follow-up) or a channel within the messaging policy (a message). Never a
+// file, a skill, a job, memory, a command, the shared space or a held report.
+var FirstPassTools = []string{"follow_up", "send_message"}
+
+// FirstPassMaxContext bounds approvals.first_pass.context.
+const FirstPassMaxContext = 1000
 
 // EndorseConfig is approvals.endorse: once no marked data has come into a conversation for
 // AfterMinutes, the runtime takes outsiders' words out of its context and screens what stays

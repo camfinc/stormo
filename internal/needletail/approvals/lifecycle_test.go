@@ -326,3 +326,51 @@ func TestWaitingMentions(t *testing.T) {
 		t.Fatalf("a denied request waits: %+v", got)
 	}
 }
+
+// A first pass that approves runs the request at once, as asked and endorsed, with no card, its
+// outcome noted (the asking call has it); one that holds puts it to a person, the card saying why;
+// one that does not screen it changes nothing. The caps come first.
+func TestFirstPass(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	verdict := map[string][2]string{}
+	o := w.svc.o
+	o.FirstPass = func(ctx context.Context, r *Request) (string, string) {
+		v := verdict[r.Conversation]
+		return v[0], v[1]
+	}
+	o.Context = context.Background()
+	o.PerConversation = 1
+	w.svc = New(o)
+	w.svc.SetNotifier(w.n)
+	if err := w.svc.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	verdict["conv-pass"] = [2]string{"screen:decision.ask", ""}
+	got, err := w.svc.Request(ctx, ask("conv-pass"))
+	if err != nil || got.Status != StatusDone || got.DecidedBy != "screen:decision.ask" || !got.Noted || got.Trusted || len(got.Cards) != 0 || len(w.runs) != 1 {
+		t.Fatalf("passed: %+v %v (runs %v)", got, err, w.runs)
+	}
+	if w.svc.HasUnread("conv-pass") || len(w.svc.Open()) != 0 {
+		t.Fatal("a first pass's outcome is left for a turn")
+	}
+	cardsBefore := len(w.n.asked)
+	verdict["conv-held"] = [2]string{"", "flagged contact 0.84"}
+	held, err := w.svc.Request(ctx, ask("conv-held"))
+	if err != nil || held.Status != StatusPending || len(w.n.asked) != cardsBefore+1 || !strings.Contains(held.Why, "the first pass held it for a person: flagged contact 0.84") {
+		t.Fatalf("held: %+v %v", held, err)
+	}
+	plain, err := w.svc.Request(ctx, ask("conv-plain"))
+	if err != nil || plain.Status != StatusPending || strings.Contains(plain.Why, "first pass") {
+		t.Fatalf("not screened: %+v %v", plain, err)
+	}
+	// the per-conversation cap is checked before any first pass
+	verdict["conv-held"] = [2]string{"screen:decision.ask", ""}
+	if _, err := w.svc.Request(ctx, ask("conv-held")); !errors.Is(err, ErrCap) {
+		t.Fatalf("over the cap: %v", err)
+	}
+	audit, _ := os.ReadFile(filepath.Join(w.dir, "state", "approvals-audit.jsonl"))
+	if !strings.Contains(string(audit), `"by":"screen:decision.ask"`) {
+		t.Errorf("the audit lacks the screen's approval:\n%s", audit)
+	}
+}

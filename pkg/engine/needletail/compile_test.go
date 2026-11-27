@@ -446,6 +446,11 @@ func TestApprovalsRender(t *testing.T) {
 	if strings.Contains(string(raw), "approvals") || strings.Contains(string(raw), "relay_bots") {
 		t.Errorf("rendered without config:\n%s", raw)
 	}
+	// a first pass for the tools it may approve
+	_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte("approvals:\n  first_pass: {screen: decision.ask, tools: [follow_up, send_message], thresholds: {settings: 0.85}, model: typesafe/jev-1.14}\n"), 0o644)
+	if _, err := readAgentConfig(dir); err != nil {
+		t.Errorf("a first pass refused: %v", err)
+	}
 	// two weeks is the longest wait
 	_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte("approvals:\n  timeout: 1209600\n"), 0o644)
 	if _, err := readAgentConfig(dir); err != nil {
@@ -453,7 +458,9 @@ func TestApprovalsRender(t *testing.T) {
 	}
 	for _, bad := range []string{"approvals:\n  approvers: [owner]\n", "approvals:\n  approvers: [B0BOT00001]\n", "approvals:\n  timeout: 10\n", "approvals:\n  timeout: 1209601\n",
 		"approvals:\n  per_day: 1000\n", "approvals:\n  delivery_expiry_days: 60\n", "approvals:\n  commands: [{pattern: '('}]\n",
-		"approvals:\n  unknown: 1\n", "approvals:\n  marked: open\n", "slack:\n  relay_bots: [formbot]\n"} {
+		"approvals:\n  unknown: 1\n", "approvals:\n  marked: open\n", "approvals:\n  first_pass: {screen: decision.ask}\n", "approvals:\n  first_pass: {tools: [follow_up]}\n",
+		"approvals:\n  first_pass: {screen: decision.ask, tools: [skill_manage]}\n", "approvals:\n  first_pass: {screen: decision.ask, tools: [follow_up], thresholds: {tone: 0.5}}\n",
+		"approvals:\n  first_pass: {screen: decision.ask, tools: [follow_up], thresholds: {settings: 1}}\n", "slack:\n  relay_bots: [formbot]\n"} {
 		_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte(bad), 0o644)
 		if _, err := readAgentConfig(dir); err == nil {
 			t.Errorf("%q accepted", bad)
@@ -749,5 +756,34 @@ func TestScheduleProvidersRender(t *testing.T) {
 	a.Schedules = append(a.Schedules, manifest.Schedule{ID: "bad", Provider: "nowhere"})
 	if _, err := scheduleProviders(a, inst); err == nil {
 		t.Error("an unknown provider rendered")
+	}
+}
+
+// approvals.first_pass reaches needletail.yaml, and its screen must be a capability the agent is
+// granted.
+func TestFirstPassRender(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "engine", "needletail"), 0o755)
+	inst, a := atlas(t)
+	conn, _ := inst.Connection(a.Engine.Provider)
+	body := "approvals:\n  first_pass: {screen: decision.ask, tools: [follow_up], thresholds: {settings: 0.85}, context: 'The agents are atlas and nova.', model: typesafe/jev-1.14}\n"
+	_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte(body), 0o644)
+	ac, err := readAgentConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := yaml.Marshal(renderConfig(a, conn, manifest.AWS, manifest.CoreFor(inst, manifest.AWS), ac))
+	for _, want := range []string{"first_pass:", "screen: decision.ask", "- follow_up", "settings: 0.85", "The agents are atlas and nova.", "model: typesafe/jev-1.14"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("needletail.yaml lacks %q:\n%s", want, raw)
+		}
+	}
+	if err := checkFirstPass(a, ac); err == nil || !strings.Contains(err.Error(), "not a capability the agent is granted") {
+		t.Errorf("an ungranted screen: %v", err)
+	}
+	granted := *a
+	granted.Capabilities = append([]string{"decision.ask"}, a.Capabilities...)
+	if err := checkFirstPass(&granted, ac); err != nil {
+		t.Error(err)
 	}
 }

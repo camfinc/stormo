@@ -143,6 +143,10 @@ func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *pla
 		o.Timeout = time.Duration(c.Timeout) * time.Second
 		o.DeliveryExpiry = time.Duration(c.DeliveryExpiryDays) * 24 * time.Hour
 		o.PerConversation, o.PerDay = c.PerConversation, c.PerDay
+		if f := c.FirstPass; f != nil && strings.TrimSpace(f.Screen) != "" {
+			o.FirstPass, o.Context = rt.firstPass(f), ctx
+			rt.logf(fmt.Sprintf("approvals: a first pass by %s screens %s before a person is asked", f.Screen, firstPassTools(f)))
+		}
 	}
 	svc := approvals.New(o)
 	if plat != nil && (plat.slack != nil || plat.telegram != nil) {
@@ -284,6 +288,15 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 		Outcome: messaging.ApprovalOutcome(ctx)})
 	if err != nil {
 		return nil, fmt.Errorf("%v; it was not put to a person: %v", need, err)
+	}
+	switch req.Status {
+	case approvals.StatusDone:
+		// the first pass approved it: it ran now, exactly as asked
+		return map[string]any{"status": "done", "approved_by": req.DecidedBy, "approval_id": req.ID,
+			"note":   "A first pass (" + strings.TrimPrefix(req.DecidedBy, "screen:") + ") found nothing in it to hold for a person, so the runtime ran it as asked; the conversation stays as marked as it was.",
+			"result": req.Result}, nil
+	case approvals.StatusFailed:
+		return nil, fmt.Errorf("a first pass approved it, but running it failed: %s", req.Result)
 	}
 	local := req.Expires
 	if rt.cfg.Location != nil {

@@ -277,6 +277,12 @@ func Judged(rows []wire.Message, endorsed, evicted int) (people []string, judge 
 
 // input is the screen job's input: the questions and the judged text in parts, each a state.
 func (d *Decay) input(people []string, judge []Item) (json.RawMessage, int) {
+	return Input(people, judge)
+}
+
+// Input is the decide template's input for judge (the texts to judge, in parts of at most 24 KB)
+// with people (context) beside each part: Questions, and the number of parts.
+func Input(people []string, judge []Item) (json.RawMessage, int) {
 	qs := map[string]any{}
 	for _, q := range Questions {
 		qs[q.Name] = map[string]any{"type": "noul", "instructions": q.Instructions, "criteria": map[string]string{"true": q.True, "false": q.False}}
@@ -311,6 +317,13 @@ func (d *Decay) input(people []string, judge []Item) (json.RawMessage, int) {
 // why the conversation stays marked ("" for a pass). A part or an answer missing, refused or not
 // a probability holds it: no decision is never a pass.
 func (d *Decay) verdict(raw json.RawMessage, parts int) (map[string]float64, string) {
+	return Verdict(raw, parts, d.Cfg.Thresholds)
+}
+
+// Verdict reads a screen's output for parts states: each question's highest probability, and why
+// it holds ("" for a pass). A part or an answer missing, refused or not a probability holds: no
+// decision is never a pass. thresholds override the questions' own.
+func Verdict(raw json.RawMessage, parts int, thresholds map[string]float64) (map[string]float64, string) {
 	var o struct {
 		Results map[string]struct {
 			Answers map[string]struct {
@@ -341,7 +354,7 @@ func (d *Decay) verdict(raw json.RawMessage, parts int) (map[string]float64, str
 		}
 	}
 	for _, q := range Questions {
-		if scores[q.Name] >= d.threshold(q) {
+		if scores[q.Name] >= q.at(thresholds) {
 			flagged = append(flagged, fmt.Sprintf("%s %.2f", q.Name, scores[q.Name]))
 		}
 	}
@@ -352,8 +365,9 @@ func (d *Decay) verdict(raw json.RawMessage, parts int) (map[string]float64, str
 	return scores, ""
 }
 
-func (d *Decay) threshold(q Question) float64 {
-	if t, ok := d.Cfg.Thresholds[q.Name]; ok {
+// at is q's threshold, unless thresholds override it.
+func (q Question) at(thresholds map[string]float64) float64 {
+	if t, ok := thresholds[q.Name]; ok {
 		return t
 	}
 	return q.Threshold
