@@ -211,3 +211,70 @@ func TestOpenApprovals(t *testing.T) {
 		t.Error("no service lists something")
 	}
 }
+
+// A decision brings its outcome back as a turn (Wake) once it is no longer being carried out (the
+// turn can read it); without a turn it is a row (Note). An outcome no turn read before a restart is
+// brought back at boot. An outcome turn may not ask again for a tool the owner denied or left
+// unanswered in the conversation; another tool, or any person's turn, still may.
+func TestOutcomeWake(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	var woke []string
+	var unreadAtWake []bool
+	notes := 0
+	wake := true
+	o := w.svc.o
+	o.Wake = func(conv string) bool {
+		woke = append(woke, conv)
+		unreadAtWake = append(unreadAtWake, w.svc.HasUnread(conv))
+		return wake
+	}
+	o.Note = func(r *Request, text string) error { notes++; return nil }
+	w.svc = New(o)
+	w.svc.SetNotifier(w.n)
+	if err := w.svc.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := w.svc.Request(ctx, ask("conv-a"))
+	if _, err := w.svc.Decide(ctx, Decision{ID: a.ID, Hash: a.Hash, By: "U0OWNER001", Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(woke) != 1 || woke[0] != "conv-a" || !unreadAtWake[0] || notes != 0 {
+		t.Fatalf("woke %v (unread %v), notes %d", woke, unreadAtWake, notes)
+	}
+	// no turn could start: the outcome is a row instead
+	wake = false
+	b, _ := w.svc.Request(ctx, ask("conv-b"))
+	if _, err := w.svc.Decide(ctx, Decision{ID: b.ID, Hash: b.Hash, By: "U0OWNER001"}); err != nil {
+		t.Fatal(err)
+	}
+	if notes != 1 || w.svc.HasUnread("conv-b") {
+		t.Fatalf("notes %d, unread %v", notes, w.svc.HasUnread("conv-b"))
+	}
+	// a restart: conv-a's outcome was never read, so it is brought back
+	woke = nil
+	wake = true
+	w.svc = New(o)
+	w.svc.SetNotifier(w.n)
+	if err := w.svc.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(woke) != 1 || woke[0] != "conv-a" {
+		t.Fatalf("boot woke %v", woke)
+	}
+	// conv-b's send was denied: its outcome turn may not ask for send_message again
+	again := ask("conv-b")
+	again.Outcome = true
+	if _, err := w.svc.Request(ctx, again); !errors.Is(err, ErrRepeat) {
+		t.Fatalf("a repeat from the outcome turn: %v", err)
+	}
+	other := ask("conv-b")
+	other.Outcome = true
+	other.Action.Tool = "write_file"
+	if _, err := w.svc.Request(ctx, other); err != nil {
+		t.Fatalf("another tool from the outcome turn: %v", err)
+	}
+	if _, err := w.svc.Request(ctx, ask("conv-b")); err != nil {
+		t.Fatalf("a person's turn asking again: %v", err)
+	}
+}

@@ -301,7 +301,7 @@ func (f *followUps) input(it followup.Item) string {
 	if it.Late {
 		late = "; it is late: you were not running at its time"
 	}
-	where := "your reply is posted in this conversation"
+	where := replyWhere(it.Origin.Source, it.Origin.Session)
 	if it.Target != followup.TargetOrigin {
 		where = "your reply is posted to " + it.Target
 	}

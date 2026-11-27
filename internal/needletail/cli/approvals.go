@@ -89,7 +89,7 @@ func riskyCommands(c *wire.ApprovalsConfig, logf func(string)) *approvals.Comman
 // was down denied), approved actions run by the runtime, outcomes noted in their conversations,
 // timeouts checked every approvalTick until ctx ends. The Slack gateway shows the cards (wired
 // once it runs).
-func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *platforms) *approvals.Service {
+func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *platforms, out *outcomes) *approvals.Service {
 	c := rt.cfg.Approvals
 	o := approvals.Options{StateDir: rt.cfg.StateDir(), TmpDir: rt.cfg.TmpDir(), Approvers: approvers(c, slackAllowedUsers(), rt.logf), Log: rt.logf,
 		Execute: map[string]approvals.Executor{approvals.KindTool: rt.runApproved, approvals.KindDelivery: rt.sched.DeliverApproved},
@@ -126,6 +126,7 @@ func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *pla
 			}
 			return rt.store.Sync(tip)
 		},
+		Wake: out.wake,
 		Hook: func(event string, r *approvals.Request) {
 			if h, ok := rt.agent.Observer.(interface {
 				Approval(event, session, id, status string)
@@ -253,7 +254,8 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 		trustAt = &approvals.TrustPoint{Session: p.Session, Marks: p.Marks, Epoch: p.Epoch}
 	}
 	req, err := svc.Request(ctx, approvals.Ask{Action: approvals.Action{Kind: approvals.KindTool, Tool: tool, Args: args, Filtered: need.Filtered, Bind: bind}, Conversation: root, Session: session,
-		Origin: origin, Card: card, Why: need.Why, Reason: messaging.ReasonOf(ctx), Taint: rt.store.Taint(root), Trust: need.Trust && tainted && trustAt != nil, TrustAt: trustAt})
+		Origin: origin, Card: card, Why: need.Why, Reason: messaging.ReasonOf(ctx), Taint: rt.store.Taint(root), Trust: need.Trust && tainted && trustAt != nil, TrustAt: trustAt,
+		Outcome: messaging.ApprovalOutcome(ctx)})
 	if err != nil {
 		return nil, fmt.Errorf("%v; it was not put to a person: %v", need, err)
 	}

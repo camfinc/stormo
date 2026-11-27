@@ -226,6 +226,7 @@ var (
 	ErrAuthor      = errors.New("you introduced this conversation's untrusted input, so you cannot approve its actions")
 	ErrTooLarge    = errors.New("the payload is too large to show whole on a card")
 	ErrExpired     = errors.New("this request is past its deadline: it was denied")
+	ErrRepeat      = errors.New("not asked again")
 )
 
 // MaxPayload is the most payload bytes a card shows (split over its blocks): a payload a person
@@ -265,6 +266,10 @@ type Options struct {
 	// Note puts a request's outcome in its conversation as a row the next turn reads; an error
 	// (the conversation busy) leaves it for the turn's start (Notes).
 	Note func(r *Request, text string) error
+	// Wake brings a decided request's outcome back to its conversation as a turn of its own, so
+	// the agent picks the work back up (its turn reads the outcome through Notes); true when one
+	// is under way. nil or false: the outcome is a row for the next turn (Note).
+	Wake func(conversation string) bool
 	// Hook is told requests and decisions (the core's approval_waiting / approval_answered).
 	Hook func(event string, r *Request)
 	Now  func() time.Time
@@ -450,6 +455,10 @@ type Ask struct {
 	Taint        []wire.Taint
 	Trust        bool
 	TrustAt      *TrustPoint
+	// Outcome: asked in a turn that brings back an earlier request's outcome (Options.Wake). Such
+	// a turn may ask for something new, never again for a tool this conversation's owner already
+	// denied or left unanswered: no card loop.
+	Outcome bool
 }
 
 // Request puts an action to the approvers: it is kept, its card posted to each approver's DM, and
@@ -481,6 +490,11 @@ func (s *Service) Request(ctx context.Context, a Ask) (*Request, error) {
 	for _, x := range s.file.Requests {
 		if x.Pending() && capKey(x) == key {
 			pending++
+		}
+		if a.Outcome && capKey(x) == key && x.Action.Kind == r.Action.Kind && x.Action.Tool == r.Action.Tool && (x.Status == StatusDenied || x.Status == StatusExpired) {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: the owner did not approve %s here (%s): it is not asked again from the outcome's turn; tell the person where it stands, and ask again only if a person asks you to",
+				ErrRepeat, r.Card.Title, x.Status)
 		}
 	}
 	if pending >= s.o.PerConversation {
@@ -703,16 +717,21 @@ func (s *Service) Decide(ctx context.Context, d Decision) (*Request, error) {
 	s.busy[r.ID] = true
 	snap := r.copy()
 	s.mu.Unlock()
+	done := false
 	defer func() {
 		s.mu.Lock()
 		delete(s.busy, snap.ID)
 		s.mu.Unlock()
+		if done {
+			s.bringBack(snap) // no longer busy: the outcome's turn can read it
+		}
 	}()
 	s.audit(snap.Status, snap, d.By)
 	if snap.Status == StatusApproved {
 		snap = s.carryOut(ctx, snap)
 	}
 	s.finish(ctx, snap)
+	done = true
 	return snap, nil
 }
 
@@ -780,18 +799,37 @@ func (s *Service) finish(ctx context.Context, r *Request) {
 		}
 		cancel()
 	}
-	if s.o.Note != nil && r.Conversation != "" {
-		if err := s.o.Note(r, NoteText(r)); err == nil {
-			s.mu.Lock()
-			if stored := s.file.Requests[r.ID]; stored != nil {
-				stored.Noted = true
-				_ = s.save()
-			}
-			s.mu.Unlock()
-		}
-	}
 	if s.o.Hook != nil {
 		s.o.Hook(wire.EventApprovalAnswered, r)
+	}
+	s.mu.Lock()
+	busy := s.busy[r.ID]
+	s.mu.Unlock()
+	if !busy {
+		s.bringBack(r) // a decision brings it back once it is no longer being carried out (Decide)
+	}
+}
+
+// bringBack brings a decided request's outcome back to its conversation: a turn of its own
+// (Options.Wake), else a row the next turn reads (Options.Note). Called once the request is no
+// longer busy, so the turn's Notes can take it.
+func (s *Service) bringBack(r *Request) {
+	if r.Conversation == "" {
+		return
+	}
+	if s.o.Wake != nil && s.o.Wake(r.Conversation) {
+		return
+	}
+	if s.o.Note == nil {
+		return
+	}
+	if err := s.o.Note(r, NoteText(r)); err == nil {
+		s.mu.Lock()
+		if stored := s.file.Requests[r.ID]; stored != nil {
+			stored.Noted = true
+			_ = s.save()
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -1053,7 +1091,37 @@ func (s *Service) Boot(ctx context.Context) error {
 		s.finish(ctx, r)
 	}
 	s.Expire(ctx)
+	// outcomes no turn read before the runtime stopped come back to their conversations
+	if s.o.Wake != nil {
+		for _, conv := range s.Unread() {
+			s.o.Wake(conv)
+		}
+	}
 	return nil
+}
+
+// Unread are the conversations with a decided request whose outcome no turn there has read yet.
+func (s *Service) Unread() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.load() != nil {
+		return nil
+	}
+	var out []string
+	for _, r := range s.sorted() {
+		if r.Conversation != "" && r.Final() && !r.Noted && !s.busy[r.ID] && !slices.Contains(out, r.Conversation) {
+			out = append(out, r.Conversation)
+		}
+	}
+	return out
+}
+
+// HasUnread is whether conversation has a decided request whose outcome no turn read yet.
+func (s *Service) HasUnread(conversation string) bool {
+	return slices.Contains(s.Unread(), conversation)
 }
 
 func (r *Request) copy() *Request {

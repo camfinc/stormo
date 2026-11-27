@@ -962,7 +962,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		defer func() { stopTicks(); <-decayDone }()
 	}
 	// approvals (docs/needletail.md §7): the cards go through the gateway, which takes their buttons
-	svc := startApprovals(ticks, rt, srv, plat)
+	out := newOutcomes(ticks, rt, srv, fu)
+	defer func() { stopTicks(); out.wait() }() // their waits end with the ticks; a running turn drained with the API's
+	svc := startApprovals(ticks, rt, srv, plat, out)
 	if svc != nil && gw != nil {
 		gw.SetDecider(svc)
 	}

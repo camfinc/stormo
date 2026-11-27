@@ -127,3 +127,14 @@ func WithScheduled(ctx context.Context) context.Context {
 
 // Scheduled is whether ctx is a scheduled run's.
 func Scheduled(ctx context.Context) bool { b, _ := ctx.Value(scheduledKey{}).(bool); return b }
+
+type outcomeKey struct{}
+
+// WithApprovalOutcome is ctx for a turn the runtime runs to bring an approval's outcome back to
+// its conversation: it may not ask again for what the owner denied or left unanswered there.
+func WithApprovalOutcome(ctx context.Context) context.Context {
+	return context.WithValue(ctx, outcomeKey{}, true)
+}
+
+// ApprovalOutcome is whether ctx is an approval outcome's turn.
+func ApprovalOutcome(ctx context.Context) bool { v, _ := ctx.Value(outcomeKey{}).(bool); return v }
