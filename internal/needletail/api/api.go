@@ -117,6 +117,7 @@ type Server struct {
 	jobs        func() ([]string, time.Time)
 	platform    func() map[string]wire.Platform
 	jail        string
+	approvals   func() []wire.OpenApproval
 	trust       func(conversation, by string) error
 	restart     func(conversation, by string) error
 	files       *attach.Store
@@ -184,6 +185,8 @@ type Options struct {
 	Platforms func() map[string]wire.Platform
 	// Jail is the activity's jail: how the agent's commands are confined.
 	Jail string
+	// Approvals are the open approval requests (the activity's approvals; nil: none).
+	Approvals func() []wire.OpenApproval
 	// ChannelKey is the agent's core key, which signs the core's channel turns (POST
 	// /v1/channel/turns); shorter than MinKey: the routes answer 501. ChannelEnforce reserves the
 	// core's channel conversations for them (refused on /chat, /v1/runs, POST /v1/sessions).
@@ -215,7 +218,7 @@ func New(o Options) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{key: o.Key, learningKey: o.LearningKey, store: o.Store, agent: o.Agent, idem: idem, maxTurns: o.MaxTurns, maxJobs: o.JobTurns, log: o.Log, redact: o.Redact,
-		now: o.Now, grace: o.StopGrace, jobs: o.Jobs, platform: o.Platforms, jail: o.Jail, trust: o.Trust, restart: o.Restart, busy: map[string]bool{}, stops: map[string]context.CancelFunc{},
+		now: o.Now, grace: o.StopGrace, jobs: o.Jobs, platform: o.Platforms, jail: o.Jail, approvals: o.Approvals, trust: o.Trust, restart: o.Restart, busy: map[string]bool{}, stops: map[string]context.CancelFunc{},
 		files: o.Files, stt: o.STT, sees: o.Sees, neutralise: o.Neutralise, speaker: o.Speaker, voice: o.Voice,
 		channel: channel, channelKey: o.ChannelKey, enforce: o.ChannelEnforce}
 	if s.maxTurns <= 0 {
@@ -585,6 +588,9 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		for name, p := range s.platform() {
 			a.Platforms[name] = p
 		}
+	}
+	if s.approvals != nil {
+		a.Approvals = s.approvals()
 	}
 	writeJSON(w, http.StatusOK, a)
 }

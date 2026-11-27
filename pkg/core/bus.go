@@ -994,6 +994,33 @@ func (b *Bus) followUpHold(o openDelivery, a BusAgent, known bool) string {
 	return hold
 }
 
+// sessionHold is what holds an agent in a session for the bus: the monitor's hooks (a turn open,
+// an approval asked), then the agent's own report of its open approvals (its activity): a
+// request may wait days for a person, longer than the monitor keeps a waiting approval and across
+// a core restart, and stays open after its decision until a turn of the conversation has read the
+// outcome.
+func sessionHold(m *Monitor, f *Fleet) func(agent, session string) string {
+	return func(agent, session string) string {
+		if s := m.SessionState(agent, session); s != "" {
+			return s
+		}
+		if f == nil {
+			return ""
+		}
+		for _, a := range f.Snapshot().Agents {
+			if a.ID != agent || a.Activity == nil {
+				continue
+			}
+			for _, o := range a.Activity.Approvals {
+				if o.Session == session {
+					return SessionApproval
+				}
+			}
+		}
+		return ""
+	}
+}
+
 // standing is where an unanswered message stands, for its sender.
 func standing(o openDelivery, hold string, running bool) string {
 	switch {

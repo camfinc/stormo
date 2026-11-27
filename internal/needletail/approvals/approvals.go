@@ -984,6 +984,28 @@ func (s *Service) Get(id string) (*Request, bool) {
 	return r.copy(), true
 }
 
+// Open are the requests still open for a conversation (the activity's approvals): waiting for a
+// person, being carried out, or decided with an outcome no turn there has read yet (not noted).
+// Ids, conversations and times only; a held report (no conversation) is not one.
+func (s *Service) Open() []wire.OpenApproval {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.load() != nil {
+		return nil
+	}
+	out := []wire.OpenApproval{}
+	for _, r := range s.sorted() {
+		if r.Conversation == "" || r.Final() && r.Noted {
+			continue
+		}
+		out = append(out, wire.OpenApproval{ID: r.ID, Conversation: r.Conversation, Expires: r.Expires.UTC().Format(time.RFC3339), Status: r.Status})
+	}
+	return out
+}
+
 // List is every request kept, oldest first (copies).
 func (s *Service) List() []*Request {
 	s.mu.Lock()

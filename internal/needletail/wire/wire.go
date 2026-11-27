@@ -90,6 +90,21 @@ type Activity struct {
 	// Jail is how the agent's commands are confined: "landlock ABI <n>", or "off: <why>" (a
 	// kernel without Landlock, the uid split off). Absent from runtimes before the jail.
 	Jail string `json:"jail,omitempty"`
+	// Approvals are the requests still open for a conversation: waiting for a person, or decided
+	// with an outcome no turn of the conversation has read yet. Ids, conversations and times
+	// only. The core holds a bus thread's follow-ups while one is open there. Absent from
+	// runtimes before it.
+	Approvals []OpenApproval `json:"approvals,omitempty"`
+}
+
+// OpenApproval is one open request in Activity: its id, the conversation it was asked in, its
+// deadline (RFC 3339) and status (pending; or approved, done, denied, …: decided, its outcome
+// not yet read by a turn there).
+type OpenApproval struct {
+	ID           string `json:"id"`
+	Conversation string `json:"conversation"`
+	Expires      string `json:"expires"`
+	Status       string `json:"status"`
 }
 
 // RunRequest is POST /v1/runs (with an Idempotency-Key header); the API answers 202 with RunAccepted.

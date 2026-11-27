@@ -441,3 +441,55 @@ func TestLiveStateSurvivesAStalePollAndGoesWhenTheAgentStops(t *testing.T) {
 		t.Errorf("stopped: its open calls are dropped: %+v", l)
 	}
 }
+
+// An approval can wait days for a person: past the monitor's six hours, and across a core
+// restart (a new monitor), the agent's own report of its open approvals still holds the session,
+// until the agent no longer lists it.
+func TestSessionHoldFromEngineApprovals(t *testing.T) {
+	m := NewMonitor(testDB(t), testKeys(t), nil)
+	now := time.Now()
+	e := &engine.HookEvent{Kind: engine.ApprovalWaiting, Name: "approval_waiting", Delivery: "d1", At: now, Session: "swarm-bus-9", ApprovalID: "ap1"}
+	if err := m.Ingest("atlas", e); err != nil {
+		t.Fatal(err)
+	}
+	m.now = func() time.Time { return now.Add(sessionTimeout + time.Hour) }
+	f := &Fleet{snap: FleetSnapshot{Agents: []FleetAgent{{ID: "atlas"}, {ID: "nova"}}}, activity: map[string]*Activity{}}
+	hold := sessionHold(m, f)
+	if got := hold("atlas", "swarm-bus-9"); got != "" {
+		t.Fatalf("no engine report, monitor expired: %q", got)
+	}
+	f.activity["atlas"] = &Activity{Approvals: []engine.OpenApproval{{ID: "ap1", Session: "swarm-bus-9", Status: "pending"}}}
+	if got := hold("atlas", "swarm-bus-9"); got != SessionApproval {
+		t.Errorf("the engine still lists the approval: %q", got)
+	}
+	if got := hold("atlas", "swarm-bus-10"); got != "" {
+		t.Errorf("another session: %q", got)
+	}
+	if got := hold("nova", "swarm-bus-9"); got != "" {
+		t.Errorf("another agent: %q", got)
+	}
+	// a core restart: a fresh monitor has no hooks, the engine's report holds
+	if got := sessionHold(NewMonitor(testDB(t), testKeys(t), nil), f)("atlas", "swarm-bus-9"); got != SessionApproval {
+		t.Errorf("after a core restart: %q", got)
+	}
+	f.activity["atlas"] = &Activity{}
+	if got := hold("atlas", "swarm-bus-9"); got != "" {
+		t.Errorf("the engine read its outcome: %q", got)
+	}
+	if got := sessionHold(m, nil)("atlas", "swarm-bus-9"); got != "" {
+		t.Errorf("no fleet: %q", got)
+	}
+}
+
+// sanitize keeps only well-formed open approvals.
+func TestSanitizeApprovals(t *testing.T) {
+	a := sanitize(&Activity{Approvals: []engine.OpenApproval{
+		{ID: "ap_1a2b", Session: "swarm-bus-9", Expires: "2026-11-30T12:00:00Z", Status: "pending"},
+		{ID: "ap 2", Session: "swarm-bus-9", Status: "pending"},
+		{ID: "ap_3", Session: "<script>", Status: "pending"},
+		{ID: "ap_4", Session: "whatsapp-0a1b2c3d", Status: "Done!"},
+	}})
+	if len(a.Approvals) != 1 || a.Approvals[0].ID != "ap_1a2b" || a.Approvals[0].Expires != "2026-11-30T12:00:00.000Z" {
+		t.Fatalf("%+v", a.Approvals)
+	}
+}

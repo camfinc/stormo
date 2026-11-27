@@ -432,7 +432,7 @@ func StartCore(o CoreOptions) (*Core, error) {
 	}
 	// files the core keeps for agents that cannot take them in (a WhatsApp video), as relay:<id>
 	relay := NewRelay(filepath.Join(CoreDir(inst.Root), "relay"), nil)
-	bo := BusOptions{DB: db, Roster: o.Roster, Wake: o.Wake, Mirror: o.Mirror, Hold: monitor.SessionState, Relay: relay}
+	bo := BusOptions{DB: db, Roster: o.Roster, Wake: o.Wake, Mirror: o.Mirror, Hold: sessionHold(monitor, fleet), Relay: relay}
 	if bo.Roster == nil {
 		bo.Roster = func() []BusAgent {
 			out := []BusAgent{}

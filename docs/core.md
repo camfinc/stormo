@@ -552,7 +552,10 @@ HTTP relay, `link`.)
   followed up into a new conversation). Nothing holds it but a turn open in the message's thread or in the
   session its last wake ran in (a batch runs in its first message's), confirmed by the agent's own
   state (a turn whose end hook was lost holds nothing), or an approval it asked for there still
-  waiting (the activity monitor's `SessionState`). A try that cannot wake it counts and waits like
+  open: the activity monitor's `SessionState` (its hooks, kept 6 h), then the agent's own activity
+  (`approvals`: a request waiting for a person, or decided with an outcome no turn of the
+  conversation has read yet; it outlives the monitor's 6 h and a core restart, since a request may
+  wait days). A try that cannot wake it counts and waits like
   one that did. When the tries ran out, the thread takes no more messages, or the 6 h window closed
   (a stopped recipient, one never woken), with the recipient quiet and nothing holding it, the
   sender gets one core notice in the thread ("Not answered: …", where it stands, the follow-ups and

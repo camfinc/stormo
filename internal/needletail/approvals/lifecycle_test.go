@@ -172,3 +172,42 @@ func TestLongWaitOutcomeKept(t *testing.T) {
 		t.Fatal("kept more than a week after it expired")
 	}
 }
+
+// Open lists what is still open for a conversation: waiting, and decided with an outcome no turn
+// read yet; once read (Notes' done), it is not. A held report (no conversation) is not listed.
+func TestOpenApprovals(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	a, _ := w.svc.Request(ctx, ask("conv-a"))
+	b, _ := w.svc.Request(ctx, ask("conv-b"))
+	ids := func() map[string]string {
+		m := map[string]string{}
+		for _, o := range w.svc.Open() {
+			m[o.ID] = o.Conversation + " " + o.Status
+		}
+		return m
+	}
+	if got := ids(); got[a.ID] != "conv-a pending" || got[b.ID] != "conv-b pending" || len(got) != 2 {
+		t.Fatalf("pending: %v", got)
+	}
+	if _, err := w.svc.Decide(ctx, Decision{ID: a.ID, Hash: a.Hash, By: "U0OWNER001", Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); got[a.ID] != "conv-a done" {
+		t.Fatalf("decided, its outcome not read yet: %v", got)
+	}
+	_, done := w.svc.Notes("conv-a")
+	done()
+	if got := ids(); got[a.ID] != "" || got[b.ID] == "" {
+		t.Fatalf("read: %v", got)
+	}
+	for _, o := range w.svc.Open() {
+		if _, err := time.Parse(time.RFC3339, o.Expires); err != nil {
+			t.Errorf("expires %q", o.Expires)
+		}
+	}
+	var none *Service
+	if none.Open() != nil {
+		t.Error("no service lists something")
+	}
+}

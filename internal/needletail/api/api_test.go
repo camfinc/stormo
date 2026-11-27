@@ -487,6 +487,36 @@ func TestActivityReportsTheJail(t *testing.T) {
 	}
 }
 
+// The activity carries the open approvals (ids, conversations, times), and the adapter keeps
+// only well-formed ones, with the conversation as the session.
+func TestActivityReportsOpenApprovals(t *testing.T) {
+	state := t.TempDir()
+	store, err := sessions.Open(filepath.Join(state, "sessions"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Key: key, Store: store, Agent: &fakeAgent{store: store}, StateDir: filepath.Join(state, "state"),
+		Approvals: func() []wire.OpenApproval {
+			return []wire.OpenApproval{{ID: "ap_1a2b3c", Conversation: "swarm-bus-9", Expires: "2026-11-30T12:00:00Z", Status: "pending"},
+				{ID: "ap bad", Conversation: "swarm-bus-9", Status: "pending"}}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	_, raw, err := call(srv, key)(context.Background(), http.MethodGet, "/v1/activity", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	_ = json.Unmarshal(raw, &v)
+	a := adapter.ActivityFrom(v, time.Now())
+	if a == nil || len(a.Approvals) != 1 || a.Approvals[0].ID != "ap_1a2b3c" || a.Approvals[0].Session != "swarm-bus-9" || a.Approvals[0].Status != "pending" {
+		t.Fatalf("activity %s: %+v", raw, a)
+	}
+}
+
 // The API cannot claim a conversation the runtime makes itself: what it creates is always its own
 // (source api_server, whatever the body says), and it neither creates nor continues a Slack
 // conversation (the gateway's: slack-…, source slack, a compaction's child included) or a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"time"
 )
 
@@ -55,6 +56,48 @@ type Activity struct {
 	// Jail is how the engine confines the commands the agent executes, when it reports it (a
 	// short line, such as "landlock ABI 6" or "off: <why>"); empty when it does not.
 	Jail string `json:"jail,omitempty"`
+	// Approvals are the engine's open approval requests, when it reports them: waiting for a
+	// person, or decided with an outcome the conversation has not read yet (ids, sessions and
+	// times only). The bus holds a thread's follow-ups while one is open in it.
+	Approvals []OpenApproval `json:"approvals,omitempty"`
+}
+
+// OpenApproval is one open approval request of an engine (Activity.Approvals).
+type OpenApproval struct {
+	ID      string `json:"id"`
+	Session string `json:"session"`
+	Expires string `json:"expires,omitempty"`
+	Status  string `json:"status"`
+}
+
+// The bounds an engine's open approvals are kept to before they leave the engine adapter.
+var (
+	ApprovalIDRe      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	ApprovalSessionRe = regexp.MustCompile(`^[A-Za-z0-9_.:@-]{1,200}$`)
+	approvalStatusRe  = regexp.MustCompile(`^[a-z_]{1,24}$`)
+)
+
+// MaxOpenApprovals is the most open approvals an activity carries.
+const MaxOpenApprovals = 100
+
+// CleanApprovals keeps the well-formed entries of list (an id, a session, a status that look like
+// theirs; a deadline in RFC 3339, as UTC milliseconds), at most MaxOpenApprovals.
+func CleanApprovals(list []OpenApproval) []OpenApproval {
+	var out []OpenApproval
+	for _, o := range list {
+		if len(out) >= MaxOpenApprovals {
+			break
+		}
+		if !ApprovalIDRe.MatchString(o.ID) || !ApprovalSessionRe.MatchString(o.Session) || !approvalStatusRe.MatchString(o.Status) {
+			continue
+		}
+		c := OpenApproval{ID: o.ID, Session: o.Session, Status: o.Status}
+		if t, err := time.Parse(time.RFC3339Nano, o.Expires); err == nil {
+			c.Expires = t.UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // HookKind is what a hook delivery reports, in Stormo's terms.

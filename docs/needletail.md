@@ -323,7 +323,7 @@ All routes except `/health` need `Authorization: Bearer API_SERVER_KEY`.
 | Route | Behaviour |
 |---|---|
 | `GET /health` | `{"status":"ok"}` |
-| `GET /v1/activity` | `{active_turns, busy, source, running_jobs[], last_job_at, last_active, platforms{slack:{state,needs_attention}}}`. Counts, states, times and the running jobs' names (as Hermes' activity gives them; the adapter cuts each to 60 characters), no titles or previews. |
+| `GET /v1/activity` | `{active_turns, busy, source, running_jobs[], last_job_at, last_active, platforms{slack:{state,needs_attention}}, jail, approvals[{id, conversation, expires, status}]}`. Counts, states, times and the running jobs' names (as Hermes' activity gives them; the adapter cuts each to 60 characters), no titles or previews. `approvals` are the open requests: waiting for a person, or decided with an outcome no turn of the conversation has read yet (ids, conversations, deadlines, statuses; the adapter keeps well-formed ones, at most 100); the core's bus holds a thread's follow-ups while one is open there. |
 | `POST /v1/runs {input, session_id}` | Asynchronous, returns 202. The `Idempotency-Key` is kept for 24 h in `state/needletail/idem.json`, and a duplicate returns the original 202. |
 | `GET /v1/sessions?limit` | Lists sessions. |
 | `POST /v1/sessions {id}` | Creates a session (source always `api_server`: a `source` in the body is ignored); 409 if it exists. |

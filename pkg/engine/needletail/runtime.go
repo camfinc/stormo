@@ -95,6 +95,11 @@ func ActivityFrom(v any, now time.Time) *engine.Activity {
 	if jailRe.MatchString(w.Jail) {
 		a.Jail = w.Jail
 	}
+	open := make([]engine.OpenApproval, 0, len(w.Approvals))
+	for _, o := range w.Approvals {
+		open = append(open, engine.OpenApproval{ID: o.ID, Session: o.Conversation, Expires: o.Expires, Status: o.Status})
+	}
+	a.Approvals = engine.CleanApprovals(open)
 	return a
 }
 

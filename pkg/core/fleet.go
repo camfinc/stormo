@@ -664,6 +664,7 @@ func sanitize(a *Activity) *Activity {
 	if !sourceRe.MatchString(out.Source) {
 		out.Source = ""
 	}
+	out.Approvals = engine.CleanApprovals(a.Approvals)
 	out.RunningJobs = []string{}
 	for _, j := range a.RunningJobs {
 		r := []rune(strings.TrimSpace(jobName.ReplaceAllString(j, "")))
