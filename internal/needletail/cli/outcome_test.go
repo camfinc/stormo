@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +30,8 @@ func outcomeScript(msgs []scriptMsg) (string, string, any) {
 			return "Asking again.", "send_message", map[string]any{"target": "slack", "message": "The summary for the home channel, again."}
 		case strings.Contains(seen, "approved by"):
 			return "OUTCOMEREPLY saw-approved: the summary is in the home channel.", "", nil
+		case strings.Contains(seen, "got no decision in time"):
+			return "OUTCOMEREPLY saw-expired: the owner did not answer.", "", nil
 		}
 		return "OUTCOMEREPLY saw-nothing", "", nil
 	}
@@ -147,4 +150,44 @@ func TestServeWaitingMentionedToTheOwner(t *testing.T) {
 	if n != 3 {
 		t.Fatalf("%d notes in the owner's DM, want 3", n)
 	}
+}
+
+// A request that fell due while the runtime was down comes back after the restart as the
+// conversation's own turn, which reads the outcome (Boot decides it; the turn runs once the
+// runtime has the service).
+func TestServeOutcomeAfterRestart(t *testing.T) {
+	r := newApprovalRig(t, "", outcomeScript)
+	r.taintedThread()
+	r.start()
+	r.inThread("e1", teammate, "POSTHOME please", "1700000100.000200")
+	c := r.waitCards(1)[0]
+	r.srv.stop()
+	store := filepath.Join(r.home, "state", "needletail", "approvals-v1.json")
+	var f map[string]any
+	b, _ := os.ReadFile(store)
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	f["requests"].(map[string]any)[c.id].(map[string]any)["expires"] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	b, _ = json.Marshal(f)
+	if err := os.WriteFile(store, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.env()
+	r.srv = startServe(r.t)
+	defer r.srv.stop()
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("second serve:\n%s", r.srv.log())
+		}
+	})
+	r.fake.WaitConnected(10 * time.Second)
+	waitFor(t, "the outcome turn after the restart", 15*time.Second, func() bool {
+		for _, p := range r.postsTo(devChan, "OUTCOMEREPLY saw-expired") {
+			if p.Thread == taintedTS {
+				return true
+			}
+		}
+		return false
+	})
 }

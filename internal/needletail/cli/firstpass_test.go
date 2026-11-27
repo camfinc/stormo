@@ -41,3 +41,19 @@ func TestFirstPassInput(t *testing.T) {
 		t.Fatalf("no model, no context: %s", raw)
 	}
 }
+
+// Only a follow-up back to its own conversation is a reminder the first pass may judge as one; a
+// follow-up to another target is a later message elsewhere: a person's call.
+func TestFirstPassOwnFollowUpOnly(t *testing.T) {
+	for args, want := range map[string]bool{
+		`{"in":"2h","prompt":"check"}`:                         true,
+		`{"in":"2h","prompt":"check","target":"origin"}`:       true,
+		`{"in":"2h","prompt":"check","target":"slack:C0HOME"}`: false,
+		`{"in":"2h","text":"hi","target":"slack:U0SOMEONE"}`:   false,
+		`not json`: false,
+	} {
+		if got := ownFollowUp(json.RawMessage(args)); got != want {
+			t.Errorf("%s: %v", args, got)
+		}
+	}
+}

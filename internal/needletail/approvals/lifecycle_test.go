@@ -251,7 +251,9 @@ func TestOutcomeWake(t *testing.T) {
 	if notes != 1 || w.svc.HasUnread("conv-b") {
 		t.Fatalf("notes %d, unread %v", notes, w.svc.HasUnread("conv-b"))
 	}
-	// a restart: conv-a's outcome was never read, so it is brought back
+	// a restart: conv-a's outcome was never read; Boot brings nothing back (no turn could read
+	// it yet), BringBackUnread does once the runtime has the service: a turn when it is fresh,
+	// a row when it is old
 	woke = nil
 	wake = true
 	w.svc = New(o)
@@ -259,8 +261,21 @@ func TestOutcomeWake(t *testing.T) {
 	if err := w.svc.Boot(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if len(woke) != 0 {
+		t.Fatalf("boot woke %v before the runtime had the service", woke)
+	}
+	w.svc.BringBackUnread(time.Hour)
 	if len(woke) != 1 || woke[0] != "conv-a" {
-		t.Fatalf("boot woke %v", woke)
+		t.Fatalf("fresh outcome: woke %v", woke)
+	}
+	w.svc = New(o)
+	w.svc.SetNotifier(w.n)
+	_ = w.svc.Boot(ctx)
+	woke, notes = nil, 0
+	w.now = w.now.Add(2 * time.Hour)
+	w.svc.BringBackUnread(time.Hour)
+	if len(woke) != 0 || notes != 1 || w.svc.HasUnread("conv-a") {
+		t.Fatalf("stale outcome: woke %v, notes %d", woke, notes)
 	}
 	// conv-b's send was denied: its outcome turn may not ask for send_message again
 	again := ask("conv-b")
@@ -308,14 +323,23 @@ func TestWaitingMentions(t *testing.T) {
 	if len(all) != 1 || !strings.Contains(all[0].Content, ra.ID) || !strings.Contains(all[0].Content, rb.ID) || !strings.Contains(all[0].Content, "a swarm thread") {
 		t.Fatalf("approver: %+v", all)
 	}
-	// ra was told twice now, rb once: one more for ra, two more for rb
-	_ = w.svc.Waiting("slack-D0OWNER001-dm", true)
-	last := w.svc.Waiting("slack-D0OWNER001-dm", true)
-	if len(last) != 1 || strings.Contains(last[0].Content, ra.ID) || !strings.Contains(last[0].Content, rb.ID) {
-		t.Fatalf("past the cap: %+v", last)
+	// an approver is told each request MaxMentions times, whatever its own conversation was told
+	for i := 1; i < MaxMentions; i++ {
+		if got := w.svc.Waiting("slack-D0OWNER001-dm", true); len(got) != 1 || !strings.Contains(got[0].Content, ra.ID) {
+			t.Fatalf("approver turn %d: %+v", i+1, got)
+		}
 	}
 	if got := w.svc.Waiting("slack-D0OWNER001-dm", true); got != nil {
-		t.Fatalf("every request told %d times: %+v", MaxMentions, got)
+		t.Fatalf("an approver told past the cap: %+v", got)
+	}
+	// and its own conversation's people have their own MaxMentions
+	for i := 1; i < MaxMentions; i++ {
+		if got := w.svc.Waiting("whatsapp-0a1b2c3d", false); len(got) != 1 {
+			t.Fatalf("own turn %d: %+v", i+1, got)
+		}
+	}
+	if got := w.svc.Waiting("whatsapp-0a1b2c3d", false); got != nil {
+		t.Fatalf("its conversation told past the cap: %+v", got)
 	}
 	// a decided one is not waiting
 	c, _ := w.svc.Request(ctx, ask("conv-c"))

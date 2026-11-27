@@ -182,8 +182,10 @@ type Request struct {
 	Cards []Posted `json:"cards,omitempty"`
 	// Noted: the outcome is in the conversation (a row its next turn reads).
 	Noted bool `json:"noted,omitempty"`
-	// Mentions: how many turns a person took part in were told it still waits (Waiting).
-	Mentions int `json:"mentions,omitempty"`
+	// Mentions: how many turns a person took part in were told it still waits (Waiting): in its
+	// own conversation, and (ApproverMentions) an approver's anywhere, each up to MaxMentions.
+	Mentions         int `json:"mentions,omitempty"`
+	ApproverMentions int `json:"approver_mentions,omitempty"`
 }
 
 // TrustPoint is a conversation as it stood at a request (sessions.TrustPoint).
@@ -293,6 +295,9 @@ type Service struct {
 	file     *storeFile
 	// busy are requests whose decision is being carried out (outside the lock).
 	busy map[string]bool
+	// booting: Boot runs; what it decides is brought back by BringBackUnread, once the runtime
+	// has the service (a turn could not read it before).
+	booting bool
 	// async are the outcomes being told off a decision's path (cards updated, notes posted).
 	async sync.WaitGroup
 }
@@ -864,10 +869,10 @@ func (s *Service) finish(ctx context.Context, r *Request) {
 		s.o.Hook(wire.EventApprovalAnswered, r)
 	}
 	s.mu.Lock()
-	busy := s.busy[r.ID]
+	later := s.busy[r.ID] || s.booting
 	s.mu.Unlock()
-	if !busy {
-		s.bringBack(r) // a decision brings it back once it is no longer being carried out (Decide)
+	if !later {
+		s.bringBack(r) // once no longer carried out (Decide), and not at boot (BringBackUnread)
 	}
 }
 
@@ -881,6 +886,11 @@ func (s *Service) bringBack(r *Request) {
 	if s.o.Wake != nil && s.o.Wake(r.Conversation) {
 		return
 	}
+	s.note(r)
+}
+
+// note puts r's outcome in its conversation as a row the next turn reads (Options.Note).
+func (s *Service) note(r *Request) {
 	if s.o.Note == nil {
 		return
 	}
@@ -1122,6 +1132,12 @@ func (s *Service) List() []*Request {
 // Boot loads the store and denies what fell due while the runtime was down.
 func (s *Service) Boot(ctx context.Context) error {
 	s.mu.Lock()
+	s.booting = true
+	defer func() {
+		s.mu.Lock()
+		s.booting = false
+		s.mu.Unlock()
+	}()
 	err := s.load()
 	var interrupted []*Request
 	if err == nil {
@@ -1152,13 +1168,48 @@ func (s *Service) Boot(ctx context.Context) error {
 		s.finish(ctx, r)
 	}
 	s.Expire(ctx)
-	// outcomes no turn read before the runtime stopped come back to their conversations
-	if s.o.Wake != nil {
-		for _, conv := range s.Unread() {
-			s.o.Wake(conv)
+	return nil
+}
+
+// BringBackUnread brings back the outcomes no turn read (decided while the runtime was down, or
+// before it stopped): called once the runtime has the service. A conversation whose latest such
+// outcome settled within fresh gets a turn (Wake); an older one only rows for its next turn
+// (Note), so a restart never has the agent act on week-old work.
+func (s *Service) BringBackUnread(fresh time.Duration) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.load() != nil {
+		s.mu.Unlock()
+		return
+	}
+	now := s.o.Now()
+	latest := map[string]time.Time{}
+	var unread []*Request
+	for _, r := range s.sorted() {
+		if r.Conversation == "" || !r.Final() || r.Noted || s.busy[r.ID] {
+			continue
+		}
+		unread = append(unread, r.copy())
+		if t := r.settled(); t.After(latest[r.Conversation]) {
+			latest[r.Conversation] = t
 		}
 	}
-	return nil
+	s.mu.Unlock()
+	woken := map[string]bool{}
+	for _, r := range unread {
+		conv := r.Conversation
+		if now.Sub(latest[conv]) <= fresh && s.o.Wake != nil {
+			if !woken[conv] {
+				woken[conv] = s.o.Wake(conv)
+			}
+			if woken[conv] {
+				continue
+			}
+		}
+		s.note(r)
+	}
 }
 
 // MaxMentions is how many turns are told a request still waits: a few, so the agent can say so
@@ -1181,7 +1232,11 @@ func (s *Service) Waiting(conversation string, approver bool) []wire.Message {
 	now := s.o.Now()
 	var lines []string
 	for _, r := range s.sorted() {
-		if !r.Pending() || r.Mentions >= MaxMentions || !approver && r.Conversation != conversation {
+		count := &r.Mentions
+		if approver {
+			count = &r.ApproverMentions
+		}
+		if !r.Pending() || *count >= MaxMentions || !approver && r.Conversation != conversation {
 			continue
 		}
 		where := WhereAsked(r.Conversation)
@@ -1190,7 +1245,7 @@ func (s *Service) Waiting(conversation string, approver bool) []wire.Message {
 		}
 		lines = append(lines, fmt.Sprintf("- %s (%s), asked in %s %s ago; denied unless decided by %s",
 			ActionWords(r.Action), r.ID, where, roughAge(now.Sub(r.Created)), r.Expires.UTC().Format("Mon 2 Jan 15:04 UTC")))
-		r.Mentions++
+		*count++
 	}
 	if len(lines) == 0 {
 		return nil

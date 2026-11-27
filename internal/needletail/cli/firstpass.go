@@ -12,6 +12,7 @@ import (
 
 	"github.com/camfinc/stormo/internal/needletail/approvals"
 	"github.com/camfinc/stormo/internal/needletail/decay"
+	"github.com/camfinc/stormo/internal/needletail/followup"
 	"github.com/camfinc/stormo/internal/needletail/wire"
 )
 
@@ -35,6 +36,9 @@ func (rt *runtime) firstPass(cfg *wire.FirstPassConfig) func(ctx context.Context
 	return func(ctx context.Context, r *approvals.Request) (string, string) {
 		if r.Action.Kind != approvals.KindTool || !slices.Contains(cfg.Tools, r.Action.Tool) || !slices.Contains(wire.FirstPassTools, r.Action.Tool) {
 			return "", ""
+		}
+		if r.Action.Tool == "follow_up" && !ownFollowUp(r.Action.Args) {
+			return "", "" // a follow-up to another target is a message elsewhere later: a person's call
 		}
 		by := "screen:" + cfg.Screen
 		input, parts := firstPassInput(cfg, r, rt.firstPassPeople(r.Conversation))
@@ -61,6 +65,18 @@ func (rt *runtime) firstPass(cfg *wire.FirstPassConfig) func(ctx context.Context
 		}
 		return by, ""
 	}
+}
+
+// ownFollowUp: a follow-up's arguments name no target but its own conversation.
+func ownFollowUp(args json.RawMessage) bool {
+	var a struct {
+		Target string `json:"target"`
+	}
+	if json.Unmarshal(args, &a) != nil {
+		return false
+	}
+	t := strings.TrimSpace(a.Target)
+	return t == "" || strings.EqualFold(t, followup.TargetOrigin)
 }
 
 // firstPassInput is the screen's input for r: the action (tool and canonical arguments, what runs)

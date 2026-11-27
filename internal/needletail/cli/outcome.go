@@ -22,6 +22,9 @@ import (
 var (
 	outcomeRetry  = 15 * time.Second
 	outcomeGiveUp = 30 * time.Minute
+	// outcomeFresh: at boot, an outcome no turn read gets a turn only if it is this recent; an
+	// older one is a row for the conversation's next turn (no acting on week-old work).
+	outcomeFresh = 24 * time.Hour
 )
 
 // outcomes brings a decided approval's outcome back to its conversation as a turn of its own

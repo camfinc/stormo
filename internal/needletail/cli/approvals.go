@@ -162,6 +162,7 @@ func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *pla
 	rt.approvals.Store(svc)
 	rt.agent.Notes = svc.Notes
 	rt.agent.Waiting = func(ctx context.Context, root string) []wire.Message { return rt.waiting(ctx, svc, root) }
+	svc.BringBackUnread(outcomeFresh) // what was decided while it was down, now that turns can read it
 	rt.sched.SetApprovals(rt.askDelivery)
 	rt.sched.SetOwners(svc.Approvers)
 	tick := approvalTick // read here, not in the goroutine: tests change it between serves
