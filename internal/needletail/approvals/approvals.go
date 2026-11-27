@@ -234,7 +234,7 @@ const MaxPayload = 100 << 10
 
 // Defaults.
 const (
-	DefaultTimeout         = 30 * time.Minute
+	DefaultTimeout         = wire.ApprovalsDefaultTimeout * time.Second
 	DefaultDeliveryExpiry  = 3 * 24 * time.Hour
 	DefaultPerConversation = 3
 	DefaultPerDay          = 20
@@ -252,7 +252,7 @@ type Options struct {
 	StateDir, TmpDir string
 	// Approvers are the Slack user ids who may decide (approvals.approvers, within allowed_users).
 	Approvers []string
-	// Timeout is how long a request waits (default 30 min); DeliveryExpiry a held report's.
+	// Timeout is how long a request waits (default three days); DeliveryExpiry a held report's.
 	Timeout, DeliveryExpiry time.Duration
 	// PerConversation is the most pending requests of one conversation (default 3), PerDay the
 	// most requests of the agent in 24 h (default 20).
@@ -919,11 +919,24 @@ func (s *Service) expireLocked(now time.Time) []*Request {
 	return out
 }
 
-// prune drops decided requests older than keepDecided, and the oldest past maxEntries (s.mu held);
-// a decided request's payload goes once it is noted.
+// settled is when a final request got there: its decision, else its deadline (an expiry), else
+// when it was asked (a card that could not be posted).
+func (r *Request) settled() time.Time {
+	switch {
+	case !r.DecidedAt.IsZero():
+		return r.DecidedAt
+	case r.Status == StatusExpired:
+		return r.Expires
+	}
+	return r.Created
+}
+
+// prune drops requests decided more than keepDecided ago (counted from the decision, never from
+// the ask: a request may wait up to two weeks), and the oldest past maxEntries (s.mu held); a
+// decided request's payload goes once it is noted.
 func (s *Service) prune(now time.Time) {
 	for id, r := range s.file.Requests {
-		if r.Final() && now.Sub(r.Created) > keepDecided {
+		if r.Final() && now.Sub(r.settled()) > keepDecided {
 			delete(s.file.Requests, id)
 			continue
 		}

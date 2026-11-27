@@ -312,10 +312,9 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 			}
 		}
 		switch {
-		case a.Timeout < 0 || a.Timeout > 24*3600:
-			return nil, fmt.Errorf("%s: approvals.timeout %d must be seconds, 60 to %d (0 or unset: 1800)", ConfigFile, a.Timeout, 24*3600)
-		case a.Timeout > 0 && a.Timeout < 60:
-			return nil, fmt.Errorf("%s: approvals.timeout %d must be seconds, 60 to %d (0 or unset: 1800)", ConfigFile, a.Timeout, 24*3600)
+		case a.Timeout < 0 || a.Timeout > wire.ApprovalsMaxTimeout || a.Timeout > 0 && a.Timeout < wire.ApprovalsMinTimeout:
+			return nil, fmt.Errorf("%s: approvals.timeout %d must be seconds, %d to %d (0 or unset: %d, three days)", ConfigFile, a.Timeout,
+				wire.ApprovalsMinTimeout, wire.ApprovalsMaxTimeout, wire.ApprovalsDefaultTimeout)
 		case a.DeliveryExpiryDays < 0 || a.DeliveryExpiryDays > 30:
 			return nil, fmt.Errorf("%s: approvals.delivery_expiry_days %d must be 1 to 30 (0 or unset: 3)", ConfigFile, a.DeliveryExpiryDays)
 		case a.PerConversation < 0 || a.PerConversation > 20:

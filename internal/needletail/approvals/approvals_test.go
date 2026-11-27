@@ -159,8 +159,13 @@ func TestDenyTimeoutAndRestart(t *testing.T) {
 	if got, err := w.svc.Decide(ctx, Decision{ID: a.ID, Hash: a.Hash, By: "U0OWNER001"}); err != nil || got.Status != StatusDenied {
 		t.Fatalf("deny: %+v %v", got, err)
 	}
-	// b times out: denied
-	w.now = w.now.Add(31 * time.Minute)
+	// b waits longer than a day (a person away), then times out: denied
+	w.now = w.now.Add(25 * time.Hour)
+	w.svc.Expire(ctx)
+	if got, _ := w.svc.Get(b.ID); got.Status != StatusPending {
+		t.Fatalf("a request expired after a day, before its three: %+v", got)
+	}
+	w.now = w.now.Add(DefaultTimeout - 25*time.Hour + time.Minute)
 	w.svc.Expire(ctx)
 	if got, _ := w.svc.Get(b.ID); got.Status != StatusExpired {
 		t.Fatalf("timeout: %+v", got)
@@ -168,7 +173,7 @@ func TestDenyTimeoutAndRestart(t *testing.T) {
 	if _, err := w.svc.Decide(ctx, Decision{ID: b.ID, Hash: b.Hash, By: "U0OWNER001", Approve: true}); !errors.Is(err, ErrDecided) {
 		t.Fatalf("an expired request approved: %v", err)
 	}
-	// a restart keeps a pending request (c was made 31 min ago: past due, denied at boot) and
+	// a restart keeps a pending request (c was made three days ago: past due, denied at boot) and
 	// a fresh one
 	d, _ := w.svc.Request(ctx, ask("conv-d"))
 	w.now = w.now.Add(time.Minute)

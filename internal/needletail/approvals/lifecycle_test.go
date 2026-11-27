@@ -132,3 +132,43 @@ func waitUntil(t *testing.T, ok func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A request that waited long and expired is kept for its conversation a week after it expired,
+// not a week after it was asked: a two-week wait must not lose its outcome before it is told.
+func TestLongWaitOutcomeKept(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	o := w.svc.o
+	o.Timeout = 10 * 24 * time.Hour
+	w.svc = New(o)
+	w.svc.SetNotifier(w.n)
+	if err := w.svc.Boot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r, err := w.svc.Request(ctx, ask("conv-long"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(10*24*time.Hour + time.Minute)
+	w.svc.Expire(ctx)
+	// a day after it expired (11 days after it was asked), another request prunes the store
+	w.now = w.now.Add(24 * time.Hour)
+	if _, err := w.svc.Request(ctx, ask("conv-other")); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := w.svc.Get(r.ID)
+	if !ok || got.Status != StatusExpired {
+		t.Fatalf("an outcome a day old was pruned because it was asked 11 days ago: %+v %v", got, ok)
+	}
+	if rows, _ := w.svc.Notes("conv-long"); len(rows) != 1 || !strings.Contains(rows[0].Content, "no decision in time") {
+		t.Fatalf("notes %+v", rows)
+	}
+	// a week after it expired it goes
+	w.now = w.now.Add(7 * 24 * time.Hour)
+	if _, err := w.svc.Request(ctx, ask("conv-third")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := w.svc.Get(r.ID); ok {
+		t.Fatal("kept more than a week after it expired")
+	}
+}

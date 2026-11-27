@@ -263,7 +263,7 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 	}
 	return map[string]any{"status": "pending_approval", "approval_id": req.ID, "expires": local.Format(time.RFC3339),
 		"note": fmt.Sprintf("pending approval %s: the owner was asked in Slack. It runs only if they approve, exactly as asked, once; with no decision by %s it is denied. "+
-			"Tell the person it waits for approval; do not call it again. The outcome comes back to this conversation.", req.ID, local.Format("15:04 MST"))}, nil
+			"Tell the person it waits for approval; do not call it again. The outcome comes back to this conversation.", req.ID, local.Format("Mon 2 Jan 15:04 MST"))}, nil
 }
 
 // runApproved runs an approved tool call (approvals.KindTool): the same tool with exactly the

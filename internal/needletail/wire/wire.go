@@ -538,7 +538,8 @@ type ApprovalsConfig struct {
 	// Approvers are the Slack user ids who decide (within allowed_users); empty: the first user
 	// allowed_users names.
 	Approvers []string `json:"approvers,omitempty" yaml:"approvers,omitempty"`
-	// Timeout is how long a request waits for a decision, in seconds (0: 1800); past it, denied.
+	// Timeout is how long a request waits for a decision, in seconds (ApprovalsMinTimeout to
+	// ApprovalsMaxTimeout; 0: ApprovalsDefaultTimeout); past it, denied.
 	Timeout int `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 	// DeliveryExpiryDays is how long a tainted scheduled run's held report waits (0: 3 days).
 	DeliveryExpiryDays int `json:"delivery_expiry_days,omitempty" yaml:"delivery_expiry_days,omitempty"`
@@ -577,6 +578,14 @@ type EndorseConfig struct {
 	// the conversation marked.
 	Thresholds map[string]float64 `json:"thresholds,omitempty" yaml:"thresholds,omitempty"`
 }
+
+// The bounds of approvals.timeout, in seconds. A person may be away for days (a weekend, a
+// trip): a request waits three days unless the owner says otherwise, two weeks at most.
+const (
+	ApprovalsMinTimeout     = 60
+	ApprovalsDefaultTimeout = 3 * 24 * 3600
+	ApprovalsMaxTimeout     = 14 * 24 * 3600
+)
 
 // The bounds of approvals.endorse, and the screen's questions (internal/needletail/decay): the
 // keys approvals.endorse.thresholds takes.

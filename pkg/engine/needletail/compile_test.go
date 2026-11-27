@@ -446,7 +446,12 @@ func TestApprovalsRender(t *testing.T) {
 	if strings.Contains(string(raw), "approvals") || strings.Contains(string(raw), "relay_bots") {
 		t.Errorf("rendered without config:\n%s", raw)
 	}
-	for _, bad := range []string{"approvals:\n  approvers: [owner]\n", "approvals:\n  approvers: [B0BOT00001]\n", "approvals:\n  timeout: 10\n",
+	// two weeks is the longest wait
+	_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte("approvals:\n  timeout: 1209600\n"), 0o644)
+	if _, err := readAgentConfig(dir); err != nil {
+		t.Errorf("a two-week approvals.timeout refused: %v", err)
+	}
+	for _, bad := range []string{"approvals:\n  approvers: [owner]\n", "approvals:\n  approvers: [B0BOT00001]\n", "approvals:\n  timeout: 10\n", "approvals:\n  timeout: 1209601\n",
 		"approvals:\n  per_day: 1000\n", "approvals:\n  delivery_expiry_days: 60\n", "approvals:\n  commands: [{pattern: '('}]\n",
 		"approvals:\n  unknown: 1\n", "approvals:\n  marked: open\n", "slack:\n  relay_bots: [formbot]\n"} {
 		_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte(bad), 0o644)
