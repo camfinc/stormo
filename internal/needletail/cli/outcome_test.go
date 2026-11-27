@@ -1,9 +1,14 @@
 package cli
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/camfinc/stormo/internal/needletail/slack/slacktest"
 )
 
 // outcomeScript is approvalScript, and the outcome turn's: it says what the outcome note before
@@ -90,5 +95,56 @@ func TestReplyWhere(t *testing.T) {
 		if got := replyWhere(c.source, c.conv); !strings.Contains(got, c.want) {
 			t.Errorf("%s %s: %q", c.source, c.conv, got)
 		}
+	}
+}
+
+// waitingScript answers POSTHOME as approvalScript does, and any other message with whether a
+// runtime note said something waits.
+func waitingScript(msgs []scriptMsg) (string, string, any) {
+	user, after := lastUser(msgs)
+	if after == nil && !strings.Contains(user, "POSTHOME") {
+		for _, m := range msgs {
+			if m.Role == "user" && strings.Contains(m.text(), "[Waiting for a decision") {
+				return "SAWWAITING " + m.text(), "", nil
+			}
+		}
+		return "NOWAITING", "", nil
+	}
+	return approvalScript(msgs)
+}
+
+// While a card waits, the owner writing to the agent anywhere (their DM) is told what waits, a few
+// times at most; a teammate in another conversation is not.
+func TestServeWaitingMentionedToTheOwner(t *testing.T) {
+	r := newApprovalRig(t, "", waitingScript)
+	r.taintedThread()
+	r.start()
+	defer r.srv.stop()
+	r.inThread("e1", teammate, "POSTHOME please", "1700000100.000200")
+	c := r.waitCards(1)[0]
+	r.fake.Send("e2", slacktest.Event{Channel: "D0ALLOWED1", ChannelType: "im", User: teammate, Text: "hello", TS: "1700000300.000100"})
+	waitFor(t, "the teammate's reply", 10*time.Second, func() bool { return len(r.postsTo("D0ALLOWED1", "WAITING")) == 1 })
+	if p := r.postsTo("D0ALLOWED1", "WAITING")[0]; !strings.HasPrefix(p.Text, "NOWAITING") {
+		t.Fatalf("a teammate elsewhere was told: %s", p.Text)
+	}
+	for i, ts := range []string{"1700000400.000100", "1700000400.000200", "1700000400.000300", "1700000400.000400"} {
+		r.fake.Send(fmt.Sprintf("o%d", i), slacktest.Event{Channel: ownerDM, ChannelType: "im", User: owner, Text: "hello", TS: ts})
+		waitFor(t, "the owner's reply", 10*time.Second, func() bool { return len(r.postsTo(ownerDM, "WAITING")) == i+1 })
+	}
+	got := r.postsTo(ownerDM, "WAITING")
+	if !strings.HasPrefix(got[0].Text, "SAWWAITING") || !strings.Contains(got[0].Text, c.id) || !strings.Contains(got[0].Text, "a Slack thread") {
+		t.Fatalf("the owner was not told: %s", got[0].Text)
+	}
+	// told in at most MaxMentions turns; the note stays in the transcript, so later turns still
+	// see the earlier ones, but no new note is added past the cap
+	b, _ := os.ReadFile(filepath.Join(r.home, "sessions", "slack-"+ownerDM+"-dm.jsonl"))
+	n := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.Contains(line, `"kind":"approval"`) && strings.Contains(line, "[Waiting for a decision") {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Fatalf("%d notes in the owner's DM, want 3", n)
 	}
 }

@@ -278,3 +278,51 @@ func TestOutcomeWake(t *testing.T) {
 		t.Fatalf("a person's turn asking again: %v", err)
 	}
 }
+
+// Waiting tells a turn a person takes part in what still waits for a decision: its own
+// conversation's, or all of them for an approver; each request at most MaxMentions times; only
+// runtime facts (never the card's title, preview or the agent's reason, which a marked run made).
+func TestWaitingMentions(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	a := ask("whatsapp-0a1b2c3d")
+	a.Card.Title, a.Card.Preview, a.Reason = "TITLEFROMMODEL", "PREVIEWFROMMODEL", "REASONFROMMODEL"
+	a.Action.Tool = "follow_up"
+	ra, _ := w.svc.Request(ctx, a)
+	rb, _ := w.svc.Request(ctx, ask("swarm-bus-77"))
+	w.now = w.now.Add(5 * time.Hour)
+	if got := w.svc.Waiting("slack-D0OTHER01-dm", false); got != nil {
+		t.Fatalf("a conversation with nothing waiting, no approver: %+v", got)
+	}
+	own := w.svc.Waiting("whatsapp-0a1b2c3d", false)
+	if len(own) != 1 || !strings.Contains(own[0].Content, ra.ID) || strings.Contains(own[0].Content, rb.ID) ||
+		!strings.Contains(own[0].Content, "schedule a follow-up") || !strings.Contains(own[0].Content, "this conversation 5 h ago") {
+		t.Fatalf("own: %+v", own)
+	}
+	for _, leak := range []string{"TITLEFROMMODEL", "PREVIEWFROMMODEL", "REASONFROMMODEL", "C0OTHER001"} {
+		if strings.Contains(own[0].Content, leak) {
+			t.Errorf("the note carries the model's %q: %s", leak, own[0].Content)
+		}
+	}
+	all := w.svc.Waiting("slack-D0OWNER001-dm", true)
+	if len(all) != 1 || !strings.Contains(all[0].Content, ra.ID) || !strings.Contains(all[0].Content, rb.ID) || !strings.Contains(all[0].Content, "a swarm thread") {
+		t.Fatalf("approver: %+v", all)
+	}
+	// ra was told twice now, rb once: one more for ra, two more for rb
+	_ = w.svc.Waiting("slack-D0OWNER001-dm", true)
+	last := w.svc.Waiting("slack-D0OWNER001-dm", true)
+	if len(last) != 1 || strings.Contains(last[0].Content, ra.ID) || !strings.Contains(last[0].Content, rb.ID) {
+		t.Fatalf("past the cap: %+v", last)
+	}
+	if got := w.svc.Waiting("slack-D0OWNER001-dm", true); got != nil {
+		t.Fatalf("every request told %d times: %+v", MaxMentions, got)
+	}
+	// a decided one is not waiting
+	c, _ := w.svc.Request(ctx, ask("conv-c"))
+	if _, err := w.svc.Decide(ctx, Decision{ID: c.ID, Hash: c.Hash, By: "U0OWNER001"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.svc.Waiting("conv-c", true); got != nil {
+		t.Fatalf("a denied request waits: %+v", got)
+	}
+}

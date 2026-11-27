@@ -14,6 +14,7 @@ import (
 	"github.com/camfinc/stormo/internal/needletail/api"
 	"github.com/camfinc/stormo/internal/needletail/approvals"
 	"github.com/camfinc/stormo/internal/needletail/attach"
+	"github.com/camfinc/stormo/internal/needletail/followup"
 	"github.com/camfinc/stormo/internal/needletail/fsx"
 	"github.com/camfinc/stormo/internal/needletail/memory"
 	"github.com/camfinc/stormo/internal/needletail/messaging"
@@ -156,6 +157,7 @@ func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *pla
 	}
 	rt.approvals.Store(svc)
 	rt.agent.Notes = svc.Notes
+	rt.agent.Waiting = func(ctx context.Context, root string) []wire.Message { return rt.waiting(ctx, svc, root) }
 	rt.sched.SetApprovals(rt.askDelivery)
 	rt.sched.SetOwners(svc.Approvers)
 	tick := approvalTick // read here, not in the goroutine: tests change it between serves
@@ -175,6 +177,30 @@ func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *pla
 }
 
 func (rt *runtime) logf(s string) { rt.logger.Println(s) }
+
+// waiting is the note a turn a person takes part in gets about the requests still waiting for a
+// decision (approvals.Service.Waiting): those of its own conversation, or all of the agent's
+// when an approver writes (in Slack or Telegram, by id) or it is the owner's own conversation (the
+// app, the API). None for a turn no person is in: a scheduled run, a follow-up's or an outcome's
+// turn, a swarm thread, or an unverified author's.
+func (rt *runtime) waiting(ctx context.Context, svc *approvals.Service, root string) []wire.Message {
+	if messaging.Scheduled(ctx) || messaging.ApprovalOutcome(ctx) || followup.Firing(ctx) != "" || strings.HasPrefix(root, "swarm-bus-") {
+		return nil
+	}
+	if e := messaging.ExecutionOf(ctx); e != nil && messaging.BringsBack(e.Kind) {
+		return nil
+	}
+	approver := rt.operators.has(root)
+	if in, ok := messaging.InputOf(ctx); ok {
+		if !in.Verified || in.Ambient {
+			return nil
+		}
+		for _, u := range in.Users {
+			approver = approver || slices.Contains(svc.Approvers(), u)
+		}
+	}
+	return svc.Waiting(root, approver)
+}
 
 // trustWait is how long a "trust thread" waits for a turn running in its conversation (the
 // requesting one finishing) before the trust part is refused.

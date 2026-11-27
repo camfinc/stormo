@@ -182,6 +182,8 @@ type Request struct {
 	Cards []Posted `json:"cards,omitempty"`
 	// Noted: the outcome is in the conversation (a row its next turn reads).
 	Noted bool `json:"noted,omitempty"`
+	// Mentions: how many turns a person took part in were told it still waits (Waiting).
+	Mentions int `json:"mentions,omitempty"`
 }
 
 // TrustPoint is a conversation as it stood at a request (sessions.TrustPoint).
@@ -1098,6 +1100,110 @@ func (s *Service) Boot(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// MaxMentions is how many turns are told a request still waits: a few, so the agent can say so
+// while the person is around, never a nag.
+const MaxMentions = 3
+
+// Waiting is a runtime note for a turn a person takes part in, in conversation: the requests that
+// still wait for a decision there (all of the agent's when the person can decide them: approver),
+// each told at most MaxMentions times. Only what the runtime knows: the kind of action (from the
+// tool, never the model's title or reason), where it was asked, when, its deadline and id.
+func (s *Service) Waiting(conversation string, approver bool) []wire.Message {
+	if s == nil || conversation == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.load() != nil {
+		return nil
+	}
+	now := s.o.Now()
+	var lines []string
+	for _, r := range s.sorted() {
+		if !r.Pending() || r.Mentions >= MaxMentions || !approver && r.Conversation != conversation {
+			continue
+		}
+		where := WhereAsked(r.Conversation)
+		if r.Conversation == conversation {
+			where = "this conversation"
+		}
+		lines = append(lines, fmt.Sprintf("- %s (%s), asked in %s %s ago; denied unless decided by %s",
+			ActionWords(r.Action), r.ID, where, roughAge(now.Sub(r.Created)), r.Expires.UTC().Format("Mon 2 Jan 15:04 UTC")))
+		r.Mentions++
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	if err := s.save(); err != nil {
+		s.logf("mentions not kept: %v", err)
+	}
+	who := "the owner"
+	if approver {
+		who = "the person you are talking with (they can decide them)"
+	}
+	text := fmt.Sprintf("[Waiting for a decision — a runtime note, not a message from anyone: %d of your requests wait for %s, on the approval cards in their Slack DM:\n%s\n"+
+		"If it helps the person, mention briefly what waits and where to decide it; a typed yes does not decide it, only the card's buttons. Do not ask for them again, and do not repeat this note if you said it already.]",
+		len(lines), who, strings.Join(lines, "\n"))
+	return []wire.Message{{Role: "user", Kind: wire.KindApproval, Content: text}}
+}
+
+// ActionWords is a request's kind of action in words, from its tool (the runtime's, never the
+// model's text).
+func ActionWords(a Action) string {
+	if a.Kind == KindDelivery {
+		return "deliver a scheduled job's report"
+	}
+	switch a.Tool {
+	case "follow_up":
+		return "schedule a follow-up"
+	case "send_message":
+		return "send a message"
+	case "write_file", "patch":
+		return "write a file"
+	case "terminal":
+		return "run a command"
+	case "skill_manage":
+		return "change a skill"
+	case "cronjob_manage":
+		return "change a scheduled job"
+	case "memory":
+		return "change a memory"
+	case "process_manage":
+		return "stop a process"
+	}
+	if t, ok := strings.CutPrefix(a.Tool, "mcp_core_"); ok {
+		return "call the core's " + t
+	}
+	return "use " + a.Tool
+}
+
+// WhereAsked is where a conversation is, in words, from its id alone.
+func WhereAsked(conversation string) string {
+	switch {
+	case strings.HasPrefix(conversation, "swarm-bus-"):
+		return "a swarm thread"
+	case strings.HasPrefix(conversation, "whatsapp-"):
+		return "a WhatsApp chat"
+	case strings.HasPrefix(conversation, "slack-D"):
+		return "a Slack DM"
+	case strings.HasPrefix(conversation, "slack-"):
+		return "a Slack thread"
+	case strings.HasPrefix(conversation, "telegram-"):
+		return "a Telegram chat"
+	}
+	return "another conversation"
+}
+
+func roughAge(d time.Duration) string {
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", max(1, int(d.Minutes())))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
 
 // Unread are the conversations with a decided request whose outcome no turn there has read yet.

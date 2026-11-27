@@ -112,6 +112,10 @@ type Agent struct {
 	// outcome that could not be written while a turn ran): appended before the turn's input, then
 	// done is called.
 	Notes func(conversation string) (rows []wire.Message, done func())
+	// Waiting, when set, are runtime notes for a turn a person takes part in: what the agent still
+	// waits for a person to decide (approvals.Service.Waiting), appended after Notes. Runtime facts
+	// only, never the model's words.
+	Waiting func(ctx context.Context, conversation string) []wire.Message
 	// Decay, when set, is taint decay (approvals.endorse, docs/needletail.md §7): run as a turn
 	// starts, before its history is read, on the conversation's live session. It never fails the
 	// turn: what it cannot do leaves the conversation as it was.
@@ -256,6 +260,15 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 				}
 				history = append(history, stored...)
 				done()
+			}
+			if a.Waiting != nil {
+				if rows := a.Waiting(ctx, root); len(rows) > 0 {
+					stored, err := a.Store.Append(tip, rows...)
+					if err != nil {
+						return nil, err
+					}
+					history = append(history, stored...)
+				}
 			}
 		}
 	}
