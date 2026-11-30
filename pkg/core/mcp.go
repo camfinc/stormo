@@ -48,6 +48,9 @@ type CallMeta struct {
 	// it on the message, and the core asks that conversation's runtime (the sender's, by its key)
 	// whether its owner has endorsed it since, before it clears the mark.
 	Session string `json:"session,omitempty"`
+	// RowMarks is "1" when the calling runtime marks a run that reads a table row written from
+	// untrusted input (docs/tables.md): the core gives marked rows only to such a runtime.
+	RowMarks string `json:"row_marks,omitempty"`
 }
 
 // MCPTool is a tool the core serves.

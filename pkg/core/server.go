@@ -121,6 +121,9 @@ type CoreOptions struct {
 	NoFleet bool
 	// DB is core.db; nil opens the instance's (.swarm/core/core.db).
 	DB *DB
+	// TablesPath is tables.db (docs/tables.md); "" is the instance's beside core.db, or a
+	// temporary one when DB was given (tests).
+	TablesPath string
 	// Keys map core keys to agents; nil reads the instance's secrets file.
 	Keys *AgentKeys
 	// CapabilityGrants, Container, Services and CapabilityImage replace the broker's manifest grants,
@@ -184,12 +187,14 @@ type Core struct {
 	Fleet    *Fleet
 	Office   *Office
 	DB       *DB
-	Monitor  *Monitor
-	Bus      *Bus
-	Returns  *Returns
-	Workdir  *Workdir
-	Learner  *Learner
-	MCP      *MCP
+	// Tables are the agents' shared tables (tables.db).
+	Tables  *Tables
+	Monitor *Monitor
+	Bus     *Bus
+	Returns *Returns
+	Workdir *Workdir
+	Learner *Learner
+	MCP     *MCP
 	// Links are the agents' live wires (pkg/link); Runners the runners' (keyed by placement).
 	Links   *LinkHub
 	Runners *LinkHub
@@ -209,6 +214,8 @@ type Core struct {
 	// loopbackTrust: direct loopback requests may read the open views without a token.
 	loopbackTrust bool
 	ownDB         bool
+	// tablesTmp is the temporary directory holding tables.db when the caller gave core.db (tests)
+	tablesTmp string
 	// slackDirs caches each agent's Slack directory for the owner's pickers (in memory only).
 	slackDirs slackDirectories
 	whatsapp  whatsappConnections
@@ -241,6 +248,12 @@ func (c *Core) Close() error {
 	}
 	if c.ownDB {
 		c.DB.Close()
+	}
+	if c.Tables != nil {
+		c.Tables.Close()
+		if c.tablesTmp != "" {
+			_ = os.RemoveAll(c.tablesTmp)
+		}
 	}
 	return err
 }
@@ -498,7 +511,32 @@ func StartCore(o CoreOptions) (*Core, error) {
 		}})
 	broker.Recover() // before anything is served: a job of this run is never taken for a leftover
 	var c *Core
-	mcp := NewMCP(keys, BusTools(bus), WorkdirTools(workdir), CapabilityTools(broker), WhatsAppTools(func() *Core { return c }))
+	tablesPath, tablesTmp := o.TablesPath, ""
+	if tablesPath == "" {
+		tablesPath = TablesPath(inst.Root)
+		if !ownDB {
+			dir, err := os.MkdirTemp("", "stormo-tables-")
+			if err != nil {
+				return nil, err
+			}
+			tablesPath, tablesTmp = filepath.Join(dir, "tables.db"), dir
+		}
+	}
+	tables, err := OpenTables(TablesOptions{Path: tablesPath, Root: inst.Root, SecretPrefix: inst.Names.Secret,
+		Notify: func(agent, subject, body string) {
+			if err := bus.Notify(agent, subject, body, nil); err != nil {
+				log.Printf("tables: telling %s: %v", agent, err)
+			}
+		},
+		Apply: ApplyToAgentYAML(inst)})
+	if err != nil {
+		if ownDB {
+			db.Close()
+		}
+		return nil, err
+	}
+	tables.Refresh(true)
+	mcp := NewMCP(keys, BusTools(bus), WorkdirTools(workdir), CapabilityTools(broker), WhatsAppTools(func() *Core { return c }), TableTools(tables))
 	mcp.Guard = func(tool string, call ToolCall) error {
 		if c.Returns == nil {
 			return nil
@@ -519,7 +557,7 @@ func StartCore(o CoreOptions) (*Core, error) {
 	}
 	learner := NewLearner(LearnerOptions{Inst: inst, DB: db, Roster: bo.Roster, Deps: deps, Gateways: gateway})
 	c = &Core{Gateway: def, Gateways: gateway, Fleet: fleet, Office: office, DB: db, Monitor: monitor, Bus: bus, Workdir: workdir, Learner: learner, MCP: mcp, Links: links, Runners: runners, Broker: broker,
-		Relay: relay, inst: inst, keys: keys, owner: owner, loopbackTrust: inst.CoreLoopbackTrust, ownDB: ownDB, stop: make(chan struct{}), ingress: ingress, conversations: o.Conversations}
+		Relay: relay, inst: inst, keys: keys, owner: owner, loopbackTrust: inst.CoreLoopbackTrust, ownDB: ownDB, Tables: tables, tablesTmp: tablesTmp, stop: make(chan struct{}), ingress: ingress, conversations: o.Conversations}
 	// the return paths: a request from a person's conversation brings its outcome back there
 	c.Returns = NewReturns(ReturnsOptions{DB: db, Bus: bus,
 		Settings: func(agent string) *manifest.Returns {
@@ -582,6 +620,7 @@ func StartCore(o CoreOptions) (*Core, error) {
 				officeTick()
 			case <-minute.C:
 				c.PruneDeviceTurns() // finished replies leave memory on time, traffic or not
+				tables.Tick()        // definitions changed in agent.yaml, and the hourly snapshot
 			case <-prune.C:
 				if err := monitor.Prune(); err != nil {
 					log.Printf("core.db prune: %v", err)
@@ -654,6 +693,9 @@ func StartCore(o CoreOptions) (*Core, error) {
 			return
 		case path == "/api/devices" || strings.HasPrefix(path, "/api/devices/"):
 			c.handleDevices(w, r, who)
+			return
+		case path == "/api/tables" || strings.HasPrefix(path, "/api/tables/"):
+			c.handleTables(w, r, who)
 			return
 		case get && path == "/api/core":
 			// Which binary and which instance this core is, for clients deciding whether to attach.

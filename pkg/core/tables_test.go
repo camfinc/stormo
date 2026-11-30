@@ -43,7 +43,7 @@ var tick = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 func setAgentYAML(t *testing.T, root, id, unit, tables string) {
 	t.Helper()
 	p := filepath.Join(root, "agents", id, "agent.yaml")
-	write(t, p, fmt.Sprintf("format: 1\nid: %s\nname: %s\nunit: %s\nrole: r\nengine: {kind: hermes, version: 0.21.5}\nmodel: {name: openai/gpt-6-luna}\n", id, id, unit)+tables)
+	write(t, p, fmt.Sprintf("format: 1\nid: %s\nname: %s\nunit: %s\nrole: r\nengine: {kind: hermes, version: 0.21.5}\nmodel: {name: openai/gpt-6-luna}\nsecrets: [OPENROUTER_API_KEY]\n", id, id, unit)+tables)
 	tick = tick.Add(time.Minute) // a new mtime every write, so Refresh sees it
 	if err := os.Chtimes(p, tick, tick); err != nil {
 		t.Fatal(err)
