@@ -309,6 +309,9 @@ type Agent struct {
 	// Schedules are the agent's scheduled jobs; nil when the manifest has no schedules: (format 0
 	// keeps them in the engine's own file).
 	Schedules []Schedule `json:"schedules,omitempty"`
+	// Tables are the agent's shared tables, which the core keeps (tables:, docs/tables.md); nil:
+	// none.
+	Tables []Table `json:"tables,omitempty"`
 	// Format is the file's agent.yaml format (0 when it does not say); Legacy lists the format-0
 	// keys it still uses, for `check` to point at.
 	Format int      `json:"format"`
@@ -457,6 +460,7 @@ type raw struct {
 	Deploy          map[string]any   `yaml:"deploy"`
 	Voice           map[string]any   `yaml:"voice"`
 	Bus             map[string]any   `yaml:"bus"`
+	Tables          yaml.Node        `yaml:"tables"`
 }
 
 func str(v any) string {
@@ -800,10 +804,14 @@ func Parse(root, id, secretPrefix string, body []byte) (*Agent, error) {
 	if state == nil {
 		state = []State{}
 	}
+	tables, err := TablesOf(&m.Tables, where)
+	if err != nil {
+		return nil, err
+	}
 	return &Agent{
 		ID: mid, Name: str(m.Name), Unit: unit, Role: str(m.Role), Persona: persona, Voice: voice, Returns: returns, Engine: engine,
 		Channels: channels, Secrets: secrets, OptionalSecrets: optional, Actions: actions, Capabilities: capabilities, Env: envs,
-		State: state, Learning: learning, Deploy: deploy, Limits: limits, Schedules: schedules, Format: format, Legacy: legacy,
+		State: state, Learning: learning, Deploy: deploy, Limits: limits, Schedules: schedules, Tables: tables, Format: format, Legacy: legacy,
 	}, nil
 }
 
