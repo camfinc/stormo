@@ -284,6 +284,10 @@ func (c *Client) CallMarked(ctx context.Context, name string, args json.RawMessa
 	if e := messaging.ExecutionOf(ctx); e != nil {
 		meta["exec"], meta["op"], meta["exec_token"] = e.ID, e.NextOp(), e.Token
 	}
+	if messaging.RowReadingCoreTool(name) {
+		// this runtime marks a run that reads a marked row (ReadMark): the core may show it one
+		meta["row_marks"] = "1"
+	}
 	if len(meta) > 0 {
 		params["_meta"] = meta
 	}
@@ -360,8 +364,23 @@ func (c *Client) Tools(list []ToolInfo) []tools.Tool {
 
 // ReadMark is why reading a core tool's answer marks the reader's run ("" when it does not): a
 // swarm message msg_read or msg_thread shows whole, written by a run that held untrusted input
-// (the core keeps its mark). msg_inbox lists such a message without its words, so it never marks.
+// (the core keeps its mark), or a shared table's rows that carry one (table_rows, table_count's
+// groups). msg_inbox lists such a message without its words, so it never marks.
 func ReadMark(tool, text string) string {
+	if messaging.RowReadingCoreTool(tool) {
+		var a struct {
+			Table     string `json:"table"`
+			Untrusted string `json:"untrusted"`
+		}
+		if json.Unmarshal([]byte(text), &a) == nil && strings.TrimSpace(a.Untrusted) != "" {
+			why := strings.TrimSpace(a.Untrusted)
+			if r := []rune(why); len(r) > 200 {
+				why = string(r[:200]) + "…"
+			}
+			return fmt.Sprintf("read rows of the shared table %s that carry untrusted input (%s)", a.Table, why)
+		}
+		return ""
+	}
 	type msg struct {
 		From      string `json:"from"`
 		Untrusted string `json:"untrusted"`

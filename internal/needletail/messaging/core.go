@@ -4,12 +4,18 @@ package messaging
 // invoke. Unknown/new tools are writes until explicitly reviewed here.
 func ReadOnlyCoreTool(name string) bool {
 	switch name {
-	case "msg_inbox", "msg_read", "msg_thread", "fs_ls", "fs_info", "fs_locks", "cap_list", "cap_describe", "cap_status", "cap_jobs":
+	case "msg_inbox", "msg_read", "msg_thread", "fs_ls", "fs_info", "fs_locks", "cap_list", "cap_describe", "cap_status", "cap_jobs",
+		"table_list", "table_rows", "table_count":
 		return true
 	default:
 		return false
 	}
 }
+
+// RowReadingCoreTool is a core read that can show a shared table's rows (docs/tables.md): the
+// runtime says in the call's _meta (row_marks) that it marks the run when a row read carries
+// untrusted input, and the core gives marked rows only then.
+func RowReadingCoreTool(name string) bool { return name == "table_rows" || name == "table_count" }
 
 // CoordinationCoreTool is the closed set of core writes that move no content, which a run
 // holding untrusted input may call without a person: an acknowledgement in its own inbox, a lock
@@ -27,8 +33,9 @@ func CoordinationCoreTool(name string) bool {
 // MarkCarryingCoreTool is a core write a run holding untrusted input may call because the core
 // keeps the run's mark on what it writes (the call's _meta), and whoever reads it is marked in
 // turn: a message to another agent of the swarm. Talk inside the swarm needs no person; what a
-// marked reader then sends out of it does.
-func MarkCarryingCoreTool(name string) bool { return name == "msg_send" }
+// marked reader then sends out of it does. A table row (table_put) keeps the mark the same way
+// (docs/tables.md); deleting rows or proposing a table is not one.
+func MarkCarryingCoreTool(name string) bool { return name == "msg_send" || name == "table_put" }
 
 // MarkedRunCoreTool is whether a run holding untrusted input may call the core's tool name
 // without a person.
