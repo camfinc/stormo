@@ -8,7 +8,7 @@ import (
 )
 
 func coreUsage() string {
-	return core.Usage + "\n" + runnerUsage + "\n" + core.CapabilityUsage + "\n" + capabilityEditUsage + "\n" + core.DeviceUsage
+	return core.Usage + "\n" + runnerUsage + "\n" + core.CapabilityUsage + "\n" + capabilityEditUsage + "\n" + tablesUsage + "\n" + core.DeviceUsage
 }
 
 func runCore(inst *instance.Instance, sub string, rest []string) error {

@@ -212,6 +212,14 @@ var (
 	fAge         = fs.String("age", "", "")
 	fAccent      = fs.String("accent", "", "")
 	fLimit       = fs.Int("limit", 0, "")
+	fWhere       = fs.String("where", "", "")
+	fOrder       = fs.String("order", "", "")
+	fColumns     = fs.String("columns", "", "")
+	fOffset      = fs.Int("offset", 0, "")
+	fBy          = fs.String("by", "", "")
+	fIDs         = fs.String("ids", "", "")
+	fNote        = fs.String("note", "", "")
+	fOnly        = fs.String("only", "", "")
 	errUsage     = errors.New("usage")
 )
 
@@ -808,6 +816,9 @@ func run(args []string) error {
 
 	case "capability", "capabilities":
 		return capabilityCmd(inst, sub, rest)
+
+	case "tables", "table":
+		return tablesCmd(inst, sub, rest)
 
 	case "device", "devices":
 		return deviceCmd(inst, sub, rest)
