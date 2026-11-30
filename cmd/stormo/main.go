@@ -57,6 +57,8 @@ const usage = `stormo: manage %s agents (instance %s). Local containers by defau
   stormo start   [agent...]               local: build + start containers · remote: desired count 1
   stormo stop    [agent...]               local: stop, final nap kept      · remote: desired count 0
   stormo restart [agent...]               local: recycle like a redeploy   · remote: new deployment
+  stormo state keeps <agent>             each day's copy of its own data (state dir, runtime state), kept 30 days past nap pruning
+  stormo state export <agent> <day> --out <dir>   write that day's state files into a new folder, at their home paths
   stormo handoff <agent> --to local|remote  stop where it runs, carry its latest nap over, start there [--force]
   stormo learn   [agent...]               nap now (local), fold naps into proposals, show what to review
   stormo logs <agent> [-f] · chat <agent> "msg"|- [--session s] · nap-now <agent>   (local)
@@ -758,6 +760,46 @@ func run(args []string) error {
 			ops.PruneImages(deps)
 		}
 		result(lifecycleResult{"restart", string(where), ids}, nil)
+		return nil
+
+	case "state":
+		// an agent's own data, kept a day at a time past nap pruning (docs/tables.md)
+		if len(rest) == 0 || (sub != "keeps" && sub != "export") {
+			return withCode("usage", errors.New("usage: stormo state keeps <agent> | stormo state export <agent> <YYYY-MM-DD> --out <new folder>"))
+		}
+		id := rest[0]
+		if _, err := loadAgent(id); err != nil {
+			return err
+		}
+		if sub == "keeps" {
+			keeps, err := deps.StateKeeps(id, where)
+			if err != nil {
+				return err
+			}
+			result(map[string]any{"agent": id, "keeps": keeps}, func(w io.Writer) {
+				if len(keeps) == 0 {
+					fmt.Fprintf(w, "%s has no state keeps yet (the first prune after a dream writes them)\n", id)
+				}
+				for _, k := range keeps {
+					size := 0
+					for _, f := range k.Files {
+						size += f.Size
+					}
+					fmt.Fprintf(w, "%s-%s-%s  nap %s  %d files, %d KiB\n", k.Day[:4], k.Day[4:6], k.Day[6:], k.Nap, len(k.Files), size>>10)
+				}
+			})
+			return nil
+		}
+		if len(rest) < 2 || *fOut == "" {
+			return withCode("usage", errors.New("usage: stormo state export <agent> <YYYY-MM-DD> --out <new folder>"))
+		}
+		k, err := deps.ExportStateKeep(id, where, rest[1], *fOut)
+		if err != nil {
+			return err
+		}
+		result(map[string]any{"agent": id, "day": k.Day, "nap": k.Nap, "files": len(k.Files), "out": *fOut}, func(w io.Writer) {
+			fmt.Fprintf(w, "wrote %d state files of %s (nap %s) under %s; put back what you need into the agent's home with it stopped\n", len(k.Files), id, k.Nap, *fOut)
+		})
 		return nil
 
 	case "handoff":

@@ -52,6 +52,11 @@ func Prune(inst *instance.Instance, agent string, s Store, keep int) (*PruneRepo
 		latest = n.ID
 	}
 	start := time.Now()
+	// each day's state outlives its naps (keeps.go): written before any nap goes
+	kept, err := updateKeeps(s, agent, ids, start)
+	if err != nil {
+		return nil, err
+	}
 	keepSet := map[string]bool{latest: true}
 	for i := len(ids) - 1; i >= 0 && i >= len(ids)-keep; i-- {
 		keepSet[ids[i]] = true
@@ -72,7 +77,7 @@ func Prune(inst *instance.Instance, agent string, s Store, keep int) (*PruneRepo
 		return rep, err
 	}
 	rep.Kept = len(ids)
-	used := map[string]bool{}
+	used := kept
 	for _, id := range ids {
 		var n Nap
 		if ok, err := ReadJSON(s, NapKey(agent, id), &n); err != nil || !ok {

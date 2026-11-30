@@ -702,3 +702,21 @@ func humanBytes(n int64) string {
 	}
 	return fmt.Sprintf("%d B", n)
 }
+
+// StateKeeps lists agent id's daily state keeps where it runs (newest first).
+func (d *Deps) StateKeeps(id string, where place.Where) ([]loop.StateKeep, error) {
+	s, err := d.store(where)
+	if err != nil {
+		return nil, err
+	}
+	return loop.StateKeeps(s, id)
+}
+
+// ExportStateKeep writes agent id's state of day into dir (new or empty), at its home paths.
+func (d *Deps) ExportStateKeep(id string, where place.Where, day, dir string) (*loop.StateKeep, error) {
+	s, err := d.store(where)
+	if err != nil {
+		return nil, err
+	}
+	return loop.ExportStateKeep(s, id, day, dir)
+}
