@@ -52,6 +52,10 @@ snapshot back to the server room and notes what changed. This one is the bundled
 - **Capabilities.** Heavy or shared work (a browser, transcription, image generation, video
   renders) runs in workers the core wakes on demand, granted per agent
   ([docs/capabilities.md](docs/capabilities.md)).
+- **Tables.** Agents declare shared tables in agent.yaml (columns, key, who reaches them: their
+  unit, every agent, people); the core creates and migrates them, checks every read and write, and
+  snapshots them. Agents propose their own; people browse them in the app
+  ([docs/tables.md](docs/tables.md)).
 - **Linked devices.** A watch or a phone signs in once and reaches the fleet through a small device
   gateway, while the core stays on loopback ([docs/devices.md](docs/devices.md)). `apps/wearos` is
   a Wear OS app for it.
@@ -157,6 +161,7 @@ a skill named `stormo` that Stormo did not write is left alone unless you pass `
 The design in depth: [ARCHITECTURE.md](ARCHITECTURE.md). The core, the office and cores on other
 machines: [docs/core.md](docs/core.md). Capabilities agents call:
 [docs/capabilities.md](docs/capabilities.md). Schedules: [docs/schedules.md](docs/schedules.md).
+Shared tables and an agent's own data: [docs/tables.md](docs/tables.md).
 What other programs can rely on (the core's API, `--json`): [docs/api.md](docs/api.md).
 
 ## Everyday commands

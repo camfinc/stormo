@@ -848,6 +848,10 @@ version 4): `activity`, `messages`, `deliveries`, `findings`, `files`, `file_eve
 `learn_cycles`, `learn_runs`. `auth/chatgpt.json` stays a
 separate 0600 file and is never in the database.
 
+The agents' shared tables are a file of their own, `tables.db` beside core.db (docs/tables.md):
+the applied definitions (`stormo_tables`), the agents' proposals (`stormo_table_proposals`) and one
+`<agent>__<name>` table per declared table, snapshotted into `backups/tables/`.
+
 ## HTTP surface
 
 | path | who | purpose |
@@ -862,6 +866,7 @@ separate 0600 file and is never in the database.
 | `GET /api/agents/<id>/activity` (built) | owner token, or that agent's key | the same with sessions and previews |
 | `GET /api/messages`, `GET /api/findings`, `GET /api/workdir` (built) | owner token | bus threads in full; findings; workdir locks and changes |
 | `GET /api/learning` (built) | loopback | learning schedule and cycles, counts only |
+| `/api/tables[/…]` (built) | a person's token | the agents' shared tables people reach, proposals, snapshots (docs/tables.md, api.md) |
 | `POST /api/learn` (built) | owner token | start a learning cycle |
 | `GET /avatars/<agent>.png` (built) | loopback | the agent's persona portrait, read in place |
 | `/`, `/ui/app.js`, `/ui/style.css` (built) | loopback browser | the office UI |

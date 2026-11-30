@@ -71,6 +71,15 @@ among them. On Linux, agent containers reach the core through bridge listeners t
 | `GET /api/capabilities/jobs/<id>` | one job for the owner: as in the list, plus `output` (scrubbed as previews are, cut at 64 KB with a `note`). 404 for no such job. Read |
 | `POST /api/capabilities/jobs/<id>/cancel` | the owner's cancel: a queued or waiting job never runs, a running one is stopped; `error` "cancelled by the owner", and its agent gets the notice when it asked for one. → the job. Operate; audited |
 | `/api/sync/<layer>[/<path>]` | a runner's sync (operate token, `X-Stormo-Placement`): GET lists `files` [{`path`, `sha256`, `size`}] or reads one; PUT/DELETE with `X-Base-SHA256` (409 stale, 423 locked). Only group and its agents' units |
+| `GET /api/tables[?all=1]` | the agents' shared tables people reach (docs/tables.md): `tables` [{`table` (`<agent>.<name>`), `owner`, `name`, `description`, `columns` [{`name`, `type`, `required`, `description`, `was`}], `key`, `indexes`, `access` {`unit`, `group`, `people`}, `level` (read or write), `untrusted`, `rows`, `updated`, `error` (why its latest definition is not applied)}], and `proposals` [{`id`, `owner`, `table`, `definition`, `remove`, `reason`, `changes`, `widens`, `untrusted`, `created`, `status`, `decided`, `decided_by`, `note`}]: open ones, decided too with `all=1`. Read |
+| `GET /api/tables/rows?table=&where=&order=&columns=&limit=&offset=` | `table`, `rows` [{`_id`, `_created`, `_at`, `_by`, `_untrusted`, the columns}], `more`, `next_offset`, `untrusted`. `where` is a JSON filter, `order` and `columns` comma-separated (`-col` descending), `limit` at most 500. A table not shared with people is a 400. Read |
+| `GET /api/tables/count?table=&where=&by=` | `table`, `count`, `groups` [{the `by` columns, `count`}] (largest first, at most 200, `more`). Read |
+| `POST /api/tables/rows` | `{table, rows: [{column: value}]}` (at most 200; a row with the key, or `_id`, updates) → `table`, `inserted`, `updated`, `ids`. Only when the table's `people` access is write. Operate |
+| `POST /api/tables/delete` | `{table, ids}` or `{table, where}` → `table`, `deleted`. Operate |
+| `POST /api/tables/proposals/<id>` | `{decision: accept \| reject, note}` → the proposal. Accepting writes it into the agent's agent.yaml and migrates the table; 400 when it is not open or agent.yaml refuses it. Operate; audited |
+| `GET /api/tables/retired` | `tables`: tables gone from their agent.yaml whose rows are kept (`updated`: when retired). Read |
+| `POST /api/tables/drop` | `{table}`: a retired table's rows go for good (a snapshot first). Operate; audited |
+| `GET /api/tables/backups` / `POST /api/tables/backups` | `dir`, `backups` [{`file`, `path`, `at`, `kind` (hourly, manual, pre-migrate, pre-rename, pre-drop, pre-restore), `bytes`}] newest first / take a snapshot now → it. Read / operate |
 | `GET /api/tokens[?all=1]` | `tokens` [{`id`, `name`, `scope`, `created`, `expires`, `lastUsed`, `revoked`}], never values. Admin |
 | `POST /api/tokens` | `{name, scope: read \| operate \| admin, days}` (0 days never expires) → 201 `{token, info}`; the value is shown this once. Admin |
 | `DELETE /api/tokens/<name or id>` | revokes at once. Admin |
@@ -203,6 +212,17 @@ into an `error` event.
 | `device link <code> [--name n] [--grant status,review,chat] [--agents a,b\|*] --yes` | `device` (as in `GET /api/devices`); the preview (claims, address, fingerprint) as `step` events first. `--json` needs `--yes` |
 | `device deny <code>` · `device revoke <device>` · `device grants <device> [--grant …] [--agents …] [--name n]` | `{denied}` · `{revoked}` · `{device}`; a device is its id or its unique name |
 | `capability remove <name> --if-hash <h>` | as `show`, after the change. Codes: `in_use` (an agent is granted it), `not_found`, `conflict` |
+| `tables [--all]`, `tables proposals [--all]` | as `GET /api/tables` (`proposals` only, for the latter) |
+| `tables rows <agent>.<table> [--where j] [--order a,-b] [--columns a,b] [--limit n] [--offset n]` | as `GET /api/tables/rows` |
+| `tables count <agent>.<table> [--where j] [--by a,b]` | as `GET /api/tables/count` |
+| `tables put <agent>.<table>` (a JSON array of rows on stdin) | as `POST /api/tables/rows` |
+| `tables delete <agent>.<table> (--ids 1,2 \| --where j)` | `deleted` |
+| `tables accept\|reject <id> [--note n]` | the proposal after the decision |
+| `tables retired`, `tables drop <agent>.<table>` | `tables` / `dropped` |
+| `tables backups`, `tables backup` | `dir`, `backups` (read from the folder when the core is down) / the snapshot taken |
+| `tables restore <snapshot> [--only <agent>.<table>,<agent>]` | `restored`, `only`, `kept` (the pre-restore snapshot of the file it replaced). Refused while the core runs |
+| `state keeps <agent> [-r]` | `agent`, `keeps` [{`day` (YYYYMMDD), `nap`, `takenAt`, `files` [{`path`, `class`, `sha256`, `size`}]}] newest first: each day's state, kept 30 days past nap pruning |
+| `state export <agent> <YYYY-MM-DD> --out <dir> [-r]` | `agent`, `day`, `nap`, `files` (written), `out`: the day's state files under `out` at their home paths; `out` must be new or empty |
 
 `config` edits `agents/<id>/agent.yaml`, `agents/<id>/SOUL.md`, `units/<unit>/unit.yaml` and
 `units/<unit>/knowledge/<name>.md` (`<name>` letters, digits, `.`, `_`, `-`; `pkg/config`); any

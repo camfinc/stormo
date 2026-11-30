@@ -374,7 +374,9 @@ plus the latest nap:
 **Prune** (after every dream in `stormo learn` and the core's cycle; `loop.Prune`). A nap is
 working material: once the dream has folded it (its id is at or below the watermark) it is
 deleted, except the newest 3 and the one `latest.json` names, and so are the bodies (`blobs/`,
-`raw/`) no remaining nap refers to. Naps the dream has not read are never touched. A body written
+`raw/`) no remaining nap refers to. Before it deletes anything, the newest nap of each day leaves a
+state keep (`<agent>/keeps/<YYYYMMDD>.json`: its state files only), whose bodies stay for 30 days
+(`stormo state keeps|export`, docs/tables.md). Naps the dream has not read are never touched. A body written
 in the last hour is kept (a nap uploads bodies before its manifest), and a nap written during the
 prune that lost a body to it is dropped with `latest.json` moved back, so the next nap uploads
 again. Same code on disk and S3. Locally, the nap sidecar now runs at the manifest's
@@ -490,6 +492,21 @@ Planned shape (not built yet):
 - **Triggers**: EventBridge Scheduler / webhooks → SQS → bridge → the agent's API server
   (`POST /v1/runs` on :8642, `API_SERVER_KEY`). This replaces ad-hoc crons for cross-system events
   (an SLA breach in a support inbox, a new order). Agent-internal schedules stay in Hermes cron.
+
+## Tables
+
+Agents keep structured data in one of two places ([docs/tables.md](docs/tables.md)). An agent's
+**internal data** (its scripts' SQLite and files under its state dir, the runtime's state) stays in
+its home: nobody else reads it and it works with the core down; naps save it, and each day's copy
+outlives nap pruning for 30 days (state keeps). **Shared tables** are declared in agent.yaml
+(`tables:` columns, key, indexes, `access` for unit, group and people) and kept by the core in
+`tables.db`, as `<agent>__<name>`: the core migrates a table when its definition changes (refusing
+what does not fit, never retiring on a file that does not load), checks every read and write
+against `access`, keeps who wrote each row and the writer's untrusted mark, and snapshots the file
+hourly and before any rewrite. Agents reach tables through core tools (`table_*`) and propose their
+own (`table_define`, decided by a person, written into agent.yaml); people through `/api/tables`,
+`stormo tables` and the app. A table belongs in the core only when someone besides its agent reads
+or writes it.
 
 ## Core (control plane)
 

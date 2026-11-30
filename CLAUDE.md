@@ -17,7 +17,9 @@ on `examples/minimal` only.
   hashes, `learnings/evidence-v1.json` (`learning.EvidenceStore` version 1; the dream's merge refuses
   what it cannot read, readers read it as none), the engines' learning exports the dream reads
   (`engine.OutcomeEvidence`: an EvidenceStore v1; `engine.LearningProposals`: reflection proposals v1),
-  the review verdict hashes in core.db (a proposal shown with evidence: `evidence-review-v1`), the
+  the review verdict hashes in core.db (a proposal shown with evidence: `evidence-review-v1`),
+  `tables.db` (docs/tables.md: `stormo_*` by `user_version`, `<agent>__<name>` with the core's `_`
+  columns) and agent.yaml `tables:`, the nap store's state keeps (`<agent>/keeps/<YYYYMMDD>.json`), the
   linked devices in core.db (`devices`, `device_pairings`: public keys as JWK, grants as JSON, codes
   only hashed), `.swarm/ports.json`, the core's auth files (`.swarm/core/auth/chatgpt.json` is the default
   ChatGPT connection's, `auth/<name>/` another's, `registration.json` shared), stormo.yaml `connections:`, the secrets files (`secrets.local.yaml` and each
