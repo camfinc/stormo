@@ -470,3 +470,35 @@ func TestTablesDrop(t *testing.T) {
 		t.Errorf("retired = %+v", ret)
 	}
 }
+
+// A definition that narrows access in the same change as a type that does not fit: the type is
+// refused, the access applies at once.
+func TestTablesAccessAppliesWhenMigrationIsRefused(t *testing.T) {
+	root, tb := tablesFixture(t, "tables:\n  notes:\n    columns: {body: text}\n    access: {group: read, people: read}\n")
+	if _, err := tb.Put(atlas, PutRequest{Table: "notes", Rows: rows(t, `{"body":"not a number"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	setAgentYAML(t, root, "atlas", "sales", "tables:\n  notes:\n    columns: {body: integer}\n    untrusted: true\n    access: {unit: read}\n")
+	tb.Refresh(false)
+	a := applied(t, tb, "atlas.notes")
+	if a.Error == "" {
+		t.Fatal("the type change should be refused")
+	}
+	if c, _ := a.Def.Column("body"); c.Type != "text" || a.Def.Access.Group != "none" || a.Def.Access.People != "none" || !a.Def.Untrusted {
+		t.Errorf("applied = %+v", a.Def)
+	}
+	if list, _ := tb.List(person); len(list) != 0 {
+		t.Errorf("people still reach it: %+v", list)
+	}
+	if list, _ := tb.List(nova); len(list) != 0 {
+		t.Errorf("another unit still reaches it: %+v", list)
+	}
+	if ans, _ := tb.Rows(scout, RowsQuery{Table: "atlas.notes"}); ans == nil || ans.Untrusted == "" {
+		t.Errorf("the untrusted flag applies too: %+v", ans)
+	}
+	// still refused on the next refresh, still narrowed
+	tb.Refresh(false)
+	if list, _ := tb.List(person); len(list) != 0 {
+		t.Errorf("after another refresh: %+v", list)
+	}
+}

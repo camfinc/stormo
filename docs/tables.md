@@ -74,7 +74,8 @@ and brings each table to its definition:
 | a table removed | retired: hidden, rows kept until the owner runs `stormo tables drop` |
 
 A change that is refused leaves the table on its last applied definition (writes keep working
-with it). The error shows in `table_list`, `stormo tables` and the app, and the core tries again
+with it), except what needs no migration: `access`, `untrusted` and the description apply at once,
+so narrowing who reaches a table never waits on a type that does not fit. The error shows in `table_list`, `stormo tables` and the app, and the core tries again
 when the definition changes or at its next boot. A change that rewrites values, the key, a name
 or drops a table is preceded by a snapshot. An agent.yaml that does not load changes nothing;
 only a definition read in full retires a table.
@@ -157,7 +158,9 @@ copying them elsewhere is the instance's call.
 Naps go once the dream folds them, keeping the newest 3, so before a prune deletes anything the
 newest nap of each day leaves a keep (`<agent>/keeps/<YYYYMMDD>.json` in the nap store): that nap's
 state files only, never learning material or raw sessions. Bodies stay while a keep names them;
-a keep goes after 30 days.
+a keep goes after 30 days. An agent's state can hold personal data (a contacts database, per-person
+decision logs), so a row the agent deletes stays in the keeps for up to 30 more days: weigh that
+when an agent's data must be forgotten sooner. Unchanged files are stored once across keeps.
 
 ```
 stormo state keeps atlas

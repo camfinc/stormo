@@ -300,6 +300,7 @@ func (t *Tables) sync(owner string, defs []manifest.Table, force bool) []error {
 				continue // failed before as it is; a change to it, a forced refresh or a boot retries
 			}
 			if err := t.alter(cur, d); err != nil {
+				t.applyMeta(cur, d)
 				errs = append(errs, t.failed(owner, d, err))
 			}
 		case cur.Error != "":
@@ -315,6 +316,21 @@ func (t *Tables) sync(owner string, defs []manifest.Table, force bool) []error {
 		}
 	}
 	return errs
+}
+
+// applyMeta applies what needs no migration, who reaches the table, whether its rows hold
+// untrusted input and its description, even when the rest of d is refused: narrowing access never
+// waits on a type that does not fit.
+func (t *Tables) applyMeta(cur appliedTable, d manifest.Table) {
+	m := cur.Def
+	m.Access, m.Untrusted, m.Description = d.Access, d.Untrusted, d.Description
+	if m.Hash() == cur.Hash {
+		return
+	}
+	def, _ := json.Marshal(m)
+	if _, err := t.db.Exec(`UPDATE stormo_tables SET def = ?, hash = ? WHERE owner = ? AND name = ?`, string(def), m.Hash(), cur.Owner, cur.Name); err != nil {
+		log.Printf("tables: %s.%s: access not applied: %v", cur.Owner, cur.Name, err)
+	}
 }
 
 // failed records that d could not be applied: the table keeps its last applied definition.
