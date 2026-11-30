@@ -2,7 +2,7 @@ import StormoKit
 import SwiftUI
 
 enum SidebarItem: String, CaseIterable, Identifiable {
-    case office, agents, units, files, review, chat, providers, capabilities, core
+    case office, agents, units, files, tables, review, chat, providers, capabilities, core
     var id: String { rawValue }
 
     var title: String {
@@ -11,6 +11,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .agents: "Agents"
         case .units: "Units"
         case .files: "Files"
+        case .tables: "Tables"
         case .review: "Review"
         case .chat: "Chat"
         case .providers: "Providers"
@@ -25,6 +26,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .agents: "person.3"
         case .units: "rectangle.3.group"
         case .files: "folder"
+        case .tables: "tablecells"
         case .review: "checklist"
         case .chat: "bubble.left.and.text.bubble.right"
         case .providers: "cpu"
@@ -59,6 +61,7 @@ struct MainView: View {
                     case .agents: AgentsView()
                     case .units: UnitsView()
                     case .files: FilesView()
+                    case .tables: TablesView()
                     case .review: ReviewSectionView()
                     case .chat: ChatView()
                     case .providers: ProvidersView()

@@ -353,6 +353,12 @@ started.
 - **ChatGPT plan**: sign-in state, account, "Using ChatGPT plan", plan limit and when it lifts,
   **Manage usage**, in flight / queued / concurrency, per-agent usage.
 - **Core**: status, version, binary, pid, port, log tail, Start / Stop / Restart.
+- **Tables** (docs/tables.md, `/api/tables`): the agents' shared tables people reach, grouped by
+  agent, with rows, last write, access and a migration error when there is one; a table's rows in a
+  `Table` (sort, filter, page, system columns, a shield on rows written from untrusted input); add,
+  edit and delete where `people` access is write; the agents' open proposals with what each
+  changes and whether it widens access, Accept / Reject with a note; snapshots, backups (restoring
+  is a CLI step with the core stopped) and retired tables with Drop. Rows stay in memory only.
 - **Notifications** from diffs of consecutive snapshots (as the web feed): an agent stopped that the
   app did not stop, needs attention, plan limit hit and lifted, new learnings, core unreachable and
   back. Each kind can be turned off; bursts are coalesced; actions Restart and Open. Never the

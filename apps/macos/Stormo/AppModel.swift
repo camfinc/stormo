@@ -25,6 +25,8 @@ final class AppModel {
     let slack: SlackDirectoryStore
     /// The Linked Devices page: devices, pending pairings and linking (in memory only: rows carry IPs).
     let devices: DevicesStore
+    /// The Tables section's shared tables and their rows (in memory only: rows can name clients).
+    let tables: TablesStore
     /// The Chat section's conversations (in memory only: they hold client data).
     let chat = ChatStore()
 
@@ -68,6 +70,7 @@ final class AppModel {
         files = FilesStore(client: client, instanceRoot: nil)
         slack = SlackDirectoryStore(client: client)
         devices = DevicesStore(client: client)
+        tables = TablesStore(client: client)
     }
 
     // MARK: Startup
@@ -123,6 +126,7 @@ final class AppModel {
         slack.client = client
         slack.clear()
         devices.client = client
+        tables.client = client
         fleet.clear()
         avatars = [:]
     }
