@@ -78,7 +78,8 @@ type Client struct {
 	Internal bool
 	// Prepare, when set, readies a model's call before it goes: what the runtime adds that the
 	// model cannot (a voice note spoken in the agent's voice) as _meta entries, or an error that
-	// refuses the call. gated is whether the call would go to a person first. Set once at boot.
+	// refuses the call. gated is whether the call would go to a person first; ctx carries the
+	// calling conversation (messaging.SessionOf). Set once at boot.
 	Prepare func(ctx context.Context, name string, args json.RawMessage, gated bool) (map[string]string, error)
 
 	ids         atomic.Int64
@@ -341,6 +342,9 @@ func (c *Client) Tools(list []ToolInfo) []tools.Tool {
 			Run: func(ctx context.Context, env *tools.Env, args json.RawMessage) (any, error) {
 				why := tools.UntrustedWhy(ctx, env)
 				gated := why != "" && !messaging.MarkedRunMay(name, c.Internal)
+				if env != nil && env.Session != "" && messaging.SessionOf(ctx) == "" {
+					ctx = messaging.WithSession(ctx, env.Session)
+				}
 				var extra map[string]string
 				if c.Prepare != nil {
 					// before the gate: what cannot be offered to a person is refused, not carded
@@ -354,9 +358,6 @@ func (c *Client) Tools(list []ToolInfo) []tools.Tool {
 					// a person approves it; talk to another agent carries the mark instead, and
 					// under approvals.marked internal a capability job or a WhatsApp send goes
 					return nil, messaging.NeedsApproval("core tool "+name, why)
-				}
-				if env != nil && env.Session != "" && messaging.SessionOf(ctx) == "" {
-					ctx = messaging.WithSession(ctx, env.Session)
 				}
 				res, err := c.callWith(ctx, name, args, why, extra)
 				if err != nil {

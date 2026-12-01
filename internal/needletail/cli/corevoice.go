@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"github.com/camfinc/stormo/internal/needletail/voice"
@@ -19,9 +20,9 @@ const maxCoreVoice = 3<<20 + 512<<10
 // prepareCoreCall is the runtime's half of a core call the model makes (mcp.Client.Prepare): a
 // whatsapp_send with voice: true is spoken here, in the agent's voice and through the same pass as
 // a voice reply (redacted, speakable, within the longest note), and the core posts the note it is
-// given in _meta (Ogg Opus). Refused, so the agent sends text: no voice, a scheduled run (its
-// delivery is written), a send that would wait for a person (a voice message is not offered for
-// approval), or one with an image.
+// given in _meta (Ogg Opus). Refused, so the agent sends text: no voice; a turn no person asked in
+// (unattended: what it sends on its own is written); a send that would wait for a person (a voice
+// message is not offered for approval); or one with an image.
 func (rt *runtime) prepareCoreCall(ctx context.Context, name string, args json.RawMessage, gated bool) (map[string]string, error) {
 	if name != "whatsapp_send" {
 		return nil, nil
@@ -39,8 +40,8 @@ func (rt *runtime) prepareCoreCall(ctx context.Context, name string, args json.R
 	switch {
 	case rt.speaker == nil:
 		return nil, fmt.Errorf("%w: you have no voice: send it as text", messaging.ErrRefused)
-	case messaging.Scheduled(ctx):
-		return nil, fmt.Errorf("%w: a scheduled run does not speak: send it as text", messaging.ErrRefused)
+	case rt.unattended(ctx):
+		return nil, fmt.Errorf("%w: a voice note goes only where a person asked for one, and no person asked in this turn: send it as text", messaging.ErrRefused)
 	case gated:
 		return nil, fmt.Errorf("%w: a voice message is not offered for approval: send it as text", messaging.ErrRefused)
 	case a.Image != "":
@@ -64,4 +65,23 @@ func (rt *runtime) prepareCoreCall(ctx context.Context, name string, args json.R
 		meta["voice_with_text"] = "1"
 	}
 	return meta, nil
+}
+
+// unattended is whether ctx's turn runs with no person asking in it: a scheduled run, an
+// approval's outcome, a return or its recovery, or a swarm thread (another agent's message). A
+// follow-up a person asked for is not one.
+func (rt *runtime) unattended(ctx context.Context) bool {
+	if messaging.Scheduled(ctx) || messaging.ApprovalOutcome(ctx) {
+		return true
+	}
+	if e := messaging.ExecutionOf(ctx); e != nil && messaging.BringsBack(e.Kind) {
+		return true
+	}
+	root := messaging.SessionOf(ctx)
+	if rt.store != nil {
+		if r, ok := rt.store.Root(root); ok {
+			root = r
+		}
+	}
+	return strings.HasPrefix(root, "swarm-bus-")
 }

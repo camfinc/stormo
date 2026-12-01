@@ -167,7 +167,7 @@ func (g guide) render() string {
 			"conversational; not every voice note needs one. Answer in text when it is mostly things to read or copy (lists, steps, "+
 			"links, numbers, code) or when they asked for text. Add with_text when the reply has names, numbers, dates, links or "+
 			"steps. A note is at most %d seconds; give a shorter spoken version in say when the reply is longer. send_message "+
-			"(and whatsapp_send for a WhatsApp chat) takes voice: true for a message you send on your own, never from a scheduled run. Without a voice yet, pick one that fits you (voice search, "+
+			"(and whatsapp_send for a WhatsApp chat) takes voice: true for a message you send on your own when a person asked for a voice note. Without a voice yet, pick one that fits you (voice search, "+
 			"then choose).\n\n", g.VoiceSeconds)
 	}
 	head := fitText(b.String(), MaxGuide-post.Len(), guideCut)

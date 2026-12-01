@@ -38,6 +38,8 @@ func TestWhatsAppSendVoiceIsSpokenHere(t *testing.T) {
 		return rt.prepareCoreCall(ctx, name, json.RawMessage(args), gated)
 	}
 
+	// a person's WhatsApp DM asks for a voice note in a group
+	ctx = messaging.WithSession(ctx, "whatsapp-d589e2d4")
 	meta, err := call(ctx, "whatsapp_send", `{"chat":"120363000000000001@g.us","text":"Hola equipo, la clave es sekrit-value-123","voice":true}`, false)
 	if err != nil || meta["voice"] != base64.StdEncoding.EncodeToString([]byte("OggS fake opus")) || meta["voice_with_text"] != "" {
 		t.Fatalf("voice: %v %v", meta, err)
@@ -59,7 +61,9 @@ func TestWhatsAppSendVoiceIsSpokenHere(t *testing.T) {
 		gated bool
 		want  string
 	}{
-		{messaging.WithScheduled(ctx), `{"chat":"+1","text":"reporte","voice":true}`, false, "scheduled run does not speak"},
+		{messaging.WithScheduled(ctx), `{"chat":"+1","text":"reporte","voice":true}`, false, "no person asked"},
+		{messaging.WithApprovalOutcome(ctx), `{"chat":"+1","text":"hecho","voice":true}`, false, "no person asked"},
+		{messaging.WithSession(ctx, "swarm-bus-541"), `{"chat":"120363000000000001@g.us","text":"SLA: un chat","voice":true}`, false, "no person asked"},
 		{ctx, `{"chat":"+1","text":"hola","voice":true}`, true, "not offered for approval"},
 		{ctx, `{"chat":"+1","text":"hola","voice":true,"image":"/shared/group/a.png"}`, false, "not both"},
 	} {
