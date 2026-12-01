@@ -1384,6 +1384,26 @@ func (c *Connector) SendImage(ctx context.Context, chat types.JID, data []byte, 
 	return ids, nil
 }
 
+// SendVoice posts an Ogg Opus voice note on the agent's own account, unprompted like Send:
+// remembered with text (what it says, or the message it goes with), and in the chat's log for its
+// next turn's context.
+func (c *Connector) SendVoice(ctx context.Context, chat types.JID, data []byte, text string) (types.MessageID, error) {
+	if !c.connected() {
+		return "", ErrNotConnected
+	}
+	if !bytes.HasPrefix(data, []byte("OggS")) {
+		return "", errors.New("whatsapp: a voice note is Ogg Opus")
+	}
+	c.lane.Lock()
+	defer c.lane.Unlock()
+	id, err := c.postVoice(ctx, chat, data, text, nil)
+	if err != nil {
+		return "", err
+	}
+	c.log(ctx, logKey(chat), Line{ID: string(id), At: time.Now(), Mine: true, Text: strings.TrimSpace("[voice note] " + text)})
+	return id, nil
+}
+
 // postVoice sends an Ogg Opus voice note (a push-to-talk audio message), quoting quote when given,
 // and records it as the agent's with the start of its text.
 func (c *Connector) postVoice(ctx context.Context, chat types.JID, data []byte, text string, quote *waE2E.ContextInfo) (types.MessageID, error) {

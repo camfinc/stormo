@@ -50,6 +50,8 @@ func connectCore(rt *runtime) *coreLink {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := mcp.New(c.MCPURL, key, logf)
 	client.Internal = rt.cfg.Approvals.Internal()
+	// whatsapp_send's voice note is spoken here, in the agent's voice
+	client.Prepare = rt.prepareCoreCall
 	rt.core.Store(client) // a handler's route to another agent (coreForward)
 	if rt.files != nil {
 		// a file someone sent goes to the agent's capability job through the core, never /shared

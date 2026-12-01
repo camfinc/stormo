@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -117,6 +118,23 @@ func TestWhatsAppAccessAndConfiguration(t *testing.T) {
 	send(`{"chat":"120363000000000001@g.us","image":"/shared/group/missing.png"}`, "does not exist")
 	write(t, filepath.Join(inst.Root, "workdir", "group", "pic.png"), "\x89PNG\r\n\x1a\n")
 	send(`{"chat":"120363000000000001@g.us","image":"/shared/group/pic.png","text":"caption"}`, "not linked on this core")
+	// voice: the note is the runtime's (_meta.voice, Ogg Opus), never the model's; without one the
+	// send is refused, never posted as text
+	voiceSend := func(args, meta, want string) {
+		t.Helper()
+		_, out := rpc(t, c.MCP.Handle, atlasKey, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whatsapp_send","arguments":`+args+`,"_meta":`+meta+`}}`)
+		res, _ := out["result"].(map[string]any)
+		if text := fmt.Sprint(res["content"]); res["isError"] != true || !strings.Contains(text, want) {
+			t.Fatalf("%s %s: want an error with %q, got %v", args, meta, want, out)
+		}
+	}
+	ogg := base64.StdEncoding.EncodeToString([]byte("OggS fake opus"))
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true}`, `{}`, "voice note was not made")
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"audio":"`+ogg+`"}`, `{}`, "bad arguments")
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true}`, `{"voice":"bm90IG9nZw=="}`, "not Ogg Opus")
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"image":"/shared/group/pic.png"}`, `{"voice":"`+ogg+`"}`, "not both")
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"with_text":true}`, `{"voice":"`+ogg+`","voice_with_text":"1"}`, "not linked on this core")
+	voiceSend(`{"chat":"+393339999999","text":"hola","voice":true}`, `{"voice":"`+ogg+`"}`, "not one of your allowed_users")
 
 	if p := c.whatsappPolicy("missing"); p.Enabled || p.All || len(p.Users) != 0 {
 		t.Fatal("missing agent grants access")

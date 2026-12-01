@@ -51,7 +51,16 @@ type CallMeta struct {
 	// RowMarks is "1" when the calling runtime marks a run that reads a table row written from
 	// untrusted input (docs/tables.md): the core gives marked rows only to such a runtime.
 	RowMarks string `json:"row_marks,omitempty"`
+	// Voice is the voice note whatsapp_send posts when the call asks for one (voice: true): Ogg
+	// Opus, base64, spoken in the agent's voice by its runtime. The model never supplies audio.
+	// VoiceWithText is "1" when the message's text goes after the note.
+	Voice         string `json:"voice,omitempty"`
+	VoiceWithText string `json:"voice_with_text,omitempty"`
 }
+
+// MaxMCPRequest is the largest tools/call the core reads: room for a whatsapp_send voice note
+// (_meta.voice, base64) of a few minutes, besides its text.
+const MaxMCPRequest = 4 << 20
 
 // MCPTool is a tool the core serves.
 type MCPTool struct {
@@ -129,9 +138,9 @@ func (m *MCP) Handle(w http.ResponseWriter, r *http.Request) {
 		writeJSONBody(w, 401, errBody("unauthorized", "an agent core key is required"))
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
-	if err != nil || len(body) > 1<<20 {
-		writeRPC(w, json.RawMessage("null"), nil, &rpcError{-32700, "request unreadable or larger than 1 MiB"})
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxMCPRequest+1))
+	if err != nil || len(body) > MaxMCPRequest {
+		writeRPC(w, json.RawMessage("null"), nil, &rpcError{-32700, "request unreadable or larger than 4 MiB"})
 		return
 	}
 	var req rpcRequest

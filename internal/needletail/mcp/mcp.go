@@ -76,6 +76,10 @@ type Client struct {
 	// Internal is the agent's approvals.marked internal: a marked run also calls
 	// messaging.InternalCoreTool without a person. Set once at boot.
 	Internal bool
+	// Prepare, when set, readies a model's call before it goes: what the runtime adds that the
+	// model cannot (a voice note spoken in the agent's voice) as _meta entries, or an error that
+	// refuses the call. gated is whether the call would go to a person first. Set once at boot.
+	Prepare func(ctx context.Context, name string, args json.RawMessage, gated bool) (map[string]string, error)
 
 	ids         atomic.Int64
 	mu          sync.Mutex
@@ -259,6 +263,11 @@ func (c *Client) Call(ctx context.Context, name string, args json.RawMessage) (*
 // that sent it (messaging.SessionOf): once its owner endorses that conversation, the core clears
 // the message's mark.
 func (c *Client) CallMarked(ctx context.Context, name string, args json.RawMessage, why string) (*Result, error) {
+	return c.callWith(ctx, name, args, why, nil)
+}
+
+// callWith is CallMarked with the runtime's extra _meta entries (Prepare's).
+func (c *Client) callWith(ctx context.Context, name string, args json.RawMessage, why string, extra map[string]string) (*Result, error) {
 	if why != "" && !messaging.MarkedRunMay(name, c.Internal) {
 		return nil, messaging.Deferred("core tool "+name, why)
 	}
@@ -287,6 +296,11 @@ func (c *Client) CallMarked(ctx context.Context, name string, args json.RawMessa
 	if messaging.RowReadingCoreTool(name) {
 		// this runtime marks a run that reads a marked row (ReadMark): the core may show it one
 		meta["row_marks"] = "1"
+	}
+	for k, v := range extra {
+		if _, taken := meta[k]; !taken {
+			meta[k] = v
+		}
 	}
 	if len(meta) > 0 {
 		params["_meta"] = meta
@@ -326,7 +340,16 @@ func (c *Client) Tools(list []ToolInfo) []tools.Tool {
 			Schema:      info.InputSchema,
 			Run: func(ctx context.Context, env *tools.Env, args json.RawMessage) (any, error) {
 				why := tools.UntrustedWhy(ctx, env)
-				if why != "" && !messaging.MarkedRunMay(name, c.Internal) {
+				gated := why != "" && !messaging.MarkedRunMay(name, c.Internal)
+				var extra map[string]string
+				if c.Prepare != nil {
+					// before the gate: what cannot be offered to a person is refused, not carded
+					var err error
+					if extra, err = c.Prepare(ctx, name, args, gated); err != nil {
+						return nil, err
+					}
+				}
+				if gated {
 					// a tainted run's core write that carries content out (fs_write, cap_run, …):
 					// a person approves it; talk to another agent carries the mark instead, and
 					// under approvals.marked internal a capability job or a WhatsApp send goes
@@ -335,7 +358,7 @@ func (c *Client) Tools(list []ToolInfo) []tools.Tool {
 				if env != nil && env.Session != "" && messaging.SessionOf(ctx) == "" {
 					ctx = messaging.WithSession(ctx, env.Session)
 				}
-				res, err := c.CallMarked(ctx, name, args, why)
+				res, err := c.callWith(ctx, name, args, why, extra)
 				if err != nil {
 					if Away(err) {
 						return nil, fmt.Errorf("the swarm core is unreachable right now; try again later (%s)", name)
