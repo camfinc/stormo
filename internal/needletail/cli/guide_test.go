@@ -136,6 +136,15 @@ func TestGuideGolden(t *testing.T) {
 		!strings.Contains(got, "Read `manual/luau.md` before you write or change one") {
 		t.Error("the guide does not steer reusable work to Luau tools and the manual")
 	}
+	// approvals.marked: internal says what a marked run still sends without a person
+	internal := fullGuide()
+	internal.MarkedInternal = true
+	if g := internal.render(); !strings.Contains(g, "messages to your home channel or a person allowed to talk to you, your reports and your capability jobs still go out; the rest waits") || len(g) > MaxGuide {
+		t.Errorf("marked: internal:\n%s", g)
+	}
+	if strings.Contains(got, "still go out") {
+		t.Error("strict says what internal allows")
+	}
 	// without the manual's Luau page, luau_reference stands in
 	noPage := fullGuide()
 	noPage.Manual = nil

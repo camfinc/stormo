@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,7 +38,7 @@ func TestManualGolden(t *testing.T) {
 func TestManualLuauPage(t *testing.T) {
 	g := fullGuide()
 	for i := 0; i < 300; i++ {
-		g.Grants = append(g.Grants, "http:api-"+strings.Repeat("x", i%7)+".example.com")
+		g.Grants = append(g.Grants, fmt.Sprintf("http:api-%03d.example.com", i))
 	}
 	got := luauPage(g)
 	for _, b := range luau.Bindings() {
@@ -57,6 +60,11 @@ func TestManualLuauPage(t *testing.T) {
 		"`http_request{method, url, headers, body, timeout_ms}`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("manual/luau.md lacks %q", want)
+		}
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if len(line) > 2000 {
+			t.Fatalf("a line of %d bytes: read_file would cut it", len(line))
 		}
 	}
 	if strings.Contains(got, "## Luau tool functions") || !strings.Contains(got, "## Functions\n") {
@@ -86,6 +94,26 @@ func TestManualEnvironmentPage(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("manual/environment.md lacks %q", want)
 		}
+	}
+	for _, want := range []string{"not one from a documentation host the owner trusts", "Until it is endorsed (the owner trusts it) or reset:",
+		"- Any other write, a message elsewhere, a skill or a job change and a risky command wait for the owner's approval"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("manual/environment.md lacks %q", want)
+		}
+	}
+	// approvals.marked: internal: what goes out without a person, and what still waits
+	internal := fullGuide()
+	internal.MarkedInternal = true
+	in := environmentPage(internal)
+	for _, want := range []string{"Your owner lets a marked run reach your own people: a message to your home channel or to a person allowed to talk to you",
+		"a scheduled run's report to its own targets, your capability jobs", "(the run stays marked)",
+		"Any other write (your home, the shared space, skills, jobs, trusted memory), a message anywhere else and a risky command wait"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("manual/environment.md (marked: internal) lacks %q", want)
+		}
+	}
+	if strings.Contains(got, "Your owner lets a marked run") {
+		t.Error("strict says what internal allows")
 	}
 	// installed programs are not listed as missing, nor a missing one's alternative when that is missing too
 	if strings.Contains(got, "curl (use") || strings.Contains(got, "pip3 (use") {
@@ -246,5 +274,34 @@ func TestLookMachine(t *testing.T) {
 	}
 	if m := lookMachine(home, filepath.Join(dir, "none"), mounts); m.System != "" || m.BusyBox || m.ReadOnlyRoot {
 		t.Errorf("machine %+v", m)
+	}
+}
+
+// After boot the agent reads a page with read_file, as the guide tells it, and the file tools
+// never write the manual.
+func TestManualThroughTheFileTools(t *testing.T) {
+	h := home(t, "http://127.0.0.1:1/v1", "http://127.0.0.1:1/v1")
+	setenv(t, h)
+	rt, err := boot(h, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := rt.agent.Env
+	env.Session = "manual-test"
+	out, failed := rt.agent.Tools.Call(context.Background(), &env, "read_file", `{"path":"manual/environment.md"}`)
+	if failed || !strings.Contains(out, "# Environment") || !strings.Contains(out, "## Marked conversations") {
+		t.Errorf("read_file manual/environment.md: %s", out)
+	}
+	out, failed = rt.agent.Tools.Call(context.Background(), &env, "read_file", `{"path":"manual/luau.md"}`)
+	if failed || !strings.Contains(out, "## Functions") || strings.Contains(out, `"truncated":true`) {
+		t.Errorf("read_file manual/luau.md: %.300s", out)
+	}
+	for _, args := range []string{`{"path":"manual/x.md","content":"x"}`, `{"path":"manual/environment.md","content":"x"}`} {
+		if out, failed := rt.agent.Tools.Call(context.Background(), &env, "write_file", args); !failed {
+			t.Errorf("write_file %s: %s", args, out)
+		}
+	}
+	if body, _ := os.ReadFile(filepath.Join(h, "manual", "environment.md")); !strings.HasPrefix(string(body), "# Environment") {
+		t.Error("the page was overwritten")
 	}
 }

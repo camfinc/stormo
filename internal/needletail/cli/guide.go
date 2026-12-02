@@ -57,6 +57,9 @@ type guide struct {
 	// written this boot (none: the guide names none).
 	Machine machine
 	Manual  []page
+	// MarkedInternal: approvals.marked is internal, so a marked run reaches the owner's own
+	// audience without a person (docs/needletail.md §7, "Marked runs inside").
+	MarkedInternal bool
 }
 
 // render is the guide section: where things are and which call changes what, the one line about
@@ -118,8 +121,11 @@ func (g guide) render() string {
 	if g.Jailed {
 		b.WriteString("your commands run offline (a connection fails with \"Permission denied\") and ")
 	}
-	b.WriteString("writes go only to `work/<conversation>/`; the rest waits for the owner's approval (\"pending approval\": say so, never retry). " +
-		"Risky commands always do.")
+	b.WriteString("writes go only to `work/<conversation>/`; ")
+	if g.MarkedInternal {
+		b.WriteString("messages to your home channel or a person allowed to talk to you, your reports and your capability jobs still go out; ")
+	}
+	b.WriteString("the rest waits for the owner's approval (\"pending approval\": say so, never retry). Risky commands always do.")
 	if g.Split {
 		b.WriteString(" In an unmarked one your commands cannot reach `work/`: keep drafts in ")
 		if g.TmpDir != "" {

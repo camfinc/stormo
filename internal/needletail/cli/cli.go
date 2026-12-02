@@ -321,7 +321,8 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 		jail: js.state, files: files, speaker: speaker, voiceReplies: replies,
 		guide: guide{Home: cfg.Home, Shared: cfg.SharedRoots(), Split: split.Exec != nil, Jailed: js.launcher != nil, TmpDir: env.TmpDir, Luau: lr != nil, Grants: cfg.Luau.Grants, LuauTimeout: cfg.Limits.LuauTimeout,
 			ScriptTimeout: cfg.Limits.ScriptTimeout, Recall: recall.Auto, Voice: speaker != nil, VoiceSeconds: voiceSeconds(speaker),
-			CommandTimeout: cfg.Limits.CommandTimeout, BackgroundLifetime: cfg.BackgroundLifetime(), Machine: machineProbe(cfg.Home)}}
+			CommandTimeout: cfg.Limits.CommandTimeout, BackgroundLifetime: cfg.BackgroundLifetime(), Machine: machineProbe(cfg.Home),
+			MarkedInternal: cfg.Approvals.Internal()}}
 	// the manual first (manual.go): the guide names only the pages written
 	written, err := writeManual(cfg.Home, manualPages(rt.guide), logf)
 	if err != nil {
