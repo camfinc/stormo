@@ -26,6 +26,8 @@ input_schema:
     stills: {type: array, items: {type: number}, description: "seconds to grab PNG stills at; also writes contact.png"}
     still: {type: number, description: "render only the frame at this second, as <name>.png (a poster frame)"}
     name: {type: string, description: "output file name without extension (default the composition id)"}
+    concurrency: {type: integer, description: "browser tabs rendering frames at once (default half the CPUs; 1-2 for a heavy WebGL scene)"}
+    timeout_seconds: {type: integer, description: "how long a frame may take to get ready (default Remotion's 30 s; more for WebGL on the CPU or big models)"}
     gl: {type: string, enum: [angle, egl, swiftshader, swangle, vulkan, angle-egl], description: "Chromium's GL backend for WebGL / three.js scenes (swangle: WebGL 2 on the CPU; slow)"}
     public: {type: array, items: {type: object, properties: {file: {description: "a further handed-over file or folder: its name, or its index in files"}, at: {type: string, description: "a folder under public/ (default its root)"}}}, description: "put further handed-over files in the project's public/ (a folder's contents at `at`): media kept outside the project, loaded with staticFile()"}
 examples:

@@ -109,6 +109,8 @@ async function render(job) {
   const props = input.props && typeof input.props === "object" ? input.props : {};
   if (input.gl !== undefined && !GL.includes(input.gl)) throw new JobError(`gl is one of ${GL.join(", ")}`, 400);
   const chromiumOptions = input.gl ? { gl: input.gl } : {};
+  // a page slow to get ready (WebGL on the CPU, a model to load) needs more than Remotion's 30 s per frame
+  const timeoutInMilliseconds = Number.isFinite(input.timeout_seconds) ? Math.min(Math.max(input.timeout_seconds, 10), 600) * 1000 : undefined;
   const pub = await publicDir(job, project, input.public);
 
   let serveUrl;
@@ -131,7 +133,7 @@ async function render(job) {
   try {
     let composition;
     try {
-      composition = await selectComposition({ serveUrl, id: input.composition, inputProps: props, chromiumOptions });
+      composition = await selectComposition({ serveUrl, id: input.composition, inputProps: props, chromiumOptions, timeoutInMilliseconds });
     } catch (e) {
       throw new JobError(`composition ${input.composition}: ${String(e.message || e).split("\n")[0]}`);
     }
@@ -140,13 +142,14 @@ async function render(job) {
       const frame = Math.min(composition.durationInFrames - 1, Math.round(input.still * composition.fps));
       const png = path.join(job.out, `${name}.png`);
       try {
-        await renderStill({ composition, serveUrl, inputProps: props, output: png, frame, scale: typeof input.scale === "number" ? input.scale : 1, chromiumOptions });
+        await renderStill({ composition, serveUrl, inputProps: props, output: png, frame, scale: typeof input.scale === "number" ? input.scale : 1, chromiumOptions, timeoutInMilliseconds });
       } catch (e) {
         throw new JobError(`still failed: ${String(e.message || e).slice(0, 1500)}`);
       }
       return { file: path.basename(png), files: [path.basename(png)], width: composition.width, height: composition.height, frame };
     }
-    const opts = { composition, serveUrl, codec, outputLocation: outFile, inputProps: props, concurrency: cpuCount(), logLevel: "warn", chromiumOptions };
+    const concurrency = Number.isInteger(input.concurrency) && input.concurrency > 0 ? Math.min(input.concurrency, cpuCount()) : cpuCount();
+    const opts = { composition, serveUrl, codec, outputLocation: outFile, inputProps: props, concurrency, logLevel: "warn", chromiumOptions, timeoutInMilliseconds };
     if (Number.isInteger(input.crf)) opts.crf = input.crf;
     if (typeof input.scale === "number" && input.scale > 0 && input.scale <= 4) opts.scale = input.scale;
     if (typeof input.frames === "string" && /^\d+(-\d+)?$/.test(input.frames)) {
