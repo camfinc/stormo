@@ -66,6 +66,7 @@ func TestWhatsAppSendVoiceIsSpokenHere(t *testing.T) {
 		{messaging.WithSession(ctx, "swarm-bus-541"), `{"chat":"120363000000000001@g.us","text":"SLA: un chat","voice":true}`, false, "no person asked"},
 		{ctx, `{"chat":"+1","text":"hola","voice":true}`, true, "not offered for approval"},
 		{ctx, `{"chat":"+1","text":"hola","voice":true,"image":"/shared/group/a.png"}`, false, "not both"},
+		{ctx, `{"chat":"+1","text":"hola","voice":true,"file":"/shared/group/cut.mp4"}`, false, "not both"},
 	} {
 		if _, err := call(c.ctx, "whatsapp_send", c.args, c.gated); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: want %q, got %v", c.args, c.want, err)

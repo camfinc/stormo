@@ -21,6 +21,9 @@ import (
 // safe floor every client takes (the app itself may send larger ones).
 const MaxVideo = 16 << 20
 
+// ErrUpload marks a SendFile that failed while uploading the file: nothing reached the chat.
+var ErrUpload = errors.New("whatsapp: upload")
+
 // SendFile posts a file on the agent's own account, unprompted like Send: an MP4 every WhatsApp
 // client plays (H.264 video, AAC sound if any: probeMP4) up to MaxVideo as a video with caption
 // under it, anything else as a document named name with caption after it as a message. A caption
@@ -44,7 +47,7 @@ func (c *Connector) SendFile(ctx context.Context, chat types.JID, data []byte, n
 		sentAs = "video"
 		up, err := c.upload(ctx, data, whatsmeow.MediaVideo)
 		if err != nil {
-			return nil, "", fmt.Errorf("whatsapp: upload: %w", err)
+			return nil, "", fmt.Errorf("%w: %w", ErrUpload, err)
 		}
 		vid := &waE2E.VideoMessage{Mimetype: proto.String("video/mp4"), URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: proto.Uint64(up.FileLength),
@@ -64,7 +67,7 @@ func (c *Connector) SendFile(ctx context.Context, chat types.JID, data []byte, n
 		name = fileName(name)
 		up, err := c.upload(ctx, data, whatsmeow.MediaDocument)
 		if err != nil {
-			return nil, "", fmt.Errorf("whatsapp: upload: %w", err)
+			return nil, "", fmt.Errorf("%w: %w", ErrUpload, err)
 		}
 		doc := &waE2E.DocumentMessage{Mimetype: proto.String(documentMIME(name, data)), URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: proto.Uint64(up.FileLength),

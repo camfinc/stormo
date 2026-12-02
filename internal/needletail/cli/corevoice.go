@@ -30,6 +30,7 @@ func (rt *runtime) prepareCoreCall(ctx context.Context, name string, args json.R
 	var a struct {
 		Text     string `json:"text"`
 		Image    string `json:"image"`
+		File     string `json:"file"`
 		Voice    bool   `json:"voice"`
 		WithText bool   `json:"with_text"`
 		Say      string `json:"say"`
@@ -44,8 +45,9 @@ func (rt *runtime) prepareCoreCall(ctx context.Context, name string, args json.R
 		return nil, fmt.Errorf("%w: a voice note goes only where a person asked for one, and no person asked in this turn: send it as text", messaging.ErrRefused)
 	case gated:
 		return nil, fmt.Errorf("%w: a voice message is not offered for approval: send it as text", messaging.ErrRefused)
-	case a.Image != "":
-		return nil, errors.New("send a voice note or an image, not both")
+	case a.Image != "" || a.File != "":
+		// refused before the note is spoken (and paid for): the core refuses it too
+		return nil, errors.New("send one of a voice note, an image or a file, not both")
 	}
 	spoken, withText, err := rt.speaker.Prepare(rt.red.Redact(a.Text), voice.Request{Say: rt.red.Redact(a.Say), WithText: a.WithText})
 	if err != nil {

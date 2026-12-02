@@ -473,8 +473,10 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 	}
 	if errors.Is(err, whatsapp.ErrNotConnected) {
 		return nil, toolErr("your WhatsApp account is not connected right now; try again later")
-	} else if errors.Is(err, context.DeadlineExceeded) && len(ids) == 0 {
-		return nil, toolErr("it took over %s to send, so it was not sent: send a smaller file, or say where it is", whatsappSendTimeout)
+	} else if errors.Is(err, whatsapp.ErrUpload) && errors.Is(err, context.DeadlineExceeded) {
+		return nil, toolErr("the file took over %s to upload, so nothing was sent: send a smaller one, or say where it is", whatsappSendTimeout)
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		return nil, toolErr("sent %d part(s), then WhatsApp did not confirm within %s: the next part may have arrived; don't send it again without checking", len(ids), whatsappSendTimeout)
 	} else if err != nil {
 		return nil, toolErr("sent %d part(s), then failed: %v", len(ids), err)
 	}

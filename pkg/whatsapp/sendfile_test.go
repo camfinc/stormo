@@ -176,6 +176,14 @@ func TestSendFile(t *testing.T) {
 	if _, _, err = c.SendFile(ctx, group, nil, "x.pdf", ""); err == nil || !strings.Contains(err.Error(), "empty") {
 		t.Fatalf("empty file: %v", err)
 	}
+	// an upload that runs out of time is told apart: nothing reached the chat
+	c.upload = func(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+		return whatsmeow.UploadResponse{}, context.DeadlineExceeded
+	}
+	sent = nil
+	if _, _, err = c.SendFile(ctx, group, clip, "a.mp4", ""); !errors.Is(err, ErrUpload) || !errors.Is(err, context.DeadlineExceeded) || len(sent) != 0 {
+		t.Fatalf("upload timeout: %v (sent %d)", err, len(sent))
+	}
 	c.connected = func() bool { return false }
 	if _, _, err = c.SendFile(ctx, group, clip, "a.mp4", ""); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("unlinked: %v", err)
