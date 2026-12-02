@@ -19,6 +19,8 @@ input_schema:
     height: {type: integer, description: "render mode: canvas height in px (default from the same meta, else 1350)"}
     format: {type: string, enum: [png, jpeg, pdf], description: "render mode: default png"}
     wait_ms: {type: integer, description: "render mode: extra wait after fonts load, for animations to settle (default 300)"}
+    ready: {type: string, description: "render mode: a JavaScript expression the page makes true when it has laid itself out (window.ready); captured after it holds"}
+    report: {type: string, description: "render mode: a JavaScript expression whose JSON value the answer carries as report (what the page measured)"}
     name: {type: string, description: "render mode: output file name without extension"}
     session: {type: string, description: "keep this browser session (cookies, storage, the open page) for your next jobs with the same name; gone when the worker sleeps"}
     steps:

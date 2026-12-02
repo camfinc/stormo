@@ -14,4 +14,6 @@ the video, stills (`<name>-<seconds>s.png`) and `contact.png` are written to you
   right. Renders take time: start them with cap_start and let the notice wake you.
 - `master: {lufs: -16, true_peak: -1.5}` normalizes the soundtrack (two-pass loudnorm with a
   true-peak limiter) and keeps the video stream as rendered.
+- A three.js or WebGL scene (`@remotion/three`) needs `gl`: `swangle` gives WebGL 2 on the CPU here
+  (no GPU), so 3D frames are slow; draft such a piece with `scale: 0.5` or a `frames` range first.
 - A render that fails answers the bundler's or Remotion's error: fix the project and start again.

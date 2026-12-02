@@ -19,4 +19,7 @@ CSS, fonts and images load by relative path; the public web stays reachable for 
 images, private addresses and other folders do not) and captured at exactly `width`×`height` (or its
 `<meta name="still-size" content="1080x1350">`) as PNG, JPEG or PDF. The answer says
 `fits: false` when the page is larger than the canvas (fix the page rather than deliver a cut
-one) and lists `failed_requests` (a missing font or image shows there).
+one) and lists `failed_requests` (a missing font or image shows there). Further handed-over files and folders are served next to the page at
+`/<their name>/` (a kit of fonts and logos many pages share stays in one place). A page that lays itself out in script
+(fits its text, stacks blocks) says when it is done with `ready` (an expression, like
+`window.ready === true`), and `report` (an expression) hands back what it measured.

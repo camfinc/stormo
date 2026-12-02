@@ -19,6 +19,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MODULES = path.join(HERE, "node_modules");
 const ENTRIES = ["src/index.ts", "src/index.tsx", "src/index.js", "src/index.jsx", "remotion/index.ts", "remotion/index.tsx"];
 const CODECS = { h264: "mp4", h265: "mp4", vp9: "webm", prores: "mov", gif: "gif" };
+// Chromium's GL backends Remotion offers: a three.js or WebGL scene needs one (no GPU here: swangle,
+// SwiftShader through ANGLE, gives WebGL 2 on the CPU; slow but exact).
+const GL = ["angle", "egl", "swiftshader", "swangle", "vulkan", "angle-egl"];
 let ready = false;
 
 class JobError extends Error {
@@ -104,6 +107,8 @@ async function render(job) {
   const name = safeName(input.name, input.composition);
   const outFile = path.join(job.out, `${name}.${CODECS[codec]}`);
   const props = input.props && typeof input.props === "object" ? input.props : {};
+  if (input.gl !== undefined && !GL.includes(input.gl)) throw new JobError(`gl is one of ${GL.join(", ")}`, 400);
+  const chromiumOptions = input.gl ? { gl: input.gl } : {};
   const pub = await publicDir(job, project, input.public);
 
   let serveUrl;
@@ -126,7 +131,7 @@ async function render(job) {
   try {
     let composition;
     try {
-      composition = await selectComposition({ serveUrl, id: input.composition, inputProps: props });
+      composition = await selectComposition({ serveUrl, id: input.composition, inputProps: props, chromiumOptions });
     } catch (e) {
       throw new JobError(`composition ${input.composition}: ${String(e.message || e).split("\n")[0]}`);
     }
@@ -135,13 +140,13 @@ async function render(job) {
       const frame = Math.min(composition.durationInFrames - 1, Math.round(input.still * composition.fps));
       const png = path.join(job.out, `${name}.png`);
       try {
-        await renderStill({ composition, serveUrl, inputProps: props, output: png, frame, scale: typeof input.scale === "number" ? input.scale : 1 });
+        await renderStill({ composition, serveUrl, inputProps: props, output: png, frame, scale: typeof input.scale === "number" ? input.scale : 1, chromiumOptions });
       } catch (e) {
         throw new JobError(`still failed: ${String(e.message || e).slice(0, 1500)}`);
       }
       return { file: path.basename(png), files: [path.basename(png)], width: composition.width, height: composition.height, frame };
     }
-    const opts = { composition, serveUrl, codec, outputLocation: outFile, inputProps: props, concurrency: cpuCount(), logLevel: "warn" };
+    const opts = { composition, serveUrl, codec, outputLocation: outFile, inputProps: props, concurrency: cpuCount(), logLevel: "warn", chromiumOptions };
     if (Number.isInteger(input.crf)) opts.crf = input.crf;
     if (typeof input.scale === "number" && input.scale > 0 && input.scale <= 4) opts.scale = input.scale;
     if (typeof input.frames === "string" && /^\d+(-\d+)?$/.test(input.frames)) {
@@ -214,7 +219,8 @@ const server = http.createServer(async (req, res) => {
   try {
     send(200, await mine);
   } catch (e) {
-    send(e.code || 500, String(e.message || e));
+    // a JobError carries an HTTP status; a system error's code is a string (ENOENT): a 500, never a crash
+    send(Number.isInteger(e.code) && e.code >= 400 && e.code < 600 ? e.code : 500, String(e.message || e));
   }
 });
 

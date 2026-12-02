@@ -104,7 +104,8 @@ const server = http.createServer(async (req, res) => {
   try {
     send(200, await run(JSON.parse(raw), ac.signal));
   } catch (e) {
-    send(e.code || 500, String(e.message || e));
+    // a JobError carries an HTTP status; a system error's code is a string (ENOENT): a 500, never a crash
+    send(Number.isInteger(e.code) && e.code >= 400 && e.code < 600 ? e.code : 500, String(e.message || e));
   }
 });
 server.listen(PORT, () => console.log(`hyperframes: listening on :${PORT}`));

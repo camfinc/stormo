@@ -256,15 +256,22 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".htm": "text/html; charset
   ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav" };
 
 // serveFolder serves one folder on a loopback port of its own: nothing outside it, no listing.
-function serveFolder(root) {
+// extra: further handed-over files and folders, served at /<their name>/ next to the page's own.
+function serveFolder(root, extra = new Map()) {
   return new Promise((ok, fail) => {
     const srv = http.createServer(async (req, res) => {
-      const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
-      const p = path.resolve(root, "." + rel);
-      if (p !== root && !p.startsWith(root + path.sep)) return res.writeHead(403).end();
+      let rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
+      let base = root;
+      const first = rel.split("/")[1];
+      if (first && extra.has(first)) {
+        base = extra.get(first);
+        rel = rel.slice(first.length + 1) || "/";
+      }
+      const p = path.resolve(base, "." + rel);
+      if (p !== base && !p.startsWith(base + path.sep)) return res.writeHead(403).end();
       try {
         const real = await fs.realpath(p);
-        if (real !== root && !real.startsWith(root + path.sep)) return res.writeHead(403).end();
+        if (real !== base && !real.startsWith(base + path.sep)) return res.writeHead(403).end();
         const st = await fs.stat(real);
         if (!st.isFile()) return res.writeHead(404).end();
         res.writeHead(200, { "content-type": TYPES[path.extname(real).toLowerCase()] || "application/octet-stream", "content-length": st.size });
@@ -292,7 +299,10 @@ async function renderPage(job) {
   const width = clampInt(input.width ?? (meta && Number(meta[1])), 16, 8000, 1080);
   const height = clampInt(input.height ?? (meta && Number(meta[2])), 16, 8000, 1350);
   const format = ["png", "jpeg", "pdf"].includes(input.format) ? input.format : "png";
-  const srv = await serveFolder(root);
+  // further handed-over files (fonts, a kit shared by many pages) are served at /<name>/
+  const extra = new Map();
+  for (const f of job.files.slice(1)) extra.set(path.basename(f), await fs.realpath(f));
+  const srv = await serveFolder(root, extra);
   const port = srv.address().port;
   pageServers.add(port);
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
@@ -304,12 +314,22 @@ async function renderPage(job) {
     page.on("requestfailed", (r) => failed.length < 20 && failed.push(`${r.url()}: ${r.failure()?.errorText}`));
     await page.goto(`http://127.0.0.1:${port}/${rel.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" });
     await page.evaluate(() => document.fonts && document.fonts.ready);
+    // a page that lays itself out in script (fits text, measures) says when it is done
+    if (typeof input.ready === "string" && input.ready.trim()) {
+      await page.waitForFunction(input.ready).catch((e) => { throw Object.assign(new Error(`ready never held: ${String(e.message || e).split("\n")[0]}`), { code: 422 }); });
+    }
     await page.waitForTimeout(Math.min(Math.max(Number(input.wait_ms) || 300, 0), 10_000));
     const size = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }));
+    let report;
+    if (typeof input.report === "string" && input.report.trim()) {
+      report = await page.evaluate(input.report).catch((e) => ({ error: String(e.message || e).split("\n")[0] }));
+    }
     const name = fileName(input.name || path.basename(rel, path.extname(rel)), format === "jpeg" ? ".jpg" : "." + format, 0);
     if (format === "pdf") await page.pdf({ path: path.join(job.out, name), width: `${width}px`, height: `${height}px`, printBackground: true });
     else await page.screenshot({ path: path.join(job.out, name), type: format, quality: format === "jpeg" ? 92 : undefined, clip: { x: 0, y: 0, width, height } });
-    return { file: name, files: [name], width, height, page_size: size, fits: size.width <= width && size.height <= height, failed_requests: failed };
+    const answer = { file: name, files: [name], width, height, page_size: size, fits: size.width <= width && size.height <= height, failed_requests: failed };
+    if (report !== undefined) answer.report = report;
+    return answer;
   } finally {
     pageServers.delete(port);
     srv.close();
