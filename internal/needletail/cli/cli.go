@@ -320,7 +320,14 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	rt := &runtime{cfg: cfg, sec: sec, red: red, store: store, agent: agent, sched: s, followUps: fu, luau: lr, logger: logger, dmUsers: dmUser, operators: ops,
 		jail: js.state, files: files, speaker: speaker, voiceReplies: replies,
 		guide: guide{Home: cfg.Home, Shared: cfg.SharedRoots(), Split: split.Exec != nil, Jailed: js.launcher != nil, TmpDir: env.TmpDir, Luau: lr != nil, Grants: cfg.Luau.Grants, LuauTimeout: cfg.Limits.LuauTimeout,
-			ScriptTimeout: cfg.Limits.ScriptTimeout, Recall: recall.Auto, Voice: speaker != nil, VoiceSeconds: voiceSeconds(speaker)}}
+			ScriptTimeout: cfg.Limits.ScriptTimeout, Recall: recall.Auto, Voice: speaker != nil, VoiceSeconds: voiceSeconds(speaker),
+			CommandTimeout: cfg.Limits.CommandTimeout, BackgroundLifetime: cfg.BackgroundLifetime(), Machine: machineProbe(cfg.Home)}}
+	// the manual first (manual.go): the guide names only the pages written
+	written, err := writeManual(cfg.Home, manualPages(rt.guide), logf)
+	if err != nil {
+		logf(fmt.Sprintf("manual: %v: the guide names the pages written", err))
+	}
+	rt.guide.Manual = written
 	rt.setGuide()
 	// what a gate holds for a person goes to the approvals (serve's; refused without them), and a
 	// risky command needs one in any conversation (docs/needletail.md §7)

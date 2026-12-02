@@ -586,7 +586,7 @@ func HandlerReference() string {
 }
 
 // ReferenceTool is luau_reference: the full reference of the functions Luau tools and handlers
-// get, and of the events (the system prompt carries the compact form).
+// get, and of the events (the runtime's manual carries it too, manual/luau.md).
 func ReferenceTool() tools.Tool {
 	return tools.Tool{Name: "luau_reference",
 		Description: "The full reference for writing Luau tools and event handlers: every function (arguments, result, grant, an example) " +

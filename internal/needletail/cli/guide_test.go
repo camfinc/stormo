@@ -2,7 +2,6 @@ package cli
 
 import (
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,12 +13,36 @@ import (
 
 var updateGolden = flag.Bool("update", false, "rewrite testdata goldens")
 
-// The guide section is generated (the home's layout, the Luau registry, the agent's grants, the
-// messaging rules) and pinned here; it stays within MaxGuide, since it is in every turn.
-func TestGuideGolden(t *testing.T) {
-	full := guide{Home: "/opt/data", Shared: []string{"/shared/group", "/shared/sales"}, Split: true, Jailed: true, TmpDir: "/opt/data/.tmp", Luau: true,
+// testMachine is a machine as the image's probe finds it (Alpine, BusyBox, no pip), fixed so the
+// goldens do not depend on the machine the tests run on.
+func testMachine() machine {
+	m := machine{System: "Alpine Linux v3.22", BusyBox: true, Python: "3.12.12", PythonKnown: true, ReadOnlyRoot: true}
+	for _, p := range manualPrograms {
+		switch p.name {
+		case "bash", "python3", "git", "curl", "wget", "jq", "grep", "sed", "awk", "find", "unzip", "tar", "gzip", "diff", "base64", "sha256sum":
+			m.Have = append(m.Have, p.name)
+		default:
+			m.Missing = append(m.Missing, p.name)
+		}
+	}
+	return m
+}
+
+// fullGuide is an agent with everything on: the uid split and the jail, Luau, Slack, recall and
+// the manual's pages.
+func fullGuide() guide {
+	g := guide{Home: "/opt/data", Shared: []string{"/shared/group", "/shared/sales"}, Split: true, Jailed: true, TmpDir: "/opt/data/.tmp", Luau: true,
 		Grants: []string{"fs.read:home", "fs.write:home", "core:msg_*", "http:api.example.com", "message:slack"}, LuauTimeout: 30, ScriptTimeout: 900,
-		Slack: true, Broadcast: false, Recall: true}
+		Slack: true, Broadcast: false, Recall: true, CommandTimeout: 180, Machine: testMachine()}
+	g.Manual = manualPages(g)
+	return g
+}
+
+// The guide section is generated (the home's layout, the machine, the manual's pages, the
+// messaging rules) and pinned here; it stays within MaxGuide, since it is in every turn. How to
+// write Luau is in the manual, not in the guide.
+func TestGuideGolden(t *testing.T) {
+	full := fullGuide()
 	got := full.render()
 	golden := filepath.Join("testdata", "guide.golden")
 	if *updateGolden {
@@ -37,18 +60,30 @@ func TestGuideGolden(t *testing.T) {
 	if len(got) > MaxGuide {
 		t.Errorf("the guide is %d bytes, over %d", len(got), MaxGuide)
 	}
-	for _, b := range luau.Bindings() {
-		name := b.Global
-		if name == "" {
-			name = "nt." + b.Name
+	// the manual's pages are named, each with what it covers; the functions are not in the guide
+	for _, p := range full.Manual {
+		if !strings.Contains(got, "`manual/"+p.Name+"`: "+p.About) {
+			t.Errorf("the guide does not name manual/%s", p.Name)
 		}
-		if !strings.Contains(got, "`"+name) {
-			t.Errorf("the guide lacks %s", name)
+	}
+	for _, absent := range []string{"http_request", "json_decode", "--[[needletail", "fs.read:home", "luau_timeout"} {
+		if strings.Contains(got, absent) {
+			t.Errorf("the guide carries %q, which is the manual's", absent)
 		}
 	}
 	for _, e := range luau.EventNames {
-		if !strings.Contains(got, "`"+e+"`") {
-			t.Errorf("the guide lacks %s", e)
+		if !strings.Contains(got, e) {
+			t.Errorf("the guide does not say a handler answers %s", e)
+		}
+	}
+	// what an agent gets wrong by reflex is in every turn: the system and its tools, installing,
+	// the programs that are not there
+	for _, want := range []string{"The terminal runs on Alpine Linux v3.22 with BusyBox's core tools (GNU-only options fail).",
+		"Nothing can be installed (no system packages, no pip).", "Not installed: rg, pip3, node, sqlite3, ffmpeg, file.",
+		"python3 has only its standard library (no requests, PIL, numpy).",
+		"`manual/environment.md` lists what is there and what to use instead."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the guide lacks %q", want)
 		}
 	}
 	// with Telegram beside Slack (or alone) the messaging rules name its targets and still fit
@@ -61,9 +96,9 @@ func TestGuideGolden(t *testing.T) {
 	}
 	// what this runtime does not run is not described
 	min := guide{Home: "/opt/data"}.render()
-	for _, absent := range []string{"Luau", "send_message", "own user", "confined", "TMPDIR"} {
+	for _, absent := range []string{"Luau", "send_message", "own user", "confined", "TMPDIR", "manual/", "offline", "Not installed"} {
 		if strings.Contains(min, absent) {
-			t.Errorf("a guide without Luau, Slack or the uid split mentions %q:\n%s", absent, min)
+			t.Errorf("a guide without Luau, Slack, the uid split or a manual mentions %q:\n%s", absent, min)
 		}
 	}
 	t.Logf("guide: %d bytes in full, %d without Luau and Slack", len(got), len(min))
@@ -82,45 +117,35 @@ func TestGuideGolden(t *testing.T) {
 		}
 	}
 	// a tainted conversation's writes go to its work directory and the rest waits for approval;
-	// the guide says so, with or without Luau and Slack
+	// the guide says so, with or without Luau and Slack; jailed, that its commands run offline,
+	// and split, that an unmarked conversation's commands never reach work/
 	for _, g := range []string{got, min} {
 		if !strings.Contains(g, "## Untrusted input") || !strings.Contains(g, "work/<conversation>/") || !strings.Contains(g, "pending approval") {
 			t.Errorf("the guide does not say what a tainted conversation may do:\n%s", g)
 		}
 	}
+	for _, want := range []string{"web pages you read mark a conversation", "your commands run offline (a connection fails with \"Permission denied\")",
+		"In an unmarked one your commands cannot reach `work/`: keep drafts in $TMPDIR or your home."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the guide lacks %q", want)
+		}
+	}
 	// reusable tools and job scripts belong in skills as Luau (tested with luau_test); the terminal
-	// is for one-off inspection
-	if !strings.Contains(got, "Write reusable tools and job scripts as Luau tools in skills") || !strings.Contains(got, "terminal for one-off inspection") {
-		t.Error("the guide does not steer reusable work to Luau tools")
+	// is for one-off inspection; the manual has how
+	if !strings.Contains(got, "Write reusable tools and job scripts as Luau tools in skills") || !strings.Contains(got, "terminal for one-off inspection") ||
+		!strings.Contains(got, "Read `manual/luau.md` before you write or change one") {
+		t.Error("the guide does not steer reusable work to Luau tools and the manual")
 	}
-	// the two bounds are told apart: a tool's and a message handler's, an on_schedule handler's
-	if !strings.Contains(got, "30 s (tools, handlers; luau_timeout)") || !strings.Contains(got, "900 s (on_schedule, .luau job scripts; script_timeout)") {
-		t.Error("the guide does not tell luau_timeout from script_timeout")
-	}
-}
-
-// MaxGuide holds in render, not only in this test: a reference that grew past it is cut at a
-// line, with a pointer to luau_reference, and the messaging rules after it stay whole.
-func TestGuideStaysWithinMaxGuide(t *testing.T) {
-	was := compactReference
-	t.Cleanup(func() { compactReference = was })
-	compactReference = func() string { return strings.Repeat("- `nt.fn(x)`: a function with a long description.\n", 600) }
-	g := guide{Home: "/opt/data", Luau: true, LuauTimeout: 30, ScriptTimeout: 30, Slack: true}
-	got := g.render()
-	if len(got) > MaxGuide {
-		t.Fatalf("the guide is %d bytes, over %d", len(got), MaxGuide)
-	}
-	if !strings.Contains(got, "luau_reference has the rest") || !strings.Contains(got, "## Messages\n") ||
-		!strings.HasSuffix(got, "A scheduled run's final reply is its delivery: do not send it yourself.\n\n") {
-		t.Errorf("the guide:\n%s", got)
-	}
-	if i := strings.Index(got, "…: luau_reference has the rest"); i < 1 || got[i-1] != '\n' {
-		t.Error("the reference was not cut at a line")
+	// without the manual's Luau page, luau_reference stands in
+	noPage := fullGuide()
+	noPage.Manual = nil
+	if g := noPage.render(); !strings.Contains(g, "luau_reference has the format, the events and every function.") || strings.Contains(g, "manual/") {
+		t.Errorf("a guide without the manual:\n%s", g)
 	}
 }
 
-// boot puts the guide in the system prompt, after the skills and before the current time, and
-// registers luau_reference for the full form.
+// boot writes the manual and puts the guide in the system prompt, after the skills and before
+// the current time, naming the pages it wrote; luau_reference is registered for the reference.
 func TestGuideInSystemPrompt(t *testing.T) {
 	h := home(t, "http://127.0.0.1:1/v1", "http://127.0.0.1:1/v1")
 	setenv(t, h)
@@ -133,29 +158,37 @@ func TestGuideInSystemPrompt(t *testing.T) {
 	if i < 0 || j < i || k < j || strings.Contains(p, "## Messages\n") {
 		t.Errorf("system prompt:\n%s", p)
 	}
+	for _, name := range []string{manualEnvironment, manualLuau} {
+		if !strings.Contains(p, "`manual/"+name+"`") {
+			t.Errorf("the system prompt does not name manual/%s", name)
+		}
+		info, err := os.Stat(filepath.Join(h, "manual", name))
+		if err != nil || info.Mode().Perm() != 0o640 {
+			t.Errorf("manual/%s: %v %v", name, info, err)
+		}
+	}
 	if _, ok := rt.agent.Tools.Get("luau_reference"); !ok {
 		t.Error("no luau_reference tool")
 	}
 }
 
-// The guide's variable parts are budgeted too: many grants are summarised past a share of the
-// guide (with where to see the rest), and even very long paths never take it over MaxGuide.
+// The guide's variable parts are budgeted: very long paths are clipped and the missing programs
+// it names bounded, so the guide never outgrows MaxGuide.
 func TestGuideBudgetsItsVariableParts(t *testing.T) {
-	grants := []string{}
-	for i := 0; i < 500; i++ {
-		grants = append(grants, fmt.Sprintf("http:api-%03d.internal.example.com", i))
-	}
-	g := guide{Home: "/opt/data", Shared: []string{"/shared/group", "/shared/sales"}, Luau: true, Grants: grants, LuauTimeout: 30, ScriptTimeout: 900, Slack: true}
-	got := g.render()
-	if len(got) > MaxGuide {
-		t.Fatalf("the guide is %d bytes with 500 grants, over %d", len(got), MaxGuide)
-	}
-	if !strings.Contains(got, "http:api-000.internal.example.com") || !strings.Contains(got, "more (") || !strings.HasSuffix(got, "do not send it yourself.\n\n") {
-		t.Errorf("the guide:\n%s", got)
-	}
+	g := fullGuide()
+	g.Telegram, g.Voice, g.VoiceSeconds = true, true, 60
+	g.Machine.Missing = append(g.Machine.Missing, g.Machine.Have...)
+	g.Machine.Have = []string{"sh"}
 	g.Home = "/" + strings.Repeat("h", 9000)
 	g.Shared = []string{"/" + strings.Repeat("g", 9000), "/" + strings.Repeat("u", 9000)}
-	if got := g.render(); len(got) > MaxGuide {
+	g.TmpDir = g.Home + "/.tmp"
+	got := g.render()
+	if len(got) > MaxGuide {
 		t.Fatalf("the guide is %d bytes with long paths, over %d", len(got), MaxGuide)
+	}
+	line := got[strings.Index(got, "Not installed: "):]
+	line = line[:strings.Index(line, ".")]
+	if n := strings.Count(line, ",") + 1; n != maxGuideMissing {
+		t.Errorf("the guide names %d missing programs: %s", n, line)
 	}
 }

@@ -624,7 +624,7 @@ func TestSetGroup(t *testing.T) {
 // Protected names compare as Unicode case folds, one path segment at a time: ſ (long s) is s and
 // K (the Kelvin sign) is k, as a case-insensitive filesystem may take them.
 func TestProtectedFolds(t *testing.T) {
-	for _, rel := range []string{"ſtate/needletail/x", "ſessions", "SESSIONS/a.json", ".ſwarm/booted.json", "Cron/jobs.json", "needletail.yaml", "NEEDLETAIL.YAML", "LOGS/audit", "ſoul.md", "MEMORIES/memory.md"} {
+	for _, rel := range []string{"ſtate/needletail/x", "ſessions", "SESSIONS/a.json", ".ſwarm/booted.json", "Cron/jobs.json", "needletail.yaml", "NEEDLETAIL.YAML", "LOGS/audit", "ſoul.md", "MEMORIES/memory.md", "manual/luau.md", "Manual"} {
 		if !isProtected(rel) {
 			t.Errorf("%s writable", rel)
 		}

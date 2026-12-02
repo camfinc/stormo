@@ -16,6 +16,13 @@ import (
 // through it with WriteAtomicIn.
 const TmpDir = ".needletail-tmp"
 
+// ManualDir is the runtime's manual in the home, relative to the home (docs/needletail.md §4.4):
+// pages the runtime writes at every boot about the machine and how to write Luau, which the agent
+// reads when the work needs them instead of carrying them in every prompt. The runtime's own,
+// readable by the agent's commands and never written by them or by the file tools; no snapshot
+// rule claims it, so it is never napped.
+const ManualDir = "manual"
+
 // WriteAtomic writes path through a fsynced temporary file in the same directory and a rename,
 // then fsyncs the directory. perm is the new file's mode.
 func WriteAtomic(path string, body []byte, perm os.FileMode) error {

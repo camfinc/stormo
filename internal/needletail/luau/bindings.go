@@ -30,7 +30,7 @@ type Binding struct {
 	Local bool
 	// Write: the call changes something or reaches out (refused by luau_test's dry run).
 	Write bool
-	// Fields are a Spread binding's table fields as the compact reference shows them.
+	// Fields are a Spread binding's table fields as the reference shows them ({method, url, …}).
 	Fields string
 
 	run func(ctx context.Context, c *Call, in json.RawMessage) (any, error)
@@ -168,8 +168,8 @@ func bindingByName() map[string]Binding {
 	return m
 }
 
-// Reference is the registry as markdown, for the system prompt (every function, its arguments,
-// result, grant and an example).
+// Reference is the registry as markdown (every function, its arguments, result, grant and an
+// example; then the events): what luau_reference returns and the runtime's manual carries.
 func Reference() string {
 	var sb strings.Builder
 	sb.WriteString("## Luau tool functions\n\n")
@@ -186,7 +186,10 @@ func Reference() string {
 		}
 		call := "(" + strings.Join(args, ", ") + ")"
 		if b.Spread {
-			call = "{…}"
+			call = "{" + b.Fields + "}"
+			if b.Fields == "" {
+				call = "{…}"
+			}
 		}
 		fmt.Fprintf(&sb, "### nt.%s%s", b.Name, call)
 		if b.Global != "" {
@@ -214,36 +217,5 @@ func Reference() string {
 		"libraries, `os.time`, `os.clock`, `collectgarbage(\"count\")` and `print` (captured). There is no file, process, env or secret access " +
 		"besides these functions.\n\n")
 	sb.WriteString(HandlerReference())
-	return sb.String()
-}
-
-// CompactReference is one line per function, for the system prompt: its global call (nt.<name>
-// when it has none), what it returns and the grant it needs. Reference has the rest.
-func CompactReference() string {
-	var sb strings.Builder
-	for _, b := range Bindings() {
-		args := make([]string, len(b.Params))
-		for i, p := range b.Params {
-			args[i] = p.Name
-			if p.Optional {
-				args[i] += "?"
-			}
-		}
-		name := b.Global
-		if name == "" {
-			name = "nt." + b.Name
-		}
-		call := name + "(" + strings.Join(args, ", ") + ")"
-		if b.Spread {
-			call = name + "{" + b.Fields + "}"
-		}
-		ret, _, _ := strings.Cut(b.Returns, " (")
-		ret, _, _ = strings.Cut(ret, ": ")
-		fmt.Fprintf(&sb, "- `%s` → %s", call, strings.TrimSpace(ret))
-		if b.Grant != "" {
-			fmt.Fprintf(&sb, "; needs %s", b.Grant)
-		}
-		sb.WriteString("\n")
-	}
 	return sb.String()
 }

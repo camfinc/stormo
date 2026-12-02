@@ -35,10 +35,11 @@ const (
 // managing tools keep (cron/ is cronjob_manage's: its bounds and the messaging policy for an
 // agent job's targets; .swarm/ holds booted.json, by which skill_manage refuses to delete a repo
 // skill; logs/ holds the Luau audit; memories/ changes only through the memory tool, with its
-// bounds and scrub; SOUL.md only through review; .needletail-tmp/ is the runtime's temp dir). The
-// file tools run in the runtime, which owns all of them, so this list is what keeps them out;
-// with the uid split the agent's commands cannot write them either (docs/needletail.md §7).
-var protected = []string{"sessions", "state", "needletail.yaml", "cron", "logs", ".swarm", "SOUL.md", "memories", fsx.TmpDir, FileStore}
+// bounds and scrub; SOUL.md only through review; .needletail-tmp/ is the runtime's temp dir;
+// manual/ is the runtime's manual, written at every boot). The file tools run in the runtime,
+// which owns all of them, so this list is what keeps them out; with the uid split the agent's
+// commands cannot write them either (docs/needletail.md §7).
+var protected = []string{"sessions", "state", "needletail.yaml", "cron", "logs", ".swarm", "SOUL.md", "memories", fsx.TmpDir, FileStore, fsx.ManualDir}
 
 // FileStore is the home's store of people's uploads (attach.Root): client data, per conversation,
 // the runtime's own. The file tools never reach it; view_file shows a conversation its own.

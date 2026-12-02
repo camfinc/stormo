@@ -1,0 +1,329 @@
+# Luau tools and handlers
+
+Sandboxed Luau: no processes, env or secrets, only the functions below. Write reusable tools and job scripts as Luau tools in skills (skill_manage checks them; test with luau_test); keep the terminal for one-off inspection.
+
+## A tool
+`skills/<skill>/tools/<name>.luau`, yours as `<skill>__<name>` from the next turn:
+```lua
+--[[needletail
+format: 1
+name: fare_quote
+description: Quote a route's fare.
+args: {type: object, properties: {route: {type: string}}, required: [route]}
+caps: [http:api.example.com]
+]]
+return function(args)
+  local r = http_request{url = "https://api.example.com/fares?route=" .. args.route}
+  return json_decode(r.body)
+end
+```
+
+## A handler
+`skills/<skill>/handlers/<name>.luau` runs before (or instead of) a turn: `events:`, no args, a function per event:
+```lua
+--[[needletail
+format: 1
+name: hours
+description: Answers opening hours.
+events: [on_message]
+]]
+function on_message(ev)
+  if string.find(ev.text, "hours") then return {action = "reply", text = "We open at 9."} end
+  return "pass" -- you answer (nil is no pass when ambient)
+end
+```
+- `on_message`: answers pass (context?: a note for the model), reply {text} (posted here, no turn), silent (nothing posted), route {to, note?, text?} (no turn: to an agent id or slack:<target>, with who wrote it; cap route:<to>; unverified: the owner approves first; text: an acknowledgement).
+- `on_mention`: answers as on_message.
+- `on_schedule`: answers pass (context?: notes in the run's prompt), reply {text} (the run's output, no turn), silent (a silent run).
+- `before_send`: answers allow, rewrite {text} (the text only; never the target, never a broadcast), block {reason?}.
+
+Handlers run in order (skill dir, name); a failing one is skipped, a failing before_send blocks. on_schedule lists `jobs: [<id or name>]`.
+
+## Capabilities and limits
+A call needs a cap the header's `caps:` declares and you are granted. Your grants: fs.read:home, fs.write:home, core:msg_*, http:api.example.com, message:slack. http:, message:, memory:, route: and fs.*:shared need one from your owner; skill_view shows each tool's and handler's effective caps.
+Time: 30 s (tools, handlers; luau_timeout), 900 s (on_schedule, .luau job scripts; script_timeout); `timeout:` only lowers it. 48 MiB of memory, 8 MiB read and 4 MiB written.
+
+## Functions
+
+A tool is `skills/<skill>/tools/<name>.luau`: a `--[[needletail … ]]` header (format, name, description, args, caps, timeout), then `return function(args) … end`. Each function is `nt.<name>` and, where listed, a plain global. A call outside the tool's effective capabilities (declared in its header and granted to the agent) fails with `denied`. Errors are Luau errors (`pcall` catches them).
+
+### nt.fs.read(path) · `read_file(path)`
+
+Reads a file of the home or the shared space. Symlinks are refused; at most 8 MiB per run. The memory archive (memories/RECORDS.md) and its counters need memory:read besides.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- returns string: the file's content
+- needs `fs.read:home | fs.read:shared`
+- e.g. `local text = read_file("notes/today.md")`
+
+### nt.fs.write(path, content) · `write_file(path, content)`
+
+Writes (replaces) a file. Home: protected paths (needletail.yaml, SOUL.md, memories/, sessions/, logs/, state/, files/, skills/, cron/, scripts/, the home's hidden entries, .git/) are refused, missing directories are made. Shared: written through the core (fs_write), recorded as yours. At most 4 MiB per run.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- `content` (string): the text to write
+- returns nil
+- needs `fs.write:home[/glob] | fs.write:shared`
+- e.g. `write_file("reports/fares.md", text)`
+
+### nt.fs.append(path, content) · `append_file(path, content)`
+
+Appends to a file (made when missing), with fs.write's rules.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- `content` (string): the text to write
+- returns nil
+- needs `fs.write:home[/glob] | fs.write:shared`
+- e.g. `append_file("logs.md", line .. "\n")`
+
+### nt.fs.list(path) · `list_files(path)`
+
+Lists a directory.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- returns { {name, type, size} }: the directory's entries (shared: the core's fs_ls answer)
+- needs `fs.read:home | fs.read:shared`
+- e.g. `for _, e in list_files("reports") do log("info", e.name) end`
+
+### nt.fs.stat(path) · `stat_file(path)`
+
+Describes a path.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- returns {type, size, mtime} or nil when missing (shared: the core's fs_info answer)
+- needs `fs.read:home | fs.read:shared`
+- e.g. `if stat_file("cache.json") then … end`
+
+### nt.fs.remove(path) · `remove_file(path)`
+
+Removes a home file (not a directory). Shared files cannot be removed from Luau.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- returns nil
+- needs `fs.write:home[/glob]`
+- e.g. `remove_file("cache.json")`
+
+### nt.fs.lock(path, minutes?) · `lock(path, minutes?)`
+
+Locks a shared-space path through the core (fs_lock), so other agents see you work on it.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- `minutes` (number, optional): lifetime (the core's default when nil)
+- returns table: the core's answer
+- needs `fs.write:shared`
+- e.g. `lock("/shared/group/plan.md", 10)`
+
+### nt.fs.unlock(path) · `unlock(path)`
+
+Releases your lock on a shared-space path (fs_unlock).
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- returns table: the core's answer
+- needs `fs.write:shared`
+- e.g. `unlock("/shared/group/plan.md")`
+
+### nt.http.request{method, url, headers, body, timeout_ms} · `http_request{method, url, headers, body, timeout_ms}`
+
+An HTTPS request to a granted host (exact, or *.suffix). Internal addresses are refused, redirects (at most 3) are checked again, credentials for the host are added by the runtime (you never see them), the body is cut at 5 MiB, the call at 20 s.
+
+- `request` (table): {method = "GET", url = "https://…", headers = {…}, body = "…", timeout_ms = 10000}
+- returns {status, headers, body}
+- needs `http:<host>`
+- e.g. `local r = http_request{url = "https://api.example.com/fares?from=LIS"}`
+
+### nt.core.call(tool, args?) · `core_call(tool, args?)`
+
+Calls a swarm core tool as the agent.
+
+- `tool` (string): a core tool (msg_send, fs_info, …)
+- `args` (table, optional)
+- returns table: the tool's answer
+- needs `core:<tool> (core:msg_* by default on a core)`
+- e.g. `core_call("msg_send", {to = "atlas", text = "fares updated"})`
+
+### nt.memory.read() · `read_memory()`
+
+Reads the agent's memory (read-only; the memory tool changes it).
+
+- returns {memory = {…}, user = {…}}: the hot-memory entries
+- needs `fs.read:home`
+- e.g. `local m = read_memory()`
+
+### nt.memory.search(query, opts?) · `search_memory(query, opts?)`
+
+Searches the memory archive (every record, hot or not) by keyword, as memory_search does: BM25 with recency, importance and use; ids fetch records whole. It finds what the run's conversation may see (its own records, the agent-wide ones, the hot ones; a schedule's script: the agent-wide and hot ones); audience = "all" (every conversation's) only in the owner's own runs. memory:read is apart from fs.read:home, which only covers read_memory: the archive holds more client data than the prompt.
+
+- `query` (string): words (synonyms and both languages help), "a phrase", word* a prefix; "" lists newest first
+- `opts` (table, optional): {ids = {…}, kind = "…", tags = {…}, scope = "all|hot|archive", match = "any|all", since = "YYYY-MM-DD", include_expired = false, limit = 8, audience = "here|all"}
+- returns {total, results}: the best records, each {id, kind, tags, hot, imp, created, updated, expires, pii, src, score, text, cut}
+- needs `memory:read`
+- e.g. `local r = search_memory("cotización quote", {tags = {"cruceros"}})`
+
+### nt.memory.save(text, opts?) · `save_memory(text, opts?)`
+
+Saves a record to the memory archive (never the always-shown memory: hot is refused), marked as saved by this tool. exists: the same text is there (its id); similar: close records, nothing saved (update one, or save with force = true; which ones only with memory:read: a writer alone gets similar_count). Secret values are refused. scope "here" (the default) is the run's conversation's (a schedule's script has none: agent-wide); "agent" is everyone's, refused for personal data or a person's profile.
+
+- `text` (string): the memory, one self-contained note (at most 1000 characters)
+- `opts` (table, optional): {kind = "fact|preference|procedure|episode|user", tags = {…}, importance = 1-5, expires = "YYYY-MM-DD", force = false, scope = "here|agent"}
+- returns {status, id, similar}: status "created", "exists" (id: the same text's) or "similar" (similar: { {id, text, score} }, nothing saved; without memory:read only similar_count)
+- needs `memory:write`
+- e.g. `local r = save_memory("Ana prefers balcony cabins.", {kind = "preference", tags = {"cruceros"}})`
+
+### nt.memory.update(id, fields) · `update_memory(id, fields)`
+
+Changes an archive record. A hot record (in the system prompt) is the model's: refused, as is any pin.
+
+- `id` (string)
+- `fields` (table): {text, kind, tags, importance, expires} to change (expires = "" clears it)
+- returns {id, kind, tags, imp, updated, …, text}: the record as changed (text and tags only with memory:read)
+- needs `memory:write`
+- e.g. `update_memory(id, {expires = "2026-12-31"})`
+
+### nt.memory.delete(id) · `delete_memory(id)`
+
+Deletes an archive record (a hot one is refused).
+
+- `id` (string)
+- returns {deleted = id}
+- needs `memory:write`
+- e.g. `delete_memory(id)`
+
+### nt.message.send(target, text) · `send_message(target, text)`
+
+Sends a message (Markdown) through the runtime's messaging policy, as the send_message tool does: the home channel ('slack'), a channel or thread the agent is in ('slack:<channel>[:<thread_ts>]'), an allowed user's DM ('slack:<user>'). Never broadcasts: @channel, @here, @everyone and user groups are escaped. A target the policy refuses fails with `refused`. Grants: message:slack is the home channel, message:slack:<channel>:* a channel and its threads, message:slack:* any target the policy allows.
+
+- `target` (string): where to (send_message's targets)
+- `text` (string)
+- returns {platform, chat_id, message_id, home}
+- needs `message:<target>`
+- e.g. `send_message("slack", "done")`
+
+### nt.kv.get(key) · `kv_get(key)`
+
+Reads a key of the agent's key-value store: what tools and handlers remember between runs (a dedupe hash, a counter, a cursor). One store per agent, every tool and handler of it sees every key, kept across restarts in the runtime's private state; hold no client text in it.
+
+- `key` (string): 1 to 256 bytes, no control characters
+- returns any: the value kv_set stored, or nil (missing or expired)
+- needs `kv:read`
+- e.g. `if kv_get("seen:" .. key) then return "silent" end`
+
+### nt.kv.set(key, value, ttl_seconds?) · `kv_set(key, value, ttl_seconds?)`
+
+Stores a value under a key, replacing it. At most 2000 keys and 2 MiB in all (`full` past them: delete keys or give them a ttl); expired keys are dropped. Secret values are refused.
+
+- `key` (string)
+- `value` (any): any JSON value but nil, at most 16 KiB as JSON
+- `ttl_seconds` (number, optional): when it expires (at most 366 days; nil: never)
+- returns nil
+- needs `kv:write`
+- e.g. `kv_set("seen:" .. key, true, 12 * 3600)`
+
+### nt.kv.delete(key) · `kv_delete(key)`
+
+Removes a key of the store.
+
+- `key` (string)
+- returns boolean: whether the key was there
+- needs `kv:write`
+- e.g. `kv_delete("cursor")`
+
+### nt.followup.create{delay|at, text|prompt, target?} · `follow_up{delay|at, text|prompt, target?}`
+
+Schedules a one-time follow-up in the run's conversation (a message handler's, a tool's turn), as the follow_up tool does: a text sent as it is, or a prompt the agent takes a turn on, 5 seconds to 30 days ahead. Another target (send_message's grammar) needs its message: cap besides and meets the messaging policy; a run with no conversation (a schedule's script) needs one, and cannot use a prompt. Secrets are refused; a before_send handler cannot schedule.
+
+- `spec` (table): {delay = "10m" (the tool's in, a Luau keyword) or at = "tomorrow 9am", text = "…" (sent as it is) or prompt = "…" (a turn then), target = "slack:<channel>" (optional)}
+- returns {id, kind, due, due_local, target}: due on the agent's clock
+- needs `followup:write`
+- e.g. `follow_up{delay = "2h", text = "Did the quote arrive?"}`
+
+### nt.followup.list()
+
+Lists the run's conversation's follow-ups, pending and failed.
+
+- returns { {id, kind, due, due_local, status, …} }: the run's conversation's, soonest first, with target, text, prompt, attempts, last_error and late
+- needs `followup:read`
+- e.g. `for _, f in nt.followup.list() do log("info", f.id .. " " .. f.due_local) end`
+
+### nt.followup.cancel(id)
+
+Cancels one of the run's conversation's follow-ups.
+
+- `id` (string)
+- returns {cancelled = id}
+- needs `followup:write`
+- e.g. `nt.followup.cancel(id)`
+
+### nt.hash.sha256(text) · `sha256(text)`
+
+The SHA-256 of a string (its UTF-8 bytes), in hex: a key for a text without keeping the text.
+
+- `text` (string)
+- returns string: 64 lowercase hex digits
+- e.g. `local h = sha256(text)`
+
+### nt.json.encode(value) · `json_encode(value)`
+
+JSON text of a value: {} for an empty table, an array for keys 1..n, nt.json.null for null.
+
+- `value` (any)
+- returns string
+- e.g. `local s = json_encode({a = 1})`
+
+### nt.json.decode(text) · `json_decode(text)`
+
+Parses JSON text.
+
+- `text` (string)
+- returns any (JSON null is nil)
+- e.g. `local v = json_decode(r.body)`
+
+### nt.log(level, msg) · `log(level, msg)`
+
+Writes to the run's log (shown to the agent, redacted).
+
+- `level` (string): debug, info, warn or error
+- `msg` (string)
+- returns nil
+- e.g. `log("info", "3 fares found")`
+
+### nt.time.now() · `now()`
+
+The wall clock (os.time() is the same, in whole seconds).
+
+- returns number: Unix time in seconds, with fractions
+- e.g. `local t = now()`
+
+Also: `nt.args` (the call's arguments), `nt.json.null`, the standard `string`, `table`, `math`, `utf8`, `bit32`, `buffer` libraries, `os.time`, `os.clock`, `collectgarbage("count")` and `print` (captured). There is no file, process, env or secret access besides these functions.
+
+## Event handlers
+
+A handler is `skills/<skill>/handlers/<name>.luau`: the tool header with `events: [...]` (and, with on_schedule, `jobs: [...]`) instead of `args`, then a function per event, named after it (a global, or a field of the table the chunk returns), called with the event and returning a decision: nil (the default), the action as a string, or `{action = …, text = …, context = …, reason = …}`. Return `"pass"` explicitly to hand a message to the model: nil (or a table with no action) passes a message addressed to you, but is no pass for an ambient one. Handlers of an event run in order (skill dir, then name) with their effective caps and the Luau bound; a message's or a schedule's stop at the first reply or silent, before_send's pass the text on through each rewrite and stop at a block. A message's or schedule's handler that fails, times out or answers no valid action is skipped (logged) and the event goes on as if it had passed; a before_send one that fails (or cannot be loaded) blocks the message (fails closed). send_message works in a handler (within its caps; the message meets before_send), except in before_send. luau_test dry-runs a handler with a sample event.
+
+### on_message
+
+When: a Slack message the agent answers (a DM, or a reply in a thread it is in), before a turn is taken for it; only messages from allowed_users reach it. With slack.listen, also every other message in a channel the agent listens to (ambient: true): then nothing happens unless a handler answers an explicit pass ("pass" or {action = "pass"}; nil is no pass there) for a turn that may stay silent, or replies; from a person allowed_users does not list (verified: false) only silent or pass, never a reply.
+
+- event: text, user, user_name, bot, verified, ambient, channel, thread_ts, ts, dm, mentioned, reply, session, thread_context[] {name, text, assistant, parent, unverified}
+- answers: pass (context?: a note for the model), reply {text} (posted here, no turn), silent (nothing posted), route {to, note?, text?} (no turn: to an agent id or slack:<target>, with who wrote it; cap route:<to>; unverified: the owner approves first; text: an acknowledgement)
+
+### on_mention
+
+When: the same, for a message that mentions the agent (instead of on_message).
+
+- event: as on_message
+- answers: as on_message
+
+### on_schedule
+
+When: a scheduled job's run, after its monitor and pre-run script, before its turn; only for the jobs the header's jobs: names (id, name or "*").
+
+- event: job {id, name, schedule, prompt, skills, deliver, repo}, script_output, run_context, time
+- answers: pass (context?: notes in the run's prompt), reply {text} (the run's output, no turn), silent (a silent run)
+
+### before_send
+
+When: every message the agent posts (kind: reply, handler_reply, send, delivery, notice); the messaging policy still decides after it.
+
+- event: text, target, channel, thread_ts, kind, session, broadcast
+- answers: allow, rewrite {text} (the text only; never the target, never a broadcast), block {reason?}
+

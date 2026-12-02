@@ -27,11 +27,20 @@ const (
 	maxTimeout = 3600 * time.Second
 )
 
+// The terminal's bounds as the runtime's manual tells them: the longest timeout a command may
+// ask for, and how much of its output is kept (the head and the tail, in bytes).
+const (
+	MaxCommandTimeout = maxTimeout
+	OutputHead        = outputHead
+	OutputTail        = outputTail
+)
+
 func terminalTool() Tool {
 	return Tool{
 		Name: "terminal",
 		Description: "Run a shell command with bash in the agent's home (the working directory). " +
-			"Use it for scripts, git, curl, jq, python3 and anything the file tools do not cover. " +
+			"Use it for scripts, git, curl, jq, python3 and anything the file tools do not cover; manual/environment.md lists what the " +
+			"machine has and lacks (and what to use instead). " +
 			"Output (stdout and stderr together) is capped; long-running commands are killed at the timeout. " +
 			"For a server, a watcher or a long job, pass background: true: it starts and returns a session_id at once; " +
 			"follow it with process_manage (poll, wait, log, write, kill). A process left running by a normal command (cmd &) is not tracked: its later output is lost. " +

@@ -320,6 +320,16 @@
    "path": "files/slack-D0DMCHAN01-dm/F0VOICE001-audio_message.m4a",
    "class": "raw",
    "glob": "files/**"
+  },
+  {
+   "path": "manual/luau.md",
+   "class": null,
+   "glob": null
+  },
+  {
+   "path": "manual/environment.md",
+   "class": null,
+   "glob": null
   }
  ]
 }

@@ -38,8 +38,9 @@ var (
 	// the store of people's uploads (client data, every conversation's): no command reads it.
 	Private = []string{"cron", "state", "state/needletail", "sessions", "logs", "logs/audit", ".swarm", fsx.TmpDir, jail.FileStore}
 	// ReadOnly are the runtime's directories the agent's commands may read (group r-x): the
-	// memory, which is in the system prompt anyway and changes only through the memory tool.
-	ReadOnly = []string{"memories"}
+	// memory, which is in the system prompt anyway and changes only through the memory tool, and
+	// the manual, which the runtime rewrites at every boot.
+	ReadOnly = []string{"memories", fsx.ManualDir}
 	// PrivateFiles are the runtime's files inside a ReadOnly directory that stay its user's alone
 	// (0600): the memory archive, every memory with client data in it, which the commands never
 	// read (the memory tools search it within a turn's audience). A missing one is not made.
