@@ -33,7 +33,8 @@ func testMachine() machine {
 func fullGuide() guide {
 	g := guide{Home: "/opt/data", Shared: []string{"/shared/group", "/shared/sales"}, Split: true, Jailed: true, TmpDir: "/opt/data/.tmp", Luau: true,
 		Grants: []string{"fs.read:home", "fs.write:home", "core:msg_*", "http:api.example.com", "message:slack"}, LuauTimeout: 30, ScriptTimeout: 900,
-		Slack: true, Broadcast: false, Recall: true, CommandTimeout: 180, Machine: testMachine()}
+		Slack: true, Broadcast: false, Recall: true, CommandTimeout: 180, Machine: testMachine(), TaintedCommands: true,
+		Agent: "atlas", Unit: "sales", Core: true, Clock: "America/Panama", StateRoot: "acme-state"}
 	g.Manual = manualPages(g)
 	return g
 }
@@ -79,8 +80,10 @@ func TestGuideGolden(t *testing.T) {
 	// what an agent gets wrong by reflex is in every turn: the system and its tools, installing,
 	// the programs that are not there
 	for _, want := range []string{"The terminal runs on Alpine Linux v3.22 with BusyBox's core tools (GNU-only options fail).",
-		"Nothing can be installed (no system packages, no pip).", "Not installed: rg, pip3, node, sqlite3, ffmpeg, file.",
-		"python3 has only its standard library (no requests, PIL, numpy).",
+		"System packages cannot be installed and there is no pip.", "Not installed: rg, pip3, node, sqlite3, ffmpeg, file.",
+		"python3 has its standard library only (no requests, PIL, numpy).",
+		"Only `skills/`, `scripts/`, `acme-state/`, your memory, jobs and conversations are kept across restarts",
+		"emptied at every start", "Others may be changing one: take a lock first (`manual/swarm.md`).",
 		"`manual/environment.md` lists what is there and what to use instead."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the guide lacks %q", want)
@@ -108,10 +111,13 @@ func TestGuideGolden(t *testing.T) {
 			t.Errorf("the guide lacks %q", want)
 		}
 	}
+	if !strings.Contains(min, "your commands are refused") {
+		t.Errorf("a guide whose marked runs cannot run commands:\n%s", min)
+	}
 	if !strings.Contains(min, "memory_search") || strings.Contains(min, "<memory-context>") {
 		t.Errorf("a guide without recall:\n%s", min)
 	}
-	for _, want := range []string{"confined to your home and the shared directories", "/tmp and other units' directories", "$TMPDIR (`/opt/data/.tmp`, in your home)"} {
+	for _, want := range []string{"confined to your home and the shared directories", "/tmp and other units' directories", "$TMPDIR (`/opt/data/.tmp`, in your home, emptied at every start)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the jailed guide lacks %q", want)
 		}
@@ -125,7 +131,8 @@ func TestGuideGolden(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"web pages you read mark a conversation", "your commands run offline (a connection fails with \"Permission denied\")",
-		"In an unmarked one your commands cannot reach `work/`: keep drafts in $TMPDIR or your home."} {
+		"An unmarked one never writes in `work/`: its commands cannot reach it; keep drafts in $TMPDIR or your home.",
+		"other actions need the owner's approval or are refused"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the guide lacks %q", want)
 		}
@@ -139,7 +146,7 @@ func TestGuideGolden(t *testing.T) {
 	// approvals.marked: internal says what a marked run still sends without a person
 	internal := fullGuide()
 	internal.MarkedInternal = true
-	if g := internal.render(); !strings.Contains(g, "messages to your home channel or a person allowed to talk to you, your reports and your capability jobs still go out; the rest waits") || len(g) > MaxGuide {
+	if g := internal.render(); !strings.Contains(g, "messages to your home channel or a person allowed to talk to you, scheduled reports to their own targets and your capability jobs still go out; other actions") || len(g) > MaxGuide {
 		t.Errorf("marked: internal:\n%s", g)
 	}
 	if strings.Contains(got, "still go out") {
@@ -167,7 +174,7 @@ func TestGuideInSystemPrompt(t *testing.T) {
 	if i < 0 || j < i || k < j || strings.Contains(p, "## Messages\n") {
 		t.Errorf("system prompt:\n%s", p)
 	}
-	for _, name := range []string{manualEnvironment, manualLuau} {
+	for _, name := range []string{manualEnvironment, manualSwarm, manualLuau} {
 		if !strings.Contains(p, "`manual/"+name+"`") {
 			t.Errorf("the system prompt does not name manual/%s", name)
 		}

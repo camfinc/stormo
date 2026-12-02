@@ -322,7 +322,9 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 		guide: guide{Home: cfg.Home, Shared: cfg.SharedRoots(), Split: split.Exec != nil, Jailed: js.launcher != nil, TmpDir: env.TmpDir, Luau: lr != nil, Grants: cfg.Luau.Grants, LuauTimeout: cfg.Limits.LuauTimeout,
 			ScriptTimeout: cfg.Limits.ScriptTimeout, Recall: recall.Auto, Voice: speaker != nil, VoiceSeconds: voiceSeconds(speaker),
 			CommandTimeout: cfg.Limits.CommandTimeout, BackgroundLifetime: cfg.BackgroundLifetime(), Machine: machineProbe(cfg.Home),
-			MarkedInternal: cfg.Approvals.Internal()}}
+			MarkedInternal: cfg.Approvals.Internal(), TaintedCommands: js.launcher != nil && js.abi >= jail.TaintedABI,
+			Agent: cfg.Agent, Unit: cfg.Unit, Core: cfg.Core != nil, Clock: cfg.Location.String(), TerminalTZ: os.Getenv("TZ"),
+			StateRoot: stateRoot(cfg.StateRoot)}}
 	// the manual first (manual.go): the guide names only the pages written
 	written, err := writeManual(cfg.Home, manualPages(rt.guide), logf)
 	if err != nil {
@@ -1147,4 +1149,14 @@ func healthcheck(stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// stateRoot is the manifest's state dir as the guide names it, relative to the home ("" when there
+// is none, or it is not below the home).
+func stateRoot(dir string) string {
+	dir = strings.Trim(filepath.ToSlash(filepath.Clean(dir)), "/")
+	if dir == "." || dir == "" || dir == ".." || strings.HasPrefix(dir, "../") {
+		return ""
+	}
+	return dir
 }

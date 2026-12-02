@@ -245,3 +245,42 @@ func TestPrivateArchiveCannotBypassMemoryAudience(t *testing.T) {
 		}
 	}
 }
+
+// An unmarked run never writes into work/ (its commands cannot reach it: the work area is a
+// tainted run's), whatever conversation the path names, its own included; the refusal says where a
+// draft goes instead and never points at work/<conversation>/. It still reads its own work
+// directory, as a conversation endorsed after it wrote there does.
+func TestUnmarkedWritesStayOutOfWork(t *testing.T) {
+	reg, env := setup(t)
+	env.Session = "plain"
+	env.TmpDir = filepath.Join(env.Home, ".tmp")
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"write_file", map[string]any{"path": "work/plain/draft.md", "content": "x"}},
+		{"write_file", map[string]any{"path": "work/radar/2026-12-01.md", "content": "x"}},
+		{"write_file", map[string]any{"path": filepath.Join(env.Home, "Work", "plain", "x.md"), "content": "x"}},
+		{"patch", map[string]any{"path": "work/plain/draft.md", "old_string": "a", "new_string": "b"}},
+	} {
+		result, failed := call(t, reg, env, c.tool, c.args)
+		msg, _ := result["error"].(string)
+		if !failed || !strings.Contains(msg, "this conversation is not marked") || !strings.Contains(msg, "$TMPDIR (.tmp/") ||
+			strings.Contains(msg, "yours is") {
+			t.Errorf("%s %v: %v", c.tool, c.args["path"], result)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(env.Home, "work", "plain")); err == nil {
+		t.Error("an unmarked write made its work directory")
+	}
+	// what a marked run of this conversation wrote there stays readable
+	os.MkdirAll(filepath.Join(env.Home, "work", "plain"), 0o700)
+	os.WriteFile(filepath.Join(env.Home, "work", "plain", "kept.md"), []byte("from the marked run"), 0o600)
+	if result, failed := call(t, reg, env, "read_file", map[string]any{"path": "work/plain/kept.md"}); failed || !strings.Contains(fmt.Sprint(result), "from the marked run") {
+		t.Errorf("own work read: %v", result)
+	}
+	// and the drafts go where the refusal said
+	if result, failed := call(t, reg, env, "write_file", map[string]any{"path": ".tmp/draft.md", "content": "x"}); failed {
+		t.Errorf("$TMPDIR write: %v", result)
+	}
+}

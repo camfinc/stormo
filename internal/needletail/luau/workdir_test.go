@@ -18,4 +18,12 @@ func TestLuauWorkDirsAreTheirConversations(t *testing.T) {
 		`return stat_file("work/conv-b/theirs.txt")`, `write_file("work/conv-b/x.txt", "x")`, `return read_file("WORK/conv-b/theirs.txt")`} {
 		fails(t, rt, homeRW, src, "refused")
 	}
+	// a script never writes into work/, its own conversation's directory included: Luau writes only in
+	// an unmarked run, whose commands cannot reach work/
+	for _, src := range []string{`write_file("work/conv-a/new.txt", "x")`, `append_file("work/conv-a/mine.txt", "x")`,
+		`remove_file("work/conv-a/mine.txt")`, `write_file("Work/radar/x.md", "x")`} {
+		fails(t, rt, homeRW, src, "refused")
+	}
+	res, _ = exec(t, rt, homeRW, `return read_file("work/conv-a/mine.txt")`)
+	wantValue(t, res, `"mine"`)
 }

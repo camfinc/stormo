@@ -278,10 +278,18 @@ func TestFSListBounded(t *testing.T) {
 func TestProtectedPaths(t *testing.T) {
 	rt, _ := newRuntime(t)
 	for _, p := range []string{"needletail.yaml", "SOUL.md", "memories/MEMORY.md", "skills/crm/tools/x.luau", "skills/.usage.json",
-		"cron/jobs.json", "sessions/a.jsonl", "logs/audit/s1.jsonl", "state/needletail/idem.json", ".needletail-tmp/x", ".swarm/booted.json", "files/c/F1-x", "~"} {
+		"cron/jobs.json", "sessions/a.jsonl", "logs/audit/s1.jsonl", "state/needletail/idem.json", ".needletail-tmp/x", ".swarm/booted.json", "files/c/F1-x", "~",
+		"manual/environment.md", "manual/new.md", "Manual/luau.md"} {
 		fails(t, rt, homeRW, fmt.Sprintf(`write_file(%q, "x")`, p), "protected")
+		fails(t, rt, homeRW, fmt.Sprintf(`append_file(%q, "x")`, p), "protected")
 	}
 	fails(t, rt, homeRW, `remove_file("SOUL.md")`, "protected")
+	// the runtime's manual: what later turns are told to read and follow
+	write(t, filepath.Join(rt.Home, "manual", "environment.md"), "the runtime's page")
+	fails(t, rt, homeRW, `remove_file("manual/environment.md")`, "protected")
+	if b, _ := os.ReadFile(filepath.Join(rt.Home, "manual", "environment.md")); string(b) != "the runtime's page" {
+		t.Fatalf("manual/environment.md is %q", b)
+	}
 }
 
 // Luau never plants a file something else executes: job scripts (scripts/**), shell startup files

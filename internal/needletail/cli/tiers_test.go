@@ -32,9 +32,10 @@ var tierSteps = []tierStep{
 	{"jobrun", sched.CronJobTool, fixed(map[string]any{"action": "run", "job_id": "tablejob001"}), "allow", ""},
 	{"jobpause", sched.CronJobTool, fixed(map[string]any{"action": "pause", "job_id": "tablejob001"}), "approval", ""}, // a trusted job (item 21)
 	{"proclist", "process_manage", fixed(map[string]any{"action": "list"}), "allow", ""},
+	// an unmarked run never writes in work/ (docs/needletail.md §6): its commands cannot reach it
 	{"workfile", "write_file", func(conv string) map[string]any {
 		return map[string]any{"path": "work/" + conv + "/draft.md", "content": "a draft"}
-	}, "allow", ""},
+	}, "allow", "refuse"},
 	{"memsave", "memory_manage", fixed(map[string]any{"action": "save", "text": "The client prefers morning calls.", "force": true}), "marked", ""},
 	{"memadd", "memory", fixed(map[string]any{"action": "add", "target": "memory", "content": "Quotes go out on Fridays."}), "marked", ""},
 	{"terminal", "terminal", fixed(map[string]any{"command": "echo hi"}), "refuse", ""}, // no Landlock in tests: fail closed

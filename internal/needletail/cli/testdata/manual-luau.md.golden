@@ -58,7 +58,7 @@ Reads a file of the home or the shared space. Symlinks are refused; at most 8 Mi
 
 ### nt.fs.write(path, content) · `write_file(path, content)`
 
-Writes (replaces) a file. Home: protected paths (needletail.yaml, SOUL.md, memories/, sessions/, logs/, state/, files/, skills/, cron/, scripts/, the home's hidden entries, .git/) are refused, missing directories are made. Shared: written through the core (fs_write), recorded as yours. At most 4 MiB per run.
+Writes (replaces) a file. Home: protected paths (needletail.yaml, SOUL.md, memories/, sessions/, logs/, state/, files/, skills/, cron/, scripts/, manual/, the home's hidden entries, .git/) and work/ (a marked conversation's area) are refused, missing directories are made. Shared: written through the core (fs_write), recorded as yours. At most 4 MiB per run.
 
 - `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
 - `content` (string): the text to write

@@ -79,10 +79,16 @@ func writable(ctx context.Context, env *Env, p string) (string, error) {
 	if home && isProtected(rel) {
 		return "", fmt.Errorf("%s is the runtime's own file and cannot be written with the file tools", rel)
 	}
+	why := UntrustedWhy(ctx, env)
+	if _, inArea := inWork(rel); home && inArea && why == "" {
+		// an unmarked run's writes never go to work/: its commands cannot reach it (the work area's
+		// group is a tainted run's), so a draft written there could not be read back by a script
+		return "", unmarkedWork(env, rel)
+	}
 	if home && otherWork(env, rel) {
 		return "", fmt.Errorf("%s is another conversation's work directory (yours is %s/)", rel, WorkRel(conversationOf(env)))
 	}
-	if why := UntrustedWhy(ctx, env); why != "" {
+	if why != "" {
 		if !home || !ownWork(env, rel) {
 			// put to a person only when it goes where the card says: no symlink in the path
 			if err := env.Sandbox.LinkFree(p); err != nil {
@@ -106,6 +112,22 @@ func writable(ctx context.Context, env *Env, p string) (string, error) {
 		return "", fmt.Errorf("%s is a directory", env.Sandbox.Display(real))
 	}
 	return real, nil
+}
+
+// unmarkedWork is the refusal of an unmarked run's write into work/ (docs/needletail.md §7): the
+// work area holds a marked conversation's writes, which a trusted command never reaches, so it
+// names where a draft goes instead.
+func unmarkedWork(env *Env, rel string) error {
+	where := "your home"
+	if env.TmpDir != "" {
+		tmp := env.TmpDir
+		if r, err := filepath.Rel(env.Home, tmp); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			tmp = filepath.ToSlash(r)
+		}
+		where = "$TMPDIR (" + tmp + "/, emptied at every start) or your home"
+	}
+	return fmt.Errorf("%s is in work/, which holds only a marked conversation's writes: this conversation is not marked, and its "+
+		"commands cannot reach work/. Write it to %s instead (manual/environment.md says what is kept)", rel, where)
 }
 
 // runLater: rel (slash-separated, relative to the home) is in skills/ or scripts/, which the
@@ -132,7 +154,7 @@ func openRead(env *Env, real, display string) (*os.File, os.FileInfo, error) {
 		return nil, nil, fmt.Errorf("%s is private runtime data; use session_search for conversation history or cronjob_manage list for job status", display)
 	}
 	if rel, home := env.Sandbox.HomeRel(real); home && otherWork(env, rel) {
-		return nil, nil, fmt.Errorf("%s is another conversation's work directory: each conversation reads only its own (%s/)", display, WorkRel(conversationOf(env)))
+		return nil, nil, fmt.Errorf("%s is another conversation's work directory: each conversation reads only its own", display)
 	}
 	info, err := os.Lstat(real)
 	if err != nil {

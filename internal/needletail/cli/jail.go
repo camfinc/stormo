@@ -18,6 +18,9 @@ const JailEnv = "NEEDLETAIL_JAIL"
 type jailState struct {
 	launcher *jail.Launcher
 	state    string
+	// abi is the kernel's Landlock ABI when the jail is on (a tainted run's commands need
+	// jail.TaintedABI).
+	abi int
 }
 
 // jailFor decides the jail at boot: on whenever the uid split is (the image, started as root on
@@ -45,7 +48,7 @@ func jailFor(split bool, spec jail.Spec, abi func() (int, error), self func() (s
 		return jailState{state: "off: the runtime's binary is not found"}
 	}
 	logf(fmt.Sprintf("jail: the agent's commands run confined by Landlock (ABI %d) to %s and %v, with read and execute on the system's programs", n, spec.Home, spec.Shared))
-	return jailState{launcher: &jail.Launcher{Self: path, Spec: spec}, state: fmt.Sprintf("landlock ABI %d", n)}
+	return jailState{launcher: &jail.Launcher{Self: path, Spec: spec}, state: fmt.Sprintf("landlock ABI %d", n), abi: n}
 }
 
 // jailSpec is the agent's jail: its home and its shared layers, absolute.
