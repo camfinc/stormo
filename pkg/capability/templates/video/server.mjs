@@ -60,6 +60,34 @@ async function master(file, lufs, tp) {
   return { lufs: Number(r.output_i), true_peak: Number(r.output_tp) };
 }
 
+const SAFE_AT = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+// The project's public folder, with further handed-over files placed in it: `public: [{file, at}]`
+// (file: a handed-over file's or folder's name, or its index; at: a folder under public/, default its
+// root). A folder's contents go there, a file goes in as itself. They are moved, not copied (the job's
+// inputs are its own), so a render's media can stay outside the project (an idea's assets, a sound bank).
+async function publicDir(job, project, entries) {
+  const dir = path.join(project, "public");
+  if (entries === undefined || entries === null) return dir;
+  if (!Array.isArray(entries) || entries.length > 20) throw new JobError("public: a list of up to 20 {file, at}", 400);
+  await fs.mkdir(dir, { recursive: true });
+  for (const e of entries) {
+    const at = e && typeof e.at === "string" ? e.at.replace(/^\/+|\/+$/g, "") : "";
+    if (at && (!SAFE_AT.test(at) || at.split("/").some((s) => s === "." || s === ".."))) throw new JobError(`public: at ${JSON.stringify(e.at)} is not a plain relative folder`, 400);
+    const src = typeof e?.file === "number" ? job.files[e.file] : job.files.find((f) => path.basename(f) === e?.file);
+    if (!src || src === project) throw new JobError(`public: ${JSON.stringify(e?.file)} is not one of the further files handed over`, 400);
+    const dest = path.join(dir, at);
+    await fs.mkdir(dest, { recursive: true });
+    const st = await fs.stat(src);
+    const moves = st.isDirectory() ? (await fs.readdir(src)).map((n) => [path.join(src, n), path.join(dest, n)]) : [[src, path.join(dest, path.basename(src))]];
+    for (const [from, to] of moves) {
+      if (existsSync(to)) throw new JobError(`public: ${path.relative(dir, to)} is there twice`, 400);
+      await fs.rename(from, to).catch(async () => fs.cp(from, to, { recursive: true }));
+    }
+  }
+  return dir;
+}
+
 async function render(job) {
   const input = job.input || {};
   if (!input.composition) throw new JobError("composition is required: the id of the composition to render", 400);
@@ -76,13 +104,14 @@ async function render(job) {
   const name = safeName(input.name, input.composition);
   const outFile = path.join(job.out, `${name}.${CODECS[codec]}`);
   const props = input.props && typeof input.props === "object" ? input.props : {};
+  const pub = await publicDir(job, project, input.public);
 
   let serveUrl;
   try {
     serveUrl = await bundle({
       entryPoint: entry,
       rootDir: project,
-      publicDir: path.join(project, "public"),
+      publicDir: pub,
       outDir: path.join(os.tmpdir(), `bundle-${job.job}`),
       // The project brings no node_modules: imports resolve to the packages installed here.
       webpackOverride: (c) => ({

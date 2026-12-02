@@ -1,0 +1,22 @@
+description: Run a ComfyUI workflow on Comfy Cloud - images, video and audio from any model it hosts (partner models such as GPT Image, Seedance, Veo, Kling, and open models) - with handed-over files as its inputs and its outputs saved to your folder.
+files: both
+port: 8080
+health: /health
+concurrency: 4
+timeout_minutes: 60
+idle_minutes: 10
+boot_minutes: 1
+memory_mb: 256
+input_schema:
+  type: object
+  properties:
+    op: {type: string, enum: [run, status, fetch], description: "run (default) a workflow; status of a run; fetch the outputs of a run that outlived its job"}
+    workflow: {type: object, description: "the API-format graph: node id → {class_type, inputs, _meta}"}
+    uploads: {type: object, description: "handed-over files as inputs: {node id: {input name: file name}}; each is uploaded and its Comfy name set there (LoadImage image, LoadAudio audio, LoadVideo file)"}
+    dry_run: {type: boolean, description: "upload the inputs and validate the graph on Comfy Cloud; nothing runs or bills"}
+    prompt_id: {type: string, description: "status and fetch: the run"}
+    name: {type: string, description: "base name of the files written (default output)"}
+examples:
+  - {workflow: {"1": {class_type: LoadImage, inputs: {image: ""}}, "2": {class_type: ImageInvert, inputs: {image: ["1", 0]}}, "3": {class_type: SaveImage, inputs: {images: ["2", 0], filename_prefix: invert}}}, uploads: {"1": {image: "frame.png"}}, name: inverted}
+  - {op: fetch, prompt_id: "6f0c…", name: take1}
+notes: "Paid on the instance's Comfy Cloud account (partner nodes bill per run, open models per GPU second): declare it with secrets: [COMFY_API_KEY] and a cost_usd estimate. The run is submitted through Comfy Cloud's MCP spend gate and confirmed once: the job is the go. The pricing of a graph: Comfy's estimate_credits (its MCP server) before running it."

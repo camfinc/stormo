@@ -3,7 +3,9 @@ plus any media it loads from outside it as further files. The project is copied 
 `node_modules` and `.git`: it is bundled against the packages this worker provides (`remotion` and
 `@remotion/` media-utils, transitions, shapes, paths, noise, google-fonts and three, plus `react`,
 `react-dom`, `three` and `@react-three/fiber`), so imports of anything else fail. Put images, audio
-and video under the project's `public/` and load them with `staticFile()`.
+and video under the project's `public/` and load them with `staticFile()`; media that lives elsewhere
+(an idea's assets, a sound bank) can stay there: hand its folders over as further files and place
+them with `public: [{file: "assets", at: "assets"}, {file: "sfx", at: "bank/sfx"}]`.
 
 Answer: `{file, width, height, fps, duration_seconds, frames, codec, stills, contact, loudness}`;
 the video, stills (`<name>-<seconds>s.png`) and `contact.png` are written to your output folder.

@@ -26,6 +26,7 @@ input_schema:
     stills: {type: array, items: {type: number}, description: "seconds to grab PNG stills at; also writes contact.png"}
     still: {type: number, description: "render only the frame at this second, as <name>.png (a poster frame)"}
     name: {type: string, description: "output file name without extension (default the composition id)"}
+    public: {type: array, items: {type: object, properties: {file: {description: "a further handed-over file or folder: its name, or its index in files"}, at: {type: string, description: "a folder under public/ (default its root)"}}}, description: "put further handed-over files in the project's public/ (a folder's contents at `at`): media kept outside the project, loaded with staticFile()"}
 examples:
   - {composition: Main}
   - {composition: Promo, props: {title: "Spring sale"}, scale: 0.5, stills: [1, 4.5]}
