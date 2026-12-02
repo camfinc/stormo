@@ -5,9 +5,9 @@ You run inside a container, under Needletail (the agent runtime), as agent `atla
 ## System
 - Alpine Linux v3.22.
 - The core tools (grep, sed, find, awk, …) are BusyBox's: GNU-only options fail ("unrecognized option"), such as `grep --include`, `grep -P`, `find -printf` or `date -d` with free text. Use their plain options, `find … -name '*.py' -exec grep -n … {} +`, or python3.
-- System packages cannot be installed and there is no pip. Use what is listed here.
+- System packages cannot be installed, and no pip was found. Use what is listed here.
 - Your commands and job scripts run as their own user, apart from the runtime: they cannot reach its files.
-- Your clock is America/Panama: schedules, follow-ups and the system prompt's current time use it. The terminal's `date` shows UTC: `TZ=America/Panama date` shows yours.
+- Your clock is America/Panama: schedules, follow-ups and the system prompt's current time use it. The terminal has no $TZ (its `date` is the system's zone, UTC in a container): `TZ=America/Panama date` shows yours.
 
 ## Programs
 What the runtime found on its PATH when it started:
@@ -15,7 +15,7 @@ What the runtime found on its PATH when it started:
 - Not found: pip3, rg (use grep -rn), fd (use find), sqlite3 (use python3's sqlite3 module), node, npm, bun, go, gcc, make, ffmpeg, ffprobe, convert, magick, pdftotext, file, zip (use python3 -m zipfile -c), openssl, ssh, rsync, bc, yq, envsubst.
 
 ## Python
-- Python 3.12.12, standard library only: no requests, PIL, numpy or pandas. Use urllib.request (HTTP), json, csv, sqlite3, zipfile, html.parser and the rest of the standard library.
+- Python 3.12.12. The runtime's probe found no module beyond the standard library: no requests, PIL, numpy or pandas. Use urllib.request (HTTP), json, csv, sqlite3, zipfile, html.parser and the rest of the standard library.
 
 ## Files
 - Your home is /opt/data: the terminal's working directory and $HOME. The system prompt lists what is in it and which call changes what.
@@ -28,8 +28,8 @@ What the runtime found on its PATH when it started:
 
 ## What is kept
 A restart (a new image, a moved agent, a crash) may start you from your last nap, a copy of your home the swarm keeps:
-- Kept: `skills/`, `scripts/`, `acme-state/` (your scripts' state), your memory and jobs (through their tools), your conversations, and the files people sent (until their retention ends).
-- Not kept: anything else in your home. $TMPDIR is emptied at every start, `work/` is never kept, `manual/` is rewritten, and a background process ends when the runtime stops.
+- Kept: `skills/` (not a hidden directory right in it), `scripts/` (not hidden files or directories, `node_modules/` or Python caches), `acme-state/` (where your scripts keep their state: put a checkpoint or a database there); your memory, jobs, follow-ups and conversations (through their tools), Luau's key-value store, and the files people sent (until their retention ends).
+- Not kept: any other file in your home. $TMPDIR is emptied at every start, `work/` is never kept, `manual/` is rewritten, and a background process ends when the runtime stops.
 - The shared directories are the swarm's: they outlive you. Put there what others need.
 
 ## Network

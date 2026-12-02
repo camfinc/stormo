@@ -120,6 +120,9 @@ type machine struct {
 	PythonKnown bool
 	// ReadOnlyRoot: / is mounted read-only.
 	ReadOnlyRoot bool
+	// Container: the runtime found it runs in a container (a read-only root, /.dockerenv,
+	// /run/.containerenv; the uid split, which only the image starts, counts too).
+	Container bool
 }
 
 // has is whether the program was found.
@@ -184,33 +187,45 @@ func lookMachine(home, osRelease, mounts string) machine {
 			}
 		}
 	}
-	// python3 runs at boot as the runtime: only one the agent's commands cannot have changed
-	if py, ok := paths["python3"]; ok && trustedExecutable(py) {
-		m.Python, m.PythonExtra, m.PythonKnown = probePython(py)
+	// python3 runs at boot as the runtime: only one the agent's commands cannot have changed, run
+	// by the path that was checked (never the name a symlink could be swapped under)
+	if py, ok := paths["python3"]; ok {
+		if real, ok := trustedExecutable(py); ok {
+			m.Python, m.PythonExtra, m.PythonKnown = probePython(real)
+		}
 	}
+	m.Container = m.ReadOnlyRoot || fileExists("/.dockerenv") || fileExists("/run/.containerenv")
 	return m
 }
 
-// trustedExecutable is whether the runtime may run path at boot: it resolves (symlinks followed)
-// to a regular file that root owns, in directories root owns up to /, none of them writable by
-// the group or others, so nothing the agent's commands (or a shared mount) hold can stand in for
-// it. A variable for the tests, whose fake interpreters are the test user's.
-var trustedExecutable = func(path string) bool {
+func fileExists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// trustedExecutable is the path the runtime may run at boot for path, and whether there is one:
+// path resolved (symlinks followed) to a regular file that root owns, in directories root owns up
+// to /, none of them writable by the group or others, so nothing the agent's commands (or a shared
+// mount) hold can stand in for it. The caller runs the resolved path: a symlink on the way, in a
+// directory someone else may write, could be swapped after the check. Each component is checked
+// with Lstat, so the resolved path holds no link left to follow. A variable for the tests, whose
+// fake interpreters are the test user's.
+var trustedExecutable = func(path string) (string, bool) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil || !filepath.IsAbs(real) {
-		return false
+		return "", false
 	}
 	for p := real; ; p = filepath.Dir(p) {
-		info, err := os.Stat(p)
-		if err != nil {
-			return false
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return "", false
 		}
 		st, ok := info.Sys().(*syscall.Stat_t)
 		if !ok || st.Uid != 0 || info.Mode().Perm()&0o022 != 0 || p == real && !info.Mode().IsRegular() {
-			return false
+			return "", false
 		}
 		if p == filepath.Dir(p) {
-			return true
+			return real, true
 		}
 	}
 }
@@ -296,10 +311,16 @@ func (g guide) installs() string {
 	if !g.Split && !g.Machine.ReadOnlyRoot {
 		return ""
 	}
-	if !g.Machine.has("pip3") {
-		return "System packages cannot be installed and there is no pip."
+	if g.noPip() {
+		return "System packages cannot be installed, and no pip was found."
 	}
 	return "System packages cannot be installed."
+}
+
+// noPip: the probe found no pip3 on PATH and, knowing python3's modules, no pip module either.
+func (g guide) noPip() bool {
+	m := g.Machine
+	return !m.has("pip3") && m.has("python3") && m.PythonKnown && !slices.Contains(m.PythonExtra, "pip")
 }
 
 // machineLine is the guide's one line about the machine: what an agent gets wrong by reflex (the
@@ -334,10 +355,10 @@ func (g guide) machineLine() string {
 		}
 	}
 	if len(missing) > 0 {
-		parts = append(parts, "Not installed: "+strings.Join(missing, ", ")+".")
+		parts = append(parts, "Not found: "+strings.Join(missing, ", ")+".")
 	}
 	if m.has("python3") && m.PythonKnown && len(m.PythonExtra) == 0 {
-		parts = append(parts, "python3 has its standard library only (no requests, PIL, numpy).")
+		parts = append(parts, "python3: no module beyond the standard library was found (no requests, PIL, numpy).")
 	}
 	if g.hasPage(manualEnvironment) {
 		parts = append(parts, "`manual/environment.md` lists what is there and what to use instead.")
@@ -355,7 +376,11 @@ func (g guide) hasPage(name string) bool {
 func environmentPage(g guide) string {
 	m := g.Machine
 	var b strings.Builder
-	b.WriteString("# Environment\n\nYou run inside a container, under Needletail (the agent runtime)")
+	if g.Machine.Container || g.Split {
+		b.WriteString("# Environment\n\nYou run inside a container, under Needletail (the agent runtime)")
+	} else {
+		b.WriteString("# Environment\n\nYou run under Needletail (the agent runtime)")
+	}
 	if g.Agent != "" {
 		fmt.Fprintf(&b, ", as agent `%s`", g.Agent)
 		if g.Unit != "" {
@@ -396,12 +421,12 @@ func environmentPage(g guide) string {
 	}
 	if g.Clock != "" {
 		fmt.Fprintf(&b, "- Your clock is %s: schedules, follow-ups and the system prompt's current time use it.", g.Clock)
-		if g.TerminalTZ != g.Clock && g.Clock != "UTC" {
-			tz := g.TerminalTZ
-			if tz == "" {
-				tz = "UTC"
-			}
-			fmt.Fprintf(&b, " The terminal's `date` shows %s: `TZ=%s date` shows yours.", tz, g.Clock)
+		switch {
+		case g.TerminalTZ == g.Clock:
+		case g.TerminalTZ == "":
+			fmt.Fprintf(&b, " The terminal has no $TZ (its `date` is the system's zone, UTC in a container): `TZ=%s date` shows yours.", g.Clock)
+		default:
+			fmt.Fprintf(&b, " The terminal's `date` shows $TZ (%s): `TZ=%s date` shows yours.", g.TerminalTZ, g.Clock)
 		}
 		b.WriteString("\n")
 	}
@@ -431,14 +456,14 @@ func environmentPage(g guide) string {
 	b.WriteString("\n## Python\n")
 	switch {
 	case !m.has("python3"):
-		b.WriteString("- There is no python3.\n")
+		b.WriteString("- No python3 was found on PATH.\n")
 	case m.Python == "":
 		b.WriteString("- python3 is there; its version and modules were not found out: try the import first.\n")
 	case !m.PythonKnown:
 		fmt.Fprintf(&b, "- Python %s. Which modules it has beyond the standard library was not found out: try the import first.\n", m.Python)
 	case len(m.PythonExtra) == 0:
-		fmt.Fprintf(&b, "- Python %s, standard library only: no requests, PIL, numpy or pandas. Use urllib.request (HTTP), json, csv, "+
-			"sqlite3, zipfile, html.parser and the rest of the standard library.\n", m.Python)
+		fmt.Fprintf(&b, "- Python %s. The runtime's probe found no module beyond the standard library: no requests, PIL, numpy or "+
+			"pandas. Use urllib.request (HTTP), json, csv, sqlite3, zipfile, html.parser and the rest of the standard library.\n", m.Python)
 	default:
 		extra := m.PythonExtra
 		more := ""
@@ -491,13 +516,16 @@ func environmentPage(g guide) string {
 
 	b.WriteString("\n## What is kept\n" +
 		"A restart (a new image, a moved agent, a crash) may start you from your last nap, a copy of your home the swarm keeps:\n- Kept: " +
-		"`skills/`, `scripts/`")
+		"`skills/` (not a hidden directory right in it), `scripts/` (not hidden files or directories, `node_modules/` or Python caches)")
 	if g.StateRoot != "" {
-		fmt.Fprintf(&b, ", `%s/` (your scripts' state)", clipPath(g.StateRoot))
+		fmt.Fprintf(&b, ", `%s/` (where your scripts keep their state: put a checkpoint or a database there)", clipPath(g.StateRoot))
 	}
-	b.WriteString(", your memory and jobs (through their tools), your conversations, and the files people sent (until their " +
-		"retention ends).\n" +
-		"- Not kept: anything else in your home. $TMPDIR is emptied at every start, `work/` is never kept, `manual/` is rewritten, " +
+	b.WriteString("; your memory, jobs, follow-ups and conversations (through their tools)")
+	if g.Luau {
+		b.WriteString(", Luau's key-value store")
+	}
+	b.WriteString(", and the files people sent (until their retention ends).\n" +
+		"- Not kept: any other file in your home. $TMPDIR is emptied at every start, `work/` is never kept, `manual/` is rewritten, " +
 		"and a background process ends when the runtime stops.\n")
 	if len(g.Shared) > 0 {
 		b.WriteString("- The shared directories are the swarm's: they outlive you. Put there what others need.\n")
@@ -598,8 +626,8 @@ func swarmPage(g guide) string {
 		"put there what others need.\n" +
 		"- Others may be changing the same file. Before you change one another agent may write: fs_info (its last writer and any " +
 		"lock), fs_lock (hard: you are writing it; soft: you are working on it, others coordinate first; temp: one short operation), " +
-		"write, fs_unlock. Never write a file another agent holds a hard lock on: fs_write (a write through the core) refuses it; a " +
-		"file tool or a command does not check, and the core records it as a finding. By default a hard lock lasts 30 min " +
+		"write, fs_unlock. Never write a file another agent holds a hard or temp lock on: fs_write (a write through the core) " +
+		"refuses it; a file tool or a command does not check, and the core records it as a finding. By default a hard lock lasts 30 min " +
 		"(fs_renew), a soft one 2 h, a temp one 5 min.\n" +
 		"- After changing a shared file with your commands, fs_note says so (the file tools do it for you).\n\n")
 	b.WriteString("## Capability jobs\n" +
@@ -617,8 +645,9 @@ func swarmPage(g guide) string {
 		b.WriteString("- Your owner lets these go out too: your capability jobs (cap_start, cap_run, cap_cancel, cap_attach) and " +
 			"whatsapp_send to a channel's allowed people and groups.\n")
 	}
-	b.WriteString("- A write to a shared file (fs_write, a file tool, a command) needs the owner's approval: a shared file keeps no " +
-		"mark, so its readers would take it as trusted.\n")
+	b.WriteString("- A shared file keeps no mark, so its readers would take it as trusted: a write to one (fs_write or a file tool) " +
+		"needs the owner's approval, and a scheduled run cannot get it. Your commands cannot write the shared directories at all " +
+		"while the conversation is marked; an approval never changes that.\n")
 	return b.String()
 }
 

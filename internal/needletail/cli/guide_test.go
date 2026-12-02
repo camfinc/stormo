@@ -80,8 +80,9 @@ func TestGuideGolden(t *testing.T) {
 	// what an agent gets wrong by reflex is in every turn: the system and its tools, installing,
 	// the programs that are not there
 	for _, want := range []string{"The terminal runs on Alpine Linux v3.22 with BusyBox's core tools (GNU-only options fail).",
-		"System packages cannot be installed and there is no pip.", "Not installed: rg, pip3, node, sqlite3, ffmpeg, file.",
-		"python3 has its standard library only (no requests, PIL, numpy).",
+		"System packages cannot be installed, and no pip was found.", "Not found: rg, pip3, node, sqlite3, ffmpeg, file.",
+		"python3: no module beyond the standard library was found (no requests, PIL, numpy).",
+		"reading, messages to other agents, table rows, acks, locks and notes go ahead; ",
 		"Only `skills/`, `scripts/`, `acme-state/`, your memory, jobs and conversations are kept across restarts",
 		"emptied at every start", "Others may be changing one: take a lock first (`manual/swarm.md`).",
 		"`manual/environment.md` lists what is there and what to use instead."} {
@@ -99,7 +100,7 @@ func TestGuideGolden(t *testing.T) {
 	}
 	// what this runtime does not run is not described
 	min := guide{Home: "/opt/data"}.render()
-	for _, absent := range []string{"Luau", "send_message", "own user", "confined", "TMPDIR", "manual/", "offline", "Not installed"} {
+	for _, absent := range []string{"Luau", "send_message", "own user", "confined", "TMPDIR", "manual/", "offline", "Not found:", "go ahead"} {
 		if strings.Contains(min, absent) {
 			t.Errorf("a guide without Luau, Slack, the uid split or a manual mentions %q:\n%s", absent, min)
 		}
@@ -202,7 +203,7 @@ func TestGuideBudgetsItsVariableParts(t *testing.T) {
 	if len(got) > MaxGuide {
 		t.Fatalf("the guide is %d bytes with long paths, over %d", len(got), MaxGuide)
 	}
-	line := got[strings.Index(got, "Not installed: "):]
+	line := got[strings.Index(got, "Not found: "):]
 	line = line[:strings.Index(line, ".")]
 	if n := strings.Count(line, ",") + 1; n != maxGuideMissing {
 		t.Errorf("the guide names %d missing programs: %s", n, line)

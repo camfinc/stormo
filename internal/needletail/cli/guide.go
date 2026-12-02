@@ -145,6 +145,9 @@ func (g guide) render() string {
 		b.WriteString("your commands are refused; ")
 	}
 	b.WriteString("writes go only to `work/<conversation>/`; ")
+	if g.Core {
+		b.WriteString("reading, messages to other agents, table rows, acks, locks and notes go ahead; ")
+	}
 	if g.MarkedInternal {
 		b.WriteString("messages to your home channel or a person allowed to talk to you, scheduled reports to their own targets and " +
 			"your capability jobs still go out; ")
