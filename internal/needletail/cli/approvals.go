@@ -629,6 +629,8 @@ func (rt *runtime) describeCall(env *tools.Env, tool string, raw json.RawMessage
 			card.Title = "send a WhatsApp message to " + str("chat")
 			if str("image") != "" {
 				card.Title = "send a WhatsApp image to " + str("chat")
+			} else if str("file") != "" {
+				card.Title = "send the file " + str("file") + " on WhatsApp to " + str("chat")
 			}
 			card.Target = str("chat")
 			card.Preview = str("text")

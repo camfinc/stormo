@@ -24,6 +24,8 @@ func TestCoreToolCards(t *testing.T) {
 		{"mcp_core_msg_ack", map[string]any{"id": 45}, "mark swarm message 45 as dealt with", ""},
 		{"mcp_core_fs_write", map[string]any{"path": "/shared/group/a.md", "content": "hello", "mode": "append"}, "append to the shared file /shared/group/a.md", "hello"},
 		{"mcp_core_whatsapp_send", map[string]any{"chat": "+15550100", "text": "hi"}, "send a WhatsApp message to +15550100", "hi"},
+		{"mcp_core_whatsapp_send", map[string]any{"chat": "+15550100", "file": "/shared/group/cut.mp4", "text": "The cut"},
+			"send the file /shared/group/cut.mp4 on WhatsApp to +15550100", "The cut"},
 		{"mcp_core_cap_start", map[string]any{"capability": "image"}, "queue a job of the capability image", ""},
 		{"mcp_core_fs_lock", map[string]any{"path": "/shared/group/a.md"}, "lock /shared/group/a.md in the shared space", ""},
 		{"mcp_core_something_new", map[string]any{"x": 1}, "use the core's something_new", ""},

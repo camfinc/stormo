@@ -118,6 +118,20 @@ func TestWhatsAppAccessAndConfiguration(t *testing.T) {
 	send(`{"chat":"120363000000000001@g.us","image":"/shared/group/missing.png"}`, "does not exist")
 	write(t, filepath.Join(inst.Root, "workdir", "group", "pic.png"), "\x89PNG\r\n\x1a\n")
 	send(`{"chat":"120363000000000001@g.us","image":"/shared/group/pic.png","text":"caption"}`, "not linked on this core")
+	// file: a video or a document from the shared space, read (and refused) before WhatsApp
+	send(`{"chat":"120363000000000001@g.us","file":"/shared/support/x.mp4"}`, "is not mounted for you")
+	send(`{"chat":"120363000000000001@g.us","file":"/shared/group/missing.mp4"}`, "does not exist")
+	send(`{"chat":"120363000000000001@g.us","file":"/shared/group/pic.png","image":"/shared/group/pic.png"}`, "not both")
+	write(t, filepath.Join(inst.Root, "workdir", "group", "empty.pdf"), "")
+	send(`{"chat":"120363000000000001@g.us","file":"/shared/group/empty.pdf"}`, "is empty")
+	big := filepath.Join(inst.Root, "workdir", "group", "big.mp4")
+	write(t, big, "")
+	if err := os.Truncate(big, maxWhatsAppFile+1); err != nil { // sparse: nothing is written
+		t.Fatal(err)
+	}
+	send(`{"chat":"120363000000000001@g.us","file":"/shared/group/big.mp4"}`, "over the")
+	write(t, filepath.Join(inst.Root, "workdir", "group", "clip.mp4"), "\x00\x00\x00\x08ftyp")
+	send(`{"chat":"120363000000000001@g.us","file":"/shared/group/clip.mp4"}`, "not linked on this core")
 	// voice: the note is the runtime's (_meta.voice, Ogg Opus), never the model's; without one the
 	// send is refused, never posted as text
 	voiceSend := func(args, meta, want string) {
@@ -133,6 +147,7 @@ func TestWhatsAppAccessAndConfiguration(t *testing.T) {
 	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"audio":"`+ogg+`"}`, `{}`, "bad arguments")
 	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true}`, `{"voice":"bm90IG9nZw=="}`, "not Ogg Opus")
 	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"image":"/shared/group/pic.png"}`, `{"voice":"`+ogg+`"}`, "not both")
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"file":"/shared/group/clip.mp4"}`, `{"voice":"`+ogg+`"}`, "not both")
 	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"with_text":true}`, `{"voice":"`+ogg+`","voice_with_text":"1"}`, "not linked on this core")
 	voiceSend(`{"chat":"+393339999999","text":"hola","voice":true}`, `{"voice":"`+ogg+`"}`, "not one of your allowed_users")
 

@@ -328,18 +328,21 @@ func (c *Core) handleWhatsAppGroups(w http.ResponseWriter, r *http.Request, id s
 func WhatsAppTools(core func() *Core) []MCPTool {
 	return []MCPTool{{
 		Name: "whatsapp_send",
-		Description: "Post a WhatsApp message, or an image, on your own linked account without being written to first: " +
+		Description: "Post a WhatsApp message, an image, a video or a file on your own linked account without being written to first: " +
 			"a result that was not ready when you answered, an alert. Only for an agent with a WhatsApp channel, and only to a " +
 			"chat the channel allows: a group of its allowed_groups (id …@g.us) or a person of its allowed_users (+country " +
 			"code and number). A WhatsApp message you receive names its chat (`chat …`): pass that to write back there. " +
 			"`image` is a PNG or JPEG in the shared space (/shared/group/… or your unit's), up to 16 MB, with `text` as its " +
-			"caption. `voice: true` posts `text` as a voice note in your voice instead, when a person asked you for one " +
+			"caption. `file` is any other file there, up to 64 MB, with `text` as its caption: an MP4 every WhatsApp plays " +
+			"(H.264) up to 16 MB goes as a video that plays in the chat, anything else (a larger or HEVC video, a PDF) as a " +
+			"document under its name; the answer's `sent_as` says which. `voice: true` posts `text` as a voice note in your voice instead, when a person asked you for one " +
 			"(not from a scheduled run or another agent's message). Answers to people who write to you are sent on their own: use this only to start a message.",
 		InputSchema: schema([]string{"chat"}, map[string]any{
 			"chat":      str("a group id (…@g.us) of your allowed_groups, or a phone number (+…) of your allowed_users"),
-			"text":      str("the message, up to 16 KB; with an image, its caption (optional)"),
+			"text":      str("the message, up to 16 KB; with an image or a file, its caption (optional)"),
 			"image":     str("a PNG or JPEG shared-space path (/shared/…), up to 16 MB"),
-			"voice":     map[string]any{"type": "boolean", "description": "post the message as a voice note in your voice (not with an image)"},
+			"file":      str("any other shared-space path (/shared/…), up to 64 MB: a video (MP4) or a document"),
+			"voice":     map[string]any{"type": "boolean", "description": "post the message as a voice note in your voice (not with an image or a file)"},
 			"with_text": map[string]any{"type": "boolean", "description": "voice: post the message's text after the note too"},
 			"say":       str("voice: what to speak, when it should differ from the message"),
 		}),
@@ -348,6 +351,7 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 				Chat     string `json:"chat"`
 				Text     string `json:"text"`
 				Image    string `json:"image"`
+				File     string `json:"file"`
 				Voice    bool   `json:"voice"`
 				WithText bool   `json:"with_text"`
 				Say      string `json:"say"` // the runtime spoke it (the note comes in _meta); recorded as the note's words
@@ -355,7 +359,7 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 			if err := decodeArgs(call, &req); err != nil {
 				return nil, err
 			}
-			msg := whatsappMessage{Chat: req.Chat, Text: req.Text, Image: req.Image, Voice: req.Voice, Said: req.Text}
+			msg := whatsappMessage{Chat: req.Chat, Text: req.Text, Image: req.Image, File: req.File, Voice: req.Voice, Said: req.Text}
 			if strings.TrimSpace(req.Say) != "" {
 				msg.Said = req.Say
 			}
@@ -375,32 +379,41 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 	}}
 }
 
-// whatsappMessage is a whatsapp_send: text, an image with its caption, or a voice note (Audio,
-// Ogg Opus, recorded as what it says: Said) with its text after it when WithText.
+// whatsappMessage is a whatsapp_send: text, an image or a file (a video or a document) with its
+// caption, or a voice note (Audio, Ogg Opus, recorded as what it says: Said) with its text after it
+// when WithText.
 type whatsappMessage struct {
-	Chat, Text, Image, Said string
-	Voice, WithText         bool
-	Audio                   []byte
+	Chat, Text, Image, File, Said string
+	Voice, WithText               bool
+	Audio                         []byte
 }
 
 // maxWhatsAppImage is the largest image whatsapp_send posts (WhatsApp's own limit for a photo).
 const maxWhatsAppImage = 16 << 20
+
+// maxWhatsAppFile is the largest file whatsapp_send posts (a video or a document): what uploads
+// within whatsappSendTimeout on an ordinary uplink, well under WhatsApp's own limit for a document.
+const maxWhatsAppFile = 64 << 20
+
+// whatsappSendTimeout bounds one whatsapp_send, under a runtime's own bound on a tool call (60 s):
+// a send the agent was told failed must not go out after.
+const whatsappSendTimeout = 50 * time.Second
 
 // maxWhatsAppVoice is the largest voice note whatsapp_send posts: what fits in one tools/call
 // (MaxMCPRequest) as base64.
 const maxWhatsAppVoice = 3 << 20
 
 func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
-	chat, text, image := m.Chat, m.Text, m.Image
+	chat, text, image, file := m.Chat, m.Text, m.Image, m.File
 	p := c.whatsappPolicy(agent)
 	if !p.Enabled {
 		return nil, toolErr("you have no WhatsApp channel")
 	}
-	if len(text) > 16<<10 || image == "" && strings.TrimSpace(text) == "" {
-		return nil, toolErr("text must be 1 byte to 16 KB (or send an image)")
+	if len(text) > 16<<10 || image == "" && file == "" && strings.TrimSpace(text) == "" {
+		return nil, toolErr("text must be 1 byte to 16 KB (or send an image or a file)")
 	}
-	if m.Voice && image != "" {
-		return nil, toolErr("send a voice note or an image, not both")
+	if n := btoi(m.Voice) + btoi(image != "") + btoi(file != ""); n > 1 {
+		return nil, toolErr("send one of a voice note, an image or a file, not both")
 	}
 	if len(m.Audio) > maxWhatsAppVoice {
 		return nil, toolErr("the voice note is over %d MB: say less", maxWhatsAppVoice>>20)
@@ -415,10 +428,18 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 			return nil, err
 		}
 	}
-	var data []byte
+	var data, fileData []byte
 	if image != "" {
 		if data, _, err = c.Workdir.ReadBytes(agent, image, maxWhatsAppImage); err != nil {
 			return nil, err
+		}
+	}
+	if file != "" {
+		if fileData, _, err = c.Workdir.ReadBytes(agent, file, maxWhatsAppFile); err != nil {
+			return nil, err
+		}
+		if len(fileData) == 0 {
+			return nil, toolErr("%s is empty", file)
 		}
 	}
 	c.whatsapp.Lock()
@@ -427,10 +448,13 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 	if conn == nil {
 		return nil, toolErr("your WhatsApp account is not linked on this core")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), whatsappSendTimeout)
 	defer cancel()
 	var ids []types.MessageID
+	sentAs := ""
 	switch {
+	case fileData != nil:
+		ids, sentAs, err = conn.SendFile(ctx, jid, fileData, file, text)
 	case m.Audio != nil:
 		// the note first, its text after it when asked
 		var id types.MessageID
@@ -449,8 +473,14 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 	}
 	if errors.Is(err, whatsapp.ErrNotConnected) {
 		return nil, toolErr("your WhatsApp account is not connected right now; try again later")
+	} else if errors.Is(err, context.DeadlineExceeded) && len(ids) == 0 {
+		return nil, toolErr("it took over %s to send, so it was not sent: send a smaller file, or say where it is", whatsappSendTimeout)
 	} else if err != nil {
 		return nil, toolErr("sent %d part(s), then failed: %v", len(ids), err)
 	}
-	return map[string]any{"chat": jid.String(), "parts": len(ids)}, nil
+	out := map[string]any{"chat": jid.String(), "parts": len(ids)}
+	if sentAs != "" {
+		out["sent_as"] = sentAs
+	}
+	return out, nil
 }

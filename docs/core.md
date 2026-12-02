@@ -490,10 +490,12 @@ subprocesses of one Hermes install, which does not fit one container per agent.
   limit)` (short previews), `msg_read(id)` (marks read), `msg_ack(id)`, `msg_thread(id)`. A party
   to a message is its sender or a recipient; nothing else is visible. Subject ≤ 200 characters,
   body ≤ 16 KB, ≤ 10 attachments.
-- *`whatsapp_send(chat, text, image?, voice?)`* (pkg/core/whatsapp.go): the caller posts on its own linked
+- *`whatsapp_send(chat, text, image?, file?, voice?)`* (pkg/core/whatsapp.go): the caller posts on its own linked
   WhatsApp account to a group of its `allowed_groups` or a number of its `allowed_users`, and nowhere
   else; `image` is a PNG or JPEG shared-space path the caller can see (read as `fs_*` reads, up to
-  16 MB). `voice: true` (`with_text`, `say`) posts it as a voice note: the caller's runtime speaks
+  16 MB). `file` is any other such path, up to 64 MB: an H.264 MP4 up to 16 MB goes as a video, the
+  rest as a document (`sent_as` in the answer; docs/whatsapp.md). One send is bounded at 50 s, under a
+  runtime's 60 s for a tool call. `voice: true` (`with_text`, `say`) posts it as a voice note: the caller's runtime speaks
   it in the agent's voice and puts the Ogg Opus in the call's `_meta.voice` (base64; at most 3 MB,
   with `_meta.voice_with_text: "1"` to send the text after it), never an argument; without one the
   call is refused, never posted as text. A tools/call is at most 4 MiB. Refused for an agent with
