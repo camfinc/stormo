@@ -2,6 +2,7 @@ package sched
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -122,5 +123,48 @@ func TestHeldReportsPauseJob(t *testing.T) {
 	r.s.finish(context.Background(), r.job("job"), outcome{status: wire.StatusOK, text: "report"})
 	if j := r.job("job"); j.Int("held_streak") != 0 || !j.Enabled() {
 		t.Fatal("a trusted run's report changed the streak", j.Int("held_streak"))
+	}
+}
+
+// flakySink fails its first delivery (transient), then takes them, recording each attempt's mark.
+type flakySink struct {
+	*sink
+	marks *[]string
+	fails *int
+}
+
+func (a flakySink) Admits(_ context.Context, d Delivery) bool {
+	return d.Target.Channel == "C0HOME0001"
+}
+
+func (a flakySink) Deliver(ctx context.Context, d Delivery) error {
+	*a.marks = append(*a.marks, messaging.UntrustedWhy(ctx))
+	if *a.fails > 0 {
+		*a.fails--
+		return errors.New("slack: temporary failure")
+	}
+	return a.sink.Deliver(ctx, d)
+}
+
+// An admitted report that failed is retried by recovery in the scheduler's clean context (as after
+// a restart): the gateway must still see it marked, so it decides again.
+func TestAdmittedRetryStaysMarked(t *testing.T) {
+	t0, _ := time.Parse(time.RFC3339, t0String)
+	r := bareRig(t, t0, jobJSON("job", `{"kind":"interval","minutes":60}`, `null`))
+	var marks []string
+	fails := 1
+	r.s.o.Deliver = flakySink{r.sink, &marks, &fails}
+	j := r.job("job")
+	j.Set("deliver", "slack:C0HOME0001")
+	if errText, held := r.s.deliver(markedCtx(t), j, outcome{status: wire.StatusOK, text: "report"}); errText == "" || held != "" {
+		t.Fatal("the first attempt should fail, not hold", errText, held)
+	}
+	r.advance(time.Hour)
+	r.s.recoverDeliveries()
+	if got := r.sink.taken(); len(got) != 1 || got[0].Text != "report" {
+		t.Fatal("the admitted report was not retried", got)
+	}
+	if len(marks) != 2 || marks[0] == "" || marks[1] == "" {
+		t.Fatal("a retry reached the gateway unmarked", marks)
 	}
 }
