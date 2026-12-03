@@ -13,7 +13,15 @@ import (
 
 // admitSink is a deliverer that admits a marked report to the home channel only, as a gateway
 // does under approvals.marked internal.
-type admitSink struct{ *sink }
+type admitSink struct {
+	*sink
+	marks *[]string
+}
+
+func (a admitSink) Deliver(ctx context.Context, d Delivery) error {
+	*a.marks = append(*a.marks, messaging.UntrustedWhy(ctx))
+	return a.sink.Deliver(ctx, d)
+}
 
 func (a admitSink) Admits(_ context.Context, d Delivery) bool {
 	return d.Target.Platform == "slack" && d.Target.Channel == "C0HOME0001"
@@ -33,7 +41,8 @@ func markedCtx(t *testing.T) context.Context {
 func TestMarkedReportAdmittedGoes(t *testing.T) {
 	t0, _ := time.Parse(time.RFC3339, t0String)
 	r := bareRig(t, t0, jobJSON("job", `{"kind":"interval","minutes":60}`, `null`))
-	r.s.o.Deliver = admitSink{r.sink}
+	var marks []string
+	r.s.o.Deliver = admitSink{r.sink, &marks}
 	var asked int
 	r.s.SetApprovals(func(context.Context, approvals.Delivery, string) (string, error) { asked++; return "ap_test", nil })
 	ctx := markedCtx(t)
@@ -45,6 +54,10 @@ func TestMarkedReportAdmittedGoes(t *testing.T) {
 	}
 	if got := r.sink.taken(); len(got) != 1 || got[0].Text != "report" || asked != 0 {
 		t.Fatal("admitted report not delivered", got, asked)
+	}
+	// the gateway is asked again with the report still marked, whatever context the attempt has
+	if len(marks) != 1 || marks[0] == "" {
+		t.Fatal("an admitted attempt reached the gateway unmarked", marks)
 	}
 
 	j = r.job("job")
@@ -65,21 +78,35 @@ func TestMarkedReportAdmittedGoes(t *testing.T) {
 	}
 }
 
-// Reports held for a person heldPauseAt times in a row pause the job; resuming starts the count
-// again, and a report that goes resets it.
+// Reports held for a person heldPauseAt times in a row pause a job the agent made; a run with
+// nothing to report keeps the count, resuming starts it again, a report that goes resets it; a
+// repo job (agent.yaml's state) never pauses so.
 func TestHeldReportsPauseJob(t *testing.T) {
 	t0, _ := time.Parse(time.RFC3339, t0String)
-	r := bareRig(t, t0, jobJSON("job", `{"kind":"interval","minutes":60}`, `null`))
+	own := `"deliver":"local","created_at":"2026-10-01T00:00:00Z"`
+	r := bareRig(t, t0, strings.Replace(jobJSON("job", `{"kind":"interval","minutes":60}`, `null`), `"deliver":"local"`, own, 1),
+		jobJSON("repo", `{"kind":"interval","minutes":60}`, `null`))
 	r.s.SetApprovals(func(context.Context, approvals.Delivery, string) (string, error) { return "ap_test", nil })
-	if err := r.s.mutate(func(f *File) (bool, error) { f.Find("job").Set("deliver", "slack:C0ELSEWHERE"); return true, nil }); err != nil {
+	if err := r.s.mutate(func(f *File) (bool, error) {
+		f.Find("job").Set("deliver", "slack:C0ELSEWHERE")
+		f.Find("repo").Set("deliver", "slack:C0ELSEWHERE")
+		return true, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := markedCtx(t)
 	for i := 1; i < heldPauseAt; i++ {
 		r.s.finish(ctx, r.job("job"), outcome{status: wire.StatusOK, text: "report"})
+		r.s.finish(ctx, r.job("job"), outcome{status: wire.StatusNoChange})
 		if j := r.job("job"); !j.Enabled() || j.Int("held_streak") != i {
 			t.Fatalf("run %d: enabled %v streak %d", i, j.Enabled(), j.Int("held_streak"))
 		}
+	}
+	for i := 0; i < heldPauseAt+1; i++ {
+		r.s.finish(ctx, r.job("repo"), outcome{status: wire.StatusOK, text: "report"})
+	}
+	if j := r.job("repo"); !j.Enabled() {
+		t.Fatal("a repo job paused on held reports")
 	}
 	r.s.finish(ctx, r.job("job"), outcome{status: wire.StatusOK, text: "report"})
 	j := r.job("job")

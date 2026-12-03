@@ -1316,9 +1316,13 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 		o.text = fmt.Sprintf("⚠ Job '%s' was paused: %s", j.Name(), o.pause)
 	}
 	deliveryErr, heldNote := "", ""
-	if o.text != "" && (o.status == wire.StatusOK || o.failed()) {
+	reported := o.text != "" && (o.status == wire.StatusOK || o.failed())
+	if reported {
 		deliveryErr, heldNote = s.deliver(ctx, j, o)
 	}
+	// only a job the agent made pauses on held reports: a repo job's state is agent.yaml's (a
+	// rehydrate would undo the pause), and under marked: internal its reports are not held
+	ownJob := !s.trusted(j)
 	s.record(j, o, now)
 	// Detailed diagnostics stay in the private Raw run record. The public job
 	// metadata is read by cronjob_manage in later, potentially trusted turns.
@@ -1364,9 +1368,12 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 			live.Set("last_delivery_error", nil)
 		}
 		// reports held for a person in a row: nobody sees the job's work, so it stops spending runs
-		held := 0
-		if heldNote != "" {
-			held = live.Int("held_streak") + 1
+		held := live.Int("held_streak")
+		switch {
+		case heldNote != "":
+			held++
+		case reported:
+			held = 0 // a report went (or failed to go): a run with nothing to say keeps the count
 		}
 		if held > 0 || live.Has("held_streak") {
 			live.Set("held_streak", held)
@@ -1375,7 +1382,7 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 		completed++
 		live.SetCompleted(completed)
 		switch {
-		case o.pause == "" && held >= heldPauseAt:
+		case o.pause == "" && ownJob && held >= heldPauseAt:
 			live.Set("enabled", false)
 			live.Set("state", "paused")
 			live.Set("paused_at", s.at(now))

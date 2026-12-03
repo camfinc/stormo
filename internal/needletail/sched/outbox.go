@@ -181,6 +181,10 @@ func (s *Scheduler) deliveryBlocked(id string) bool {
 	p := f.Pending[id]
 	return p != nil && !p.complete()
 }
+
+// admittedMark is the mark an admitted report carries to each delivery attempt.
+const admittedMark = "a marked scheduled run's report (admitted under approvals.marked internal)"
+
 func (s *Scheduler) enqueueDelivery(ctx context.Context, j *Job, o outcome, targets []Target) string {
 	return s.enqueue(ctx, j, o, targets, false)
 }
@@ -249,7 +253,13 @@ func (s *Scheduler) attemptDelivery(ctx context.Context, f *deliveryFile, p *pen
 				break
 			}
 			s.deliveryMu.Unlock()
-			e := s.o.Deliver.Deliver(ctx, Delivery{JobID: p.JobID, JobName: p.JobName, Target: t.Target, Text: p.Text, Failure: p.Failure, Session: p.Session, Trusted: p.Trusted})
+			dctx := ctx
+			if p.Admitted {
+				// the report stays marked at every attempt (a retry after a restart runs in a clean
+				// context): the gateway decides again whether its target is inside
+				dctx = messaging.WithUntrusted(ctx, admittedMark)
+			}
+			e := s.o.Deliver.Deliver(dctx, Delivery{JobID: p.JobID, JobName: p.JobName, Target: t.Target, Text: p.Text, Failure: p.Failure, Session: p.Session, Trusted: p.Trusted})
 			s.deliveryMu.Lock()
 			if e != nil && (ctx.Err() != nil || errors.Is(e, context.Canceled)) {
 				// the runtime stopping (or the attempt's own deadline) is not the destination's
