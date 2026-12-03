@@ -18,6 +18,15 @@ final class OfficeScene: SKScene {
     var onOpen: (String) -> Void = { _ in }
     var menuForAgent: (String) -> NSMenu? = { _ in nil }
     var selection: OfficeSelection? { didSet { showSelection() } }
+    var style: OfficeStyle = .studio {
+        didSet {
+            guard style != oldValue else { return }
+            if plan != nil {
+                rebuild()
+                refresh(force: true)
+            }
+        }
+    }
     var reduceMotion = false {
         didSet {
             guard reduceMotion != oldValue else { return }

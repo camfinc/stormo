@@ -13,6 +13,7 @@ struct OfficeView: View {
     /// The agent whose recent activity is open (a double-click, or Return).
     @State private var opened: OpenedAgent?
     @State private var mode = OfficeViewMode.saved
+    @State private var style = OfficeStyle.saved
 
     /// The timeline's chosen agent is the floor's: the inspector follows either.
     private var chosenAgent: Binding<String?> {
@@ -72,6 +73,23 @@ struct OfficeView: View {
                 .help("The floor now, or everyone's work over time")
                 .onChange(of: mode) { mode.save() }
             }
+            ToolbarItem {
+                Menu {
+                    Picker("Style", selection: $style) {
+                        ForEach(OfficeStyle.allCases) { s in
+                            Label(s.title, systemImage: s.symbol).tag(s)
+                        }
+                    }
+                } label: {
+                    Label(style.title, systemImage: style.symbol)
+                }
+                .disabled(mode != .floor)
+                .help("Choose the office visual style")
+                .onChange(of: style) {
+                    style.save()
+                    scene.style = style
+                }
+            }
             ToolbarItemGroup {
                 // The floor's camera: nothing to zoom on the timeline.
                 Group {
@@ -88,6 +106,7 @@ struct OfficeView: View {
     }
 
     private func configure() {
+        scene.style = style
         scene.reduceMotion = reduceMotion
         scene.onSelect = { selection = $0 }
         scene.onOpen = { opened = OpenedAgent(id: $0) }
