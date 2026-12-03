@@ -9,6 +9,7 @@ public protocol ChatBackend: Sendable {
     func send(_ agent: String, session: String, message: String) async throws -> ChatReply
     func clearConversation(_ agent: String, _ id: String) async throws -> ClearResult
     func clearConversations(_ agent: String) async throws -> ClearResult
+    func trust(agent: String, id: String) async throws -> TrustResult
 }
 
 extension StormoCLI: ChatBackend {}
@@ -46,6 +47,16 @@ public struct ChatProblem: Equatable, Sendable {
         case .starting: "The agent isn't ready yet. It is still starting up; the chat connects on its own when it is."
         case .busy: "The agent is busy with other turns. Try again in a moment."
         default: error.localizedDescription
+        }
+    }
+
+    /// Why a trust did not go through: `busy` is a turn running in the conversation itself.
+    public init(trusting error: any Error) {
+        self.init(error)
+        switch (error as? CLIError)?.code {
+        case "busy": message = "A turn is running in it; try again in a moment."
+        case "unsupported": message = "This agent's engine cannot trust a conversation from here."
+        default: break
         }
     }
 }
@@ -118,6 +129,8 @@ public final class ChatStore {
     public private(set) var transcript: Transcript?
     public private(set) var loadingTranscript = false
     public private(set) var pending: PendingTurn?
+    /// The conversation a trust is on its way for.
+    public private(set) var trusting: String?
     /// Voice notes of the app's turns, by agent and conversation ("agent/id"), oldest first: only the
     /// chat result carries them, the transcript does not (in memory only).
     public private(set) var voiceNotes: [String: [VoiceNote]] = [:]
@@ -448,6 +461,33 @@ public final class ChatStore {
             selection = nil
             transcript = nil
         }
+    }
+
+    /// The owner trusts conversation id: its flag is cleared, a person-only one included (anything
+    /// new from outside flags it again), then the list is read again. False when it did not go
+    /// through (problem says why: busy while a turn runs in it).
+    @discardableResult
+    public func trust(_ id: String) async -> Bool {
+        guard let backend, let agent, trusting == nil else { return false }
+        trusting = id
+        defer { trusting = nil }
+        do {
+            _ = try await backend.trust(agent: agent, id: id)
+        } catch {
+            guard agent == self.agent else { return false }
+            problem = ChatProblem(trusting: error)
+            // Cleared or moved elsewhere: show what there is now, keeping the problem.
+            await refreshList(quiet: true)
+            return false
+        }
+        guard agent == self.agent else { return true }
+        if let i = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[i].marked = false
+            conversations[i].markedOutside = false
+            conversations[i].why = nil
+        }
+        await refreshList()
+        return true
     }
 
     /// Clears every direct conversation of the agent.

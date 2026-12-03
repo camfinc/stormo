@@ -243,3 +243,58 @@ func TestConversationsTrust(t *testing.T) {
 		t.Errorf("busy: err = %v, want ErrBusy", err)
 	}
 }
+
+// TestConversationsFlags: the listing says which conversations are flagged (the tip's header),
+// whether only a person can clear the flag (a gateway's mark for words outside the rows, which
+// usually gives no reason), and the first reason given, clipped; an unflagged one says nothing.
+func TestConversationsFlags(t *testing.T) {
+	long := strings.Repeat("é", whyMax+5)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/sessions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(wire.SessionList{Data: []wire.SessionSummary{
+			{Session: wire.Session{V: 1, ID: "plain", Source: "api_server"}},
+			{Session: wire.Session{V: 1, ID: "read", Source: "slack", Untrusted: true, Taint: []wire.Taint{
+				{Why: "  "}, {Why: " read the thread's [unverified] messages (thread_context) ", Users: []string{"U1"}}, {Why: "second"}}}},
+			{Session: wire.Session{V: 1, ID: "outside", Source: "slack", Untrusted: true, MarkedOutside: true}},
+			{Session: wire.Session{V: 1, ID: "c2b", Parent: "c2", Source: "slack", Untrusted: true, Taint: []wire.Taint{{Why: long}}}, Root: "c2"},
+		}})
+	}))
+	defer srv.Close()
+	list, err := client(srv).List(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 4 {
+		t.Fatalf("list = %+v", list)
+	}
+	if c := list[0]; c.Marked || c.MarkedOutside || c.Why != "" {
+		t.Errorf("unflagged = %+v", c)
+	}
+	if c := list[1]; !c.Marked || c.MarkedOutside || c.Why != "read the thread's [unverified] messages (thread_context)" {
+		t.Errorf("flagged = %+v", c)
+	}
+	if c := list[2]; !c.Marked || !c.MarkedOutside || c.Why != "" {
+		t.Errorf("person-only = %+v", c)
+	}
+	if c := list[3]; c.ID != "c2" || !c.Marked || c.Why != strings.Repeat("é", whyMax)+"…" {
+		t.Errorf("compacted, long reason = %+v", c)
+	}
+
+	// The names are the app's contract (docs/api.md): why is left out when there is none.
+	for _, tc := range []struct {
+		c    engine.Conversation
+		want string
+	}{
+		{list[0], `"marked":false,"markedOutside":false}`},
+		{list[1], `"marked":true,"markedOutside":false,"why":"read the thread's [unverified] messages (thread_context)"}`},
+		{list[2], `"marked":true,"markedOutside":true}`},
+	} {
+		b, err := json.Marshal(tc.c)
+		if err != nil || !strings.HasSuffix(string(b), tc.want) {
+			t.Errorf("json = %s (%v), want …%s", b, err, tc.want)
+		}
+	}
+}

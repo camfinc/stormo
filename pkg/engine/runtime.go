@@ -221,6 +221,14 @@ type Conversation struct {
 	// Compacted: the engine folded older turns into a summary (ID stays the conversation's first
 	// session; the counts and times are the live part's).
 	Compacted bool `json:"compacted"`
+	// Marked: the conversation is flagged, it took in content its agent must not obey, until it is
+	// trusted (the owner's ConversationCommands.Trust among others). MarkedOutside: what flagged it
+	// is not among its messages, so only a person clears it (the engine's own screening never
+	// does). Why is the first reason recorded, clipped; often none for MarkedOutside. An engine
+	// without marks leaves them false and empty.
+	Marked        bool   `json:"marked"`
+	MarkedOutside bool   `json:"markedOutside"`
+	Why           string `json:"why,omitempty"`
 }
 
 // Message kinds: what a client shows differently.

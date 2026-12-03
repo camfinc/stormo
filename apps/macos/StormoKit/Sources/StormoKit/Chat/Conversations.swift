@@ -15,11 +15,21 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable {
     public var ended: Bool
     /// The agent folded older turns into a summary (automatic compaction).
     public var compacted: Bool?
+    /// Flagged: the conversation took in something its agent must not obey, until the owner trusts
+    /// it (`conversations trust`). Absent from an older stormo: not flagged.
+    public var marked: Bool?
+    /// What flagged it is not among its messages, so only a person can clear it (the agent's own
+    /// screening never does).
+    public var markedOutside: Bool?
+    /// The first reason it was flagged, when one was recorded (often none for markedOutside).
+    public var why: String?
 
     public init(id: String, title: String? = nil, source: String? = "api_server", preview: String? = nil,
-                startedAt: String? = nil, lastActive: String? = nil, messages: Int = 0, ended: Bool = false) {
+                startedAt: String? = nil, lastActive: String? = nil, messages: Int = 0, ended: Bool = false,
+                marked: Bool? = nil, markedOutside: Bool? = nil, why: String? = nil) {
         self.id = id; self.title = title; self.source = source; self.preview = preview
         self.startedAt = startedAt; self.lastActive = lastActive; self.messages = messages; self.ended = ended
+        self.marked = marked; self.markedOutside = markedOutside; self.why = why
     }
 
     /// Started through the engine's API (stormo, this app): the ones the app can talk in. A Slack
@@ -41,6 +51,52 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable {
     }
 
     public var activeDate: Date? { (lastActive ?? startedAt).flatMap(Date.init(chatTime:)) }
+
+    // MARK: Flag
+
+    public var isFlagged: Bool { marked == true || markedOutside == true }
+
+    /// Only a person can clear the flag.
+    public var waitsForPerson: Bool { markedOutside == true }
+
+    /// The flag as the list shows it; nil when not flagged.
+    public var flagLabel: String? {
+        guard isFlagged else { return nil }
+        return waitsForPerson ? "Waiting for you" : "Flagged"
+    }
+
+    /// The reason given, trimmed; nil when none was.
+    public var flagReason: String? {
+        guard let w = why?.trimmingCharacters(in: .whitespacesAndNewlines), !w.isEmpty else { return nil }
+        return w
+    }
+
+    /// The flag's tooltip: the reason it was flagged, else what flags a conversation.
+    public var flagHelp: String {
+        let reason = flagReason.map { Self.sentence("Flagged for: \($0)") }
+        if waitsForPerson {
+            return (reason.map { $0 + " " } ?? "Flagged for something outside its messages. ") + "Only you can clear it."
+        }
+        return reason ?? "Flagged: it took in something from outside that the agent must not act on."
+    }
+
+    /// What the owner reads before trusting it.
+    public func trustExplanation(agent: String) -> String {
+        var parts: [String] = []
+        if let reason = flagReason { parts.append(Self.sentence("Flagged for: \(reason)")) }
+        if waitsForPerson {
+            parts.append("What flagged it is outside its messages, so \(agent) cannot clear it on its own: it waits for you.")
+        } else if parts.isEmpty {
+            parts.append("It took in something from outside that \(agent) must not act on.")
+        }
+        parts.append("Trusting clears the flag. Anything new from outside flags it again.")
+        return parts.joined(separator: "\n\n")
+    }
+
+    private static func sentence(_ s: String) -> String {
+        guard let last = s.last, !".!?…".contains(last) else { return s }
+        return s + "."
+    }
 }
 
 public struct ConversationsResult: Codable, Sendable, Equatable {
@@ -178,6 +234,18 @@ public struct ClearResult: Codable, Sendable, Equatable {
     public var removed: Int
 }
 
+/// `conversations trust`.
+public struct TrustResult: Codable, Sendable, Equatable {
+    public var agent: String
+    public var conversation: String
+    /// It was flagged before the trust.
+    public var flagged: Bool
+
+    public init(agent: String, conversation: String, flagged: Bool) {
+        self.agent = agent; self.conversation = conversation; self.flagged = flagged
+    }
+}
+
 extension StormoCLI {
     public func conversations(_ agent: String) async throws -> [Conversation] {
         try await run(["conversations", agent], as: ConversationsResult.self).conversations
@@ -205,6 +273,12 @@ extension StormoCLI {
     /// Clears the agent's direct conversations (a Slack thread's or a schedule's stay).
     public func clearConversations(_ agent: String) async throws -> ClearResult {
         try await run(["conversations", "clear", agent, "--all"], as: ClearResult.self)
+    }
+
+    /// The owner's trust: the conversation's flag is cleared, a person-only one included; anything
+    /// new from outside flags it again. `busy` while a turn runs in it.
+    public func trust(agent: String, id: String) async throws -> TrustResult {
+        try await run(["conversations", "trust", agent, id], as: TrustResult.self)
     }
 }
 

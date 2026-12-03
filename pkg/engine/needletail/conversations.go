@@ -83,10 +83,32 @@ func (c conversations) List(ctx context.Context, limit int) ([]engine.Conversati
 		if s.Root != "" {
 			id = s.Root
 		}
-		list = append(list, engine.Conversation{ID: id, Title: s.Title, Source: s.Source, Preview: s.Preview,
-			StartedAt: s.Created, LastActive: s.LastActive, Messages: s.MessageCount, Ended: s.Ended, Compacted: id != s.ID})
+		conv := engine.Conversation{ID: id, Title: s.Title, Source: s.Source, Preview: s.Preview,
+			StartedAt: s.Created, LastActive: s.LastActive, Messages: s.MessageCount, Ended: s.Ended, Compacted: id != s.ID}
+		// The tip's header is the conversation's flag: a compaction carries it on, a trust clears it.
+		if s.Untrusted || s.MarkedOutside {
+			conv.Marked, conv.MarkedOutside, conv.Why = true, s.MarkedOutside, taintWhy(s.Taint)
+		}
+		list = append(list, conv)
 	}
 	return list, nil
+}
+
+// whyMax bounds a listing's Why: the reason is shown as a hint, not the record.
+const whyMax = 200
+
+// taintWhy is the first reason the conversation was flagged ("" when none was given: a gateway's
+// mark for words outside its rows usually has none).
+func taintWhy(taint []wire.Taint) string {
+	for _, t := range taint {
+		if why := strings.TrimSpace(t.Why); why != "" {
+			if c := clip(why, whyMax); c != why {
+				return c + "…"
+			}
+			return why
+		}
+	}
+	return ""
 }
 
 func (c conversations) Transcript(ctx context.Context, id string, limit int) (*engine.Transcript, error) {

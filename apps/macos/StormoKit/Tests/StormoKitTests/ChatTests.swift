@@ -38,6 +38,32 @@ import Testing
         #expect(!list[1].isDirect && list[1].displayTitle == "Daily report" && list[1].sourceLabel == "Scheduled")
     }
 
+    @Test func flagsFromCLI() throws {
+        let line = #"{"event":"result","data":{"agent":"atlas","conversations":[{"id":"a","source":"api_server","messages":1,"ended":false,"compacted":false,"marked":false,"markedOutside":false},{"id":"b","source":"slack","messages":2,"ended":false,"compacted":false,"marked":true,"markedOutside":false,"why":"read the thread's [unverified] messages (thread_context)"},{"id":"c","source":"slack","messages":3,"ended":false,"compacted":true,"marked":true,"markedOutside":true}]}}"#
+        let list = try #require(try CLIEvent(line: line)?.decode(ConversationsResult.self)).conversations
+        #expect(!list[0].isFlagged && list[0].flagLabel == nil)
+        #expect(list[1].isFlagged && !list[1].waitsForPerson && list[1].flagLabel == "Flagged")
+        #expect(list[1].flagHelp == "Flagged for: read the thread's [unverified] messages (thread_context).")
+        #expect(list[1].trustExplanation(agent: "Atlas").hasSuffix("Anything new from outside flags it again."))
+        #expect(list[2].isFlagged && list[2].waitsForPerson && list[2].flagLabel == "Waiting for you" && list[2].flagReason == nil)
+        #expect(list[2].flagHelp.hasSuffix("Only you can clear it."))
+        #expect(list[2].trustExplanation(agent: "Atlas").contains("it waits for you"))
+    }
+
+    @Test func olderCLIWithoutFlags() throws {
+        // A stormo from before the flags: nothing is flagged.
+        let line = #"{"event":"result","data":{"agent":"atlas","conversations":[{"id":"a","source":"slack","messages":4,"ended":false}]}}"#
+        let c = try #require(try CLIEvent(line: line)?.decode(ConversationsResult.self)?.conversations.first)
+        #expect(c.marked == nil && c.markedOutside == nil && c.why == nil)
+        #expect(!c.isFlagged && c.flagLabel == nil)
+    }
+
+    @Test func trustResultFromCLI() throws {
+        let line = #"{"event":"result","data":{"agent":"atlas","conversation":"slack-C1-1","flagged":true}}"#
+        let r = try #require(try CLIEvent(line: line)?.decode(TrustResult.self))
+        #expect(r == TrustResult(agent: "atlas", conversation: "slack-C1-1", flagged: true))
+    }
+
     @Test func errorCodes() {
         #expect(ChatProblem(CLIError(code: "not_running", message: "x", status: 1, stderr: "")).kind == .notRunning)
         #expect(ChatProblem(CLIError(code: "busy", message: "x", status: 1, stderr: "")).kind == .busy)
@@ -47,6 +73,9 @@ import Testing
         let refused = #"nova: Post "http://127.0.0.1:18649/api/sessions": dial tcp 127.0.0.1:18649: connect: connection refused"#
         #expect(ChatProblem(CLIError(code: "failed", message: refused, status: 1, stderr: "")).kind == .starting)
         #expect(ChatProblem(CLIError(code: "failed", message: "openrouter: EOF", status: 1, stderr: "")).kind == .other)
+        let busy = ChatProblem(trusting: CLIError(code: "busy", message: "x", status: 1, stderr: ""))
+        #expect(busy.kind == .busy && busy.message == "A turn is running in it; try again in a moment.")
+        #expect(ChatProblem(trusting: CLIError(code: "failed", message: "boom", status: 1, stderr: "")).message == "boom")
     }
 
     @Test func titles() {
@@ -61,6 +90,9 @@ actor FakeChat: ChatBackend {
     var list: [Conversation] = []
     var running = true
     var next = 0
+    /// A turn runs in this conversation: a trust there is busy.
+    var turnIn: String?
+    var trusted: [String] = []
 
     init(_ list: [Conversation] = []) {
         self.list = list
@@ -121,6 +153,20 @@ actor FakeChat: ChatBackend {
         for id in ids { sessions[id] = nil }
         list.removeAll(where: \.isDirect)
         return ClearResult(agent: agent, cleared: ids, removed: ids.count)
+    }
+
+    func runTurn(in id: String?) { turnIn = id }
+
+    func trust(agent: String, id: String) async throws -> TrustResult {
+        try check()
+        if turnIn == id { throw CLIError(code: "busy", message: "ada: busy", status: 1, stderr: "") }
+        guard let i = list.firstIndex(where: { $0.id == id }) else { throw CLIError(code: "not_found", message: "", status: 1, stderr: "") }
+        let flagged = list[i].isFlagged
+        list[i].marked = false
+        list[i].markedOutside = false
+        list[i].why = nil
+        trusted.append(id)
+        return TrustResult(agent: agent, conversation: id, flagged: flagged)
     }
 }
 
@@ -183,6 +229,23 @@ actor FakeChat: ChatBackend {
         await waitForTurn(store)
         #expect(store.problem?.kind == .notRunning)
         #expect(store.pending == nil)
+    }
+
+    @Test func trusting() async {
+        let fake = FakeChat([Conversation(id: "a"), Conversation(id: "s", source: "slack", marked: true, markedOutside: true)])
+        let store = ChatStore(backend: fake)
+        await store.selectAgent("ada")
+        #expect(store.conversations.last?.flagLabel == "Waiting for you")
+
+        await fake.runTurn(in: "s")
+        #expect(await !store.trust("s"))
+        #expect(store.problem?.kind == .busy && store.problem?.message == "A turn is running in it; try again in a moment.")
+        #expect(store.conversations.last?.isFlagged == true && store.trusting == nil)
+
+        await fake.runTurn(in: nil)
+        #expect(await store.trust("s"))
+        #expect(store.problem == nil && store.conversations.last?.isFlagged == false)
+        #expect(await fake.trusted == ["s"])
     }
 
     @Test func clearing() async {

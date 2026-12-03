@@ -3,7 +3,8 @@ import StormoKit
 import SwiftUI
 
 /// Chat with an agent: its conversations (Slack threads and schedules read-only, direct ones to talk
-/// in), clearing them, and the engine's automatic compaction shown where it happened.
+/// in), clearing them, trusting a flagged one, and the engine's automatic compaction shown where it
+/// happened.
 struct ChatView: View {
     @Environment(AppModel.self) private var model
 
@@ -81,6 +82,7 @@ private struct ConversationList: View {
     @Environment(AppModel.self) private var model
     @State private var clearing: Conversation?
     @State private var clearingAll = false
+    @State private var trusting: Conversation?
 
     var body: some View {
         let store = model.chat
@@ -125,6 +127,7 @@ private struct ConversationList: View {
         } message: {
             Text("Every conversation started from Stormo is deleted. Slack threads and scheduled runs are kept.")
         }
+        .trustConfirmation($trusting, agentName: agentName)
     }
 
     private var agentName: String {
@@ -145,9 +148,14 @@ private struct ConversationList: View {
         } else {
             List(selection: Binding(get: { store.selection }, set: { id in Task { await store.open(id) } })) {
                 ForEach(store.conversations) { c in
-                    ConversationRow(conversation: c, sending: store.pending?.conversation == c.id)
+                    ConversationRow(conversation: c, sending: store.pending?.conversation == c.id || store.trusting == c.id)
                         .tag(Optional(c.id))
                         .contextMenu {
+                            if c.isFlagged {
+                                Button("Trust…", systemImage: "checkmark.shield") { trusting = c }
+                                    .disabled(store.trusting != nil)
+                                Divider()
+                            }
                             Button("Clear Conversation…", systemImage: "trash", role: .destructive) { clearing = c }
                         }
                 }
@@ -182,7 +190,12 @@ private struct ConversationRow: View {
                     Image(systemName: "rectangle.compress.vertical")
                         .help("Compacted automatically: older turns are kept as a summary")
                 }
+                if conversation.isFlagged {
+                    Spacer(minLength: 0)
+                    FlagLabel(conversation: conversation)
+                }
             }
+            .lineLimit(1)
             .font(.caption)
             .foregroundStyle(.secondary)
         }
@@ -204,6 +217,7 @@ private struct ConversationRow: View {
 private struct TranscriptPane: View {
     @Environment(AppModel.self) private var model
     @State private var draft = ""
+    @State private var trusting: Conversation?
     @FocusState private var composing: Bool
 
     var body: some View {
@@ -230,6 +244,7 @@ private struct TranscriptPane: View {
             VoicePlayer.shared.stop()
         }
         .onChange(of: openAgent, initial: true) { store.observe(openAgent) }
+        .trustConfirmation($trusting, agentName: agentName)
     }
 
     /// The fleet's row for the open agent (polled every 2.5 s anyway).
@@ -251,6 +266,20 @@ private struct TranscriptPane: View {
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(.quaternary, in: Capsule())
                     .help("The conversation grew past the model's context threshold, so the agent automatically folded its older turns into a summary and carried on. Only the turns since then are shown.")
+            }
+            if let c = store.selected, c.isFlagged {
+                FlagLabel(conversation: c)
+                    .font(.caption)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.12), in: Capsule())
+                if store.trusting == c.id {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Trust…") { trusting = c }
+                        .controlSize(.small)
+                        .disabled(store.trusting != nil)
+                        .help("Clear the flag on this conversation")
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -465,6 +494,46 @@ private struct MessageRow: View {
     private var markdown: AttributedString {
         (try? AttributedString(markdown: message.content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(message.content)
+    }
+}
+
+/// A flagged conversation's flag: "Flagged", or "Waiting for you" when only a person can clear it,
+/// with the reason as its tooltip.
+private struct FlagLabel: View {
+    let conversation: Conversation
+
+    var body: some View {
+        if let label = conversation.flagLabel {
+            Label(label, systemImage: conversation.waitsForPerson ? "hand.raised.fill" : "flag.fill")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(.orange)
+                .fixedSize()
+                .help(conversation.flagHelp)
+        }
+    }
+}
+
+extension View {
+    /// Asks before the owner trusts a flagged conversation (ChatStore.trust): why it is flagged, and
+    /// that trusting clears it until something new from outside flags it again.
+    fileprivate func trustConfirmation(_ conversation: Binding<Conversation?>, agentName: String) -> some View {
+        modifier(TrustConfirmation(conversation: conversation, agentName: agentName))
+    }
+}
+
+private struct TrustConfirmation: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var conversation: Conversation?
+    let agentName: String
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Trust this conversation?",
+                                   isPresented: Binding(get: { conversation != nil }, set: { if !$0 { conversation = nil } }),
+                                   presenting: conversation) { c in
+            Button("Trust Conversation") { Task { await model.chat.trust(c.id) } }
+        } message: { c in
+            Text("“\(c.displayTitle)”\n\n\(c.trustExplanation(agent: agentName))")
+        }
     }
 }
 
