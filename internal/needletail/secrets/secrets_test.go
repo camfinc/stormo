@@ -98,6 +98,24 @@ func TestClean(t *testing.T) {
 	}
 }
 
+// terminal: false keeps an http_secrets value out of the terminal's env (only Luau's requests get
+// it), even when another entry for the same env leaves it at the default.
+func TestHTTPSecretOutOfTerminal(t *testing.T) {
+	c := cfg()
+	no := false
+	c.Luau.HTTPSecrets = append(c.Luau.HTTPSecrets,
+		wire.HTTPSecret{Host: "api.example.com", Env: "READ_ONLY_KEY", Header: "Authorization", Terminal: &no},
+		wire.HTTPSecret{Host: "www.example.com", Env: "READ_ONLY_KEY", Header: "Authorization"})
+	environ := []string{"READ_ONLY_KEY=read-only-value-0123", "PATH=/bin"}
+	s := Load(c, environ)
+	if s.Get("READ_ONLY_KEY") != "read-only-value-0123" {
+		t.Fatal("the runtime lost the value it injects")
+	}
+	if got := strings.Join(s.Clean(environ), " "); got != "PATH=/bin" {
+		t.Errorf("clean = %s", got)
+	}
+}
+
 func TestLearningOwnerKeyNeverShared(t *testing.T) {
 	c := cfg()
 	c.Luau.HTTPSecrets = append(c.Luau.HTTPSecrets, wire.HTTPSecret{Env: LearningKey})

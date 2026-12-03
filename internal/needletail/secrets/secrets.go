@@ -91,9 +91,10 @@ func Load(cfg *wire.Config, environ []string) *Secrets {
 	}
 	s := &Secrets{values: map[string]string{}, owned: Owned(cfg)}
 	// An http_secrets env is usually a skill's own token (a CRM key its bash scripts read from
-	// the env): Go injects it into Luau's requests, and the terminal keeps it. It is redacted.
+	// the env): Go injects it into Luau's requests, and the terminal keeps it, redacted, unless
+	// the entry says terminal: false.
 	for _, h := range cfg.Luau.HTTPSecrets {
-		if h.Env != LearningKey {
+		if h.Env != LearningKey && h.InTerminal() && !hiddenEnv(cfg, h.Env) {
 			s.shared = append(s.shared, h.Env)
 		}
 	}
@@ -113,6 +114,17 @@ func Load(cfg *wire.Config, environ []string) *Secrets {
 		}
 	}
 	return s
+}
+
+// hiddenEnv: some http_secrets entry for env says terminal: false (it wins over another that
+// shares the env).
+func hiddenEnv(cfg *wire.Config, env string) bool {
+	for _, h := range cfg.Luau.HTTPSecrets {
+		if h.Env == env && !h.InTerminal() {
+			return true
+		}
+	}
+	return false
 }
 
 // Get is an owned secret's value ("" when unset).

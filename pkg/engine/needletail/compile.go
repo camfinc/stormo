@@ -289,6 +289,9 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 		if s.Host == "" || s.Header == "" || !envNameRe.MatchString(s.Env) {
 			return nil, fmt.Errorf("%s: http_secrets entries need host, header and an env var name", ConfigFile)
 		}
+		if !wire.ValidHTTPSecretMethods(s.Methods) {
+			return nil, fmt.Errorf("%s: http_secrets %s: methods are %s (upper case), not %v", ConfigFile, s.Host, strings.Join(wire.HTTPMethods, ", "), s.Methods)
+		}
 	}
 	for _, ch := range c.Slack.Listen {
 		if ch == "*" && len(c.Slack.Listen) > 1 || ch != "*" && !listenRe.MatchString(ch) {

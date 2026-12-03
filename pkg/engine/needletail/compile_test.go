@@ -787,3 +787,32 @@ func TestFirstPassRender(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// http_secrets methods and terminal reach needletail.yaml; a method that is not an upper-case
+// HTTP method is refused.
+func TestHTTPSecretMethodsAndTerminal(t *testing.T) {
+	write := func(body string) (*agentConfig, error) {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "engine", "needletail"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return readAgentConfig(dir)
+	}
+	const head = "luau:\n  grants: [http:api.example.com]\n  http_secrets:\n    - {host: api.example.com, env: CRM_API_TOKEN, header: Authorization, "
+	ac, err := write(head + "methods: [GET, HEAD], terminal: false}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := ac.Luau.HTTPSecrets[0]
+	if strings.Join(s.Methods, ",") != "GET,HEAD" || s.InTerminal() || !s.Allows("get") || s.Allows("POST") {
+		t.Errorf("http_secrets = %+v", s)
+	}
+	for _, bad := range []string{"methods: [get]}\n", "methods: [CONNECT]}\n"} {
+		if _, err := write(head + bad); err == nil || !strings.Contains(err.Error(), "methods") {
+			t.Errorf("%s: err = %v", bad, err)
+		}
+	}
+}

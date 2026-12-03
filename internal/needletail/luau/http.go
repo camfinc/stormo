@@ -95,6 +95,9 @@ func httpRequest(ctx context.Context, c *Call, in json.RawMessage) (any, error) 
 			}
 			req.Header.Set(k, v)
 		}
+		if m := c.rt.refusedMethod(req); m != "" {
+			return nil, errf("refused", "http.request: %s to %s: its credentials only allow %s", req.Method, req.URL.Hostname(), m)
+		}
 		if !tainted {
 			c.rt.inject(req)
 		}
@@ -244,6 +247,19 @@ func (rt *Runtime) lookup(ctx context.Context, host string) ([]netip.Addr, error
 		return rt.resolve(ctx, host)
 	}
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+// refusedMethod is the methods an http_secrets entry for the request's host allows, when the
+// request's method is not one of them ("" when it may go): the limit holds whether or not the
+// value is set or injected, so a key meant only to read is never used to write.
+func (rt *Runtime) refusedMethod(req *http.Request) string {
+	host := normHost(req.URL.Hostname())
+	for _, s := range rt.HTTPSecrets {
+		if hostMatch(normHost(s.Host), host) && !s.Allows(req.Method) {
+			return strings.Join(s.Methods, ", ")
+		}
+	}
+	return ""
 }
 
 // inject adds the http_secrets headers for the request's host; nothing else ever sees them.

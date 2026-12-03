@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/camfinc/stormo/internal/needletail/commands"
@@ -114,6 +115,9 @@ func Load(home string, getenv func(string) string) (*Config, error) {
 	for _, secret := range c.Luau.HTTPSecrets {
 		if secret.Env == "NEEDLETAIL_LEARNING_KEY" {
 			return nil, fmt.Errorf("owner learning key is reserved")
+		}
+		if !wire.ValidHTTPSecretMethods(secret.Methods) {
+			return nil, fmt.Errorf("%s: http_secrets %s: methods are %s (upper case)", File, secret.Host, strings.Join(wire.HTTPMethods, ", "))
 		}
 	}
 	if c.Scrub != nil {

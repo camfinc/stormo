@@ -887,6 +887,17 @@ func TestHTTP(t *testing.T) {
 	fails(t, rt, caps, `return http_request{url = "https://user:pw@127.0.0.1/"}`, "bad_args")
 	fails(t, rt, caps, `return http_request{url = "https://evil.example.com/"}`, "denied")
 	fails(t, rt, caps, `return http_request{url = "ftp://127.0.0.1/"}`, "denied")
+
+	// methods: [GET] makes the host read-only for Luau: a write is refused before anything is
+	// sent, and a read still carries the credentials.
+	rt.HTTPSecrets[0].Methods = []string{"GET"}
+	seen.Delete("/echo")
+	fails(t, rt, caps, fmt.Sprintf(`return http_request{method = "POST", url = %q, body = "x"}`, base+"/echo"), "refused")
+	if _, ok := seen.Load("/echo"); ok {
+		t.Fatal("a refused write reached the server")
+	}
+	res, _ = exec(t, rt, caps, fmt.Sprintf(`return http_request{url = %q}.body`, base+"/echo"))
+	wantValue(t, res, `"auth=Bearer [REDACTED] body="`)
 }
 
 func readAll(r *http.Request) string {

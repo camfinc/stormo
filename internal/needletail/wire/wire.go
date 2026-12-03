@@ -813,12 +813,49 @@ type LuauConfig struct {
 }
 
 // HTTPSecret injects the value of env Env into header Header (Template's "{value}" replaced) on
-// requests to Host. Luau never sees the value.
+// requests to Host. Luau never sees the value. Methods, when set, are the only HTTP methods Luau
+// may use on Host at all (say [GET] for a key that must only read); Terminal false keeps the
+// value out of the terminal's env too, so only the runtime's Luau requests ever carry it.
 type HTTPSecret struct {
-	Host     string `json:"host" yaml:"host"`
-	Env      string `json:"env" yaml:"env"`
-	Header   string `json:"header" yaml:"header"`
-	Template string `json:"template,omitempty" yaml:"template,omitempty"`
+	Host     string   `json:"host" yaml:"host"`
+	Env      string   `json:"env" yaml:"env"`
+	Header   string   `json:"header" yaml:"header"`
+	Template string   `json:"template,omitempty" yaml:"template,omitempty"`
+	Methods  []string `json:"methods,omitempty" yaml:"methods,omitempty"`
+	Terminal *bool    `json:"terminal,omitempty" yaml:"terminal,omitempty"`
+}
+
+// HTTPMethods are the methods an http_secrets entry's methods may name.
+var HTTPMethods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}
+
+// InTerminal reports whether the terminal keeps the value in its env (the default).
+func (s HTTPSecret) InTerminal() bool { return s.Terminal == nil || *s.Terminal }
+
+// Allows reports whether Luau may use method on the entry's host (any method when Methods is empty).
+func (s HTTPSecret) Allows(method string) bool {
+	if len(s.Methods) == 0 {
+		return true
+	}
+	for _, m := range s.Methods {
+		if strings.EqualFold(m, method) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidHTTPSecretMethods reports whether every method is one of HTTPMethods (upper case).
+func ValidHTTPSecretMethods(methods []string) bool {
+	for _, m := range methods {
+		ok := false
+		for _, k := range HTTPMethods {
+			ok = ok || m == k
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // Users of the runtime's container (docs/needletail.md §7). The runtime runs as RuntimeUID (the
