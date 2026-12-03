@@ -191,3 +191,55 @@ func TestFollowUpRowsAreMarked(t *testing.T) {
 		t.Errorf("a person's row %+v", m)
 	}
 }
+
+// TestConversationsTrust: the owner's trust (stormo conversations trust) posts an empty by, so
+// the runtime audits it as the owner's; it reads whether the conversation was flagged, counts an
+// older runtime's answer without it as flagged, and a turn running there is busy.
+func TestConversationsTrust(t *testing.T) {
+	var gotBy *string
+	answer := `{"trusted":"c1","marked":false}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/sessions/c1/trust" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var b map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		by, ok := b["by"]
+		if ok {
+			gotBy = &by
+		}
+		if answer == "busy" {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"message":"a turn runs in it"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+	c, ok := client(srv).(engine.ConversationCommands) // as stormo conversations trust takes it
+	if !ok {
+		t.Fatal("needletail conversations take no chat commands")
+	}
+	ctx := context.Background()
+
+	flagged, err := c.Trust(ctx, "c1", "")
+	if err != nil || flagged {
+		t.Fatalf("trust = %v, %v; want not flagged", flagged, err)
+	}
+	if gotBy == nil || *gotBy != "" {
+		t.Errorf("by = %v, want empty (the owner's)", gotBy)
+	}
+	answer = `{"trusted":"c1","marked":true}`
+	if flagged, err = c.Trust(ctx, "c1", ""); err != nil || !flagged {
+		t.Errorf("trust = %v, %v; want flagged", flagged, err)
+	}
+	answer = `{"trusted":"c1"}` // a runtime from before the route said so: trusted all the same
+	if flagged, err = c.Trust(ctx, "c1", ""); err != nil || !flagged {
+		t.Errorf("older runtime: trust = %v, %v; want flagged", flagged, err)
+	}
+	answer = "busy"
+	if _, err = c.Trust(ctx, "c1", ""); !errors.Is(err, engine.ErrBusy) {
+		t.Errorf("busy: err = %v, want ErrBusy", err)
+	}
+}

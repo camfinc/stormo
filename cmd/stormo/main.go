@@ -64,6 +64,7 @@ const usage = `stormo: manage %s agents (instance %s). Local containers by defau
   stormo logs <agent> [-f] · chat <agent> "msg"|- [--session s] · nap-now <agent>   (local)
   stormo conversations <agent> [session]  an agent's conversations, or one's transcript (local)
     conversations new <agent> [--name title] · conversations clear <agent> <session>|--all
+    conversations trust <agent> <conversation>   the owner's trust: what flagged it no longer holds it back
     target: --remote | --target local|remote | SWARM_TARGET=remote · remote changes ask first (--yes skips)
     start/restart (local): [--keep-home] [--nap-interval s] [--allow-prod-token] [--rebuild-sidecar]
     agents default to all of them

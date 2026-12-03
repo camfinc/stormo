@@ -74,6 +74,14 @@ type transcriptResult struct {
 	engine.Transcript
 }
 
+// trustResult is `stormo conversations trust`: the owner endorsed the conversation; Flagged says
+// whether it was flagged (marked) before.
+type trustResult struct {
+	Agent        string `json:"agent"`
+	Conversation string `json:"conversation"`
+	Flagged      bool   `json:"flagged"`
+}
+
 type clearResult struct {
 	Agent   string   `json:"agent"`
 	Cleared []string `json:"cleared"`
@@ -130,7 +138,7 @@ func chatCmd(inst *instance.Instance, sub string, rest []string) error {
 func conversationsCmd(inst *instance.Instance, sub string, rest []string) error {
 	ctx := context.Background()
 	verb := sub
-	if verb == "new" || verb == "clear" {
+	if verb == "new" || verb == "clear" || verb == "trust" {
 		if len(rest) == 0 {
 			return withCode("usage", fmt.Errorf("usage: stormo conversations %s <agent>", verb))
 		}
@@ -154,6 +162,31 @@ func conversationsCmd(inst *instance.Instance, sub string, rest []string) error 
 		}
 		t := engine.Transcript{ID: sid, Tip: sid, Messages: []engine.Message{}}
 		result(transcriptResult{id, t}, func(w io.Writer) { fmt.Fprintln(w, sid) })
+		return nil
+
+	case verb == "trust":
+		// The owner's trust (docs/api.md): what flagged the conversation no longer holds it back,
+		// a person-only flag included; anything new from outside flags it again. The runtime
+		// audits it as the owner's (an empty by).
+		if len(rest) != 1 {
+			return withCode("usage", errors.New("usage: stormo conversations trust <agent> <conversation>"))
+		}
+		cc, ok := conv.(engine.ConversationCommands)
+		if !ok {
+			return withCode("unsupported", fmt.Errorf("%s: %w", id, engine.ErrUnsupported))
+		}
+		flagged, err := cc.Trust(ctx, rest[0], "")
+		if err != nil {
+			return chatErr(err)
+		}
+		r := trustResult{Agent: id, Conversation: rest[0], Flagged: flagged}
+		result(r, func(w io.Writer) {
+			if flagged {
+				fmt.Fprintf(w, "trusted %s of %s (it was flagged)\n", rest[0], id)
+				return
+			}
+			fmt.Fprintf(w, "trusted %s of %s (it was not flagged)\n", rest[0], id)
+		})
 		return nil
 
 	case verb == "clear":
