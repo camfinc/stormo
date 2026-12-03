@@ -296,15 +296,32 @@ final class RobotNode: SKNode {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    private var style: OfficeStyle = .classic
+
+    func setStyle(_ style: OfficeStyle) {
+        self.style = style
+        body.texture = switch style {
+        case .classic: RobotArt.body
+        case .studio: StudioFurnitureArt.robotTexture
+        case .blueprint: BlueprintLabelArt.robotTexture
+        }
+        lastNote = ""
+        ledStill = nil
+        for led in leds {
+            led.removeAllActions()
+            led.isHidden = style != .classic
+        }
+    }
+
     func setSelected(_ on: Bool) {
-        let color = Art.nsColor("#2dd4bf")
+        let color = Art.nsColor(style == .blueprint ? "#334c74" : "#2dd4bf")
         ring.strokeColor = on ? color : .clear
         ring.fillColor = on ? color.withAlphaComponent(0.18) : .clear
     }
 
     func apply(_ f: RobotFrame, note text: String, still: Bool) {
         body.xScale = f.facingLeft ? -1 : 1
-        if still != ledStill {
+        if style == .classic, still != ledStill {
             ledStill = still
             for (i, led) in leds.enumerated() {
                 led.removeAllActions()
@@ -331,7 +348,7 @@ final class RobotNode: SKNode {
         note.isHidden = !show
         if show, text != lastNote {
             lastNote = text
-            let tex = LabelArt.note(text)
+            let tex = style == .blueprint ? BlueprintLabelArt.bubble(text, thinking: false) : LabelArt.note(text)
             note.texture = tex
             note.size = tex.size().applying(CGAffineTransform(scaleX: 1 / Art.scale, y: 1 / Art.scale))
         }
@@ -404,7 +421,15 @@ enum RobotArt {
 }
 
 /// Text on the floor, drawn into textures (sharp at any zoom the camera allows).
-enum LabelArt {
+protocol OfficeOverlayArt {
+    static func marker(_ text: String, alert: Bool) -> SKTexture
+    static func bubble(_ text: String, thinking: Bool) -> SKTexture
+    static func rackSub(_ text: String, color: String, width: CGFloat) -> SKTexture
+    static func blade(_ id: String, color: String, size: CGSize) -> SKTexture
+    static func room(name: String, hue: String, summary: RoomSummary) -> SKTexture
+}
+
+enum LabelArt: OfficeOverlayArt {
     nonisolated(unsafe) private static var cache: [String: SKTexture] = [:]
 
     private static func cached(_ key: String, _ make: () -> SKTexture) -> SKTexture {
@@ -618,11 +643,15 @@ enum LabelArt {
 
     /// A world clock: local time on a ceramic (day) or obsidian (night) analog dial.
     /// Keep the digital colon steady even when the scene alternates the two clock frames.
-    static func clock(city: String, time: String, night: Bool, colon: Bool, size: CGSize) -> SKTexture {
-        cached("clock|\(city)|\(time)|\(night)|\(size.width)|\(size.height)") {
+    static func clock(city: String, time: String, night: Bool, colon: Bool, size: CGSize, studio: Bool = false) -> SKTexture {
+        cached("clock|\(studio)|\(city)|\(time)|\(night)|\(size.width)|\(size.height)") {
             Art.texture(size) { ctx in
                 let module = CGRect(origin: .zero, size: size)
-                panel(ctx, module, alpha: 1, radius: 5)
+                if studio {
+                    Art.fill(ctx, module, Art.color("#564638"), radius: 4)
+                } else {
+                    panel(ctx, module, alpha: 1, radius: 5)
+                }
                 let diameter = min(size.height - 8, 20)
                 let center = CGPoint(x: 4 + diameter / 2, y: size.height / 2)
                 let radius = diameter / 2

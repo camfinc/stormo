@@ -54,7 +54,7 @@ final class BlueprintTokenNode: SKNode {
     private let portrait = SKSpriteNode()
     private struct Appearance: Equatable {
         let name: String
-        let hasAvatar: Bool
+        let avatarID: ObjectIdentifier?
         let mode: OfficeMode
         let hue: String
         let selected: Bool
@@ -73,7 +73,7 @@ final class BlueprintTokenNode: SKNode {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     func configure(name: String, avatar: NSImage?, mode: OfficeMode, hue: String, selected: Bool) {
-        let next = Appearance(name: name, hasAvatar: avatar != nil, mode: mode, hue: hue, selected: selected)
+        let next = Appearance(name: name, avatarID: avatar.map(ObjectIdentifier.init), mode: mode, hue: hue, selected: selected)
         guard next != appearance else { return }
         appearance = next
         accessibilityLabel = "\(name), \(mode.label)"
@@ -127,7 +127,7 @@ final class BlueprintTokenNode: SKNode {
     }
 }
 
-enum BlueprintLabelArt {
+enum BlueprintLabelArt: OfficeOverlayArt {
     nonisolated(unsafe) private static var cache: [String: SKTexture] = [:]
 
     private static func cached(_ key: String, _ draw: () -> SKTexture) -> SKTexture {
@@ -322,7 +322,6 @@ enum BlueprintLabelArt {
 
     static let robotTexture: SKTexture = Art.texture(CGSize(width: 30, height: 34)) { ctx in
         let ink = Art.color(BlueprintInk.graphite), paper = Art.color(BlueprintInk.vellum)
-        Art.fill(ctx, CGRect(x: 0, y: 0, width: 30, height: 34), paper)
         @MainActor func line(_ x: CGFloat, _ y: CGFloat, _ endX: CGFloat, _ endY: CGFloat) {
             Art.line(ctx, CGPoint(x: x, y: y), CGPoint(x: endX, y: endY), ink, width: 1.2)
         }

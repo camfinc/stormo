@@ -21,9 +21,11 @@ final class OfficeScene: SKScene {
     var style: OfficeStyle = .studio {
         didSet {
             guard style != oldValue else { return }
+            backgroundColor = floorBackground
             if plan != nil {
-                rebuild()
+                rebuild(keeping: plan)
                 refresh(force: true)
+                update(ProcessInfo.processInfo.systemUptime)
             }
         }
     }
@@ -31,6 +33,10 @@ final class OfficeScene: SKScene {
         didSet {
             guard reduceMotion != oldValue else { return }
             if reduceMotion, cam.action(forKey: "focusEase") != nil { placeCamera() }
+            if style == .blueprint {
+                conduits.values.forEach { $0.removeFromParent() }
+                conduits.removeAll()
+            }
             playback.reduceMotion = reduceMotion
             refresh(force: true)
         }
@@ -49,7 +55,18 @@ final class OfficeScene: SKScene {
     private var agentsByID: [String: FleetAgent] = [:]
     private var modes: [String: OfficeMode] = [:]
 
-    private var people: [String: PersonNode] = [:]
+    private var floorBackground: NSColor {
+        switch style {
+        case .classic: Art.nsColor(OfficeTheme.wallCap)
+        case .studio: Art.nsColor(StudioArt.wallColor)
+        case .blueprint: Art.nsColor(BlueprintArt.paperColor)
+        }
+    }
+
+    private var trails: [String: (end: CGPoint, node: SKNode)] = [:]
+    private var studioWash: SKSpriteNode?
+    private var washHour: Int?
+    private var people: [String: SKNode] = [:]
     private var chairs: [String: SKSpriteNode] = [:]
     private var chairState: [String: String] = [:]
     private var screens: [String: [ScreenNode]] = [:]
@@ -61,9 +78,9 @@ final class OfficeScene: SKScene {
     private var alertMarkers: [String: SKSpriteNode] = [:]
     private var daylight: DaylightLayer?
     private var deskLights: [String: DeskLightNode] = [:]
-    private let steam = EspressoSteam()
-    private let rackHalo = RackHalo()
-    private var conduits: [String: ConduitNode] = [:]
+    private var steam: EspressoSteam?
+    private var rackHalo: RackHalo?
+    private var conduits: [String: SKNode] = [:]
     private var monitorRects: [String: [CGRect]] = [:]
     private var robot: RobotNode?
     private var coreLEDs: [SKSpriteNode] = []
@@ -94,7 +111,7 @@ final class OfficeScene: SKScene {
         scaleMode = .resizeFill
         // The floor fills the view (it is laid out to the view's shape); while a resize is under way
         // the gap, if any, is the colour of its outer wall, so it reads as more wall.
-        backgroundColor = Art.nsColor(OfficeTheme.wallCap)
+        backgroundColor = floorBackground
         world.alpha = 0
         addChild(world)
         addChild(cam)
@@ -173,33 +190,61 @@ final class OfficeScene: SKScene {
 
     // MARK: Building the floor
 
-    private func rebuild() {
+    private func rebuild(keeping existingPlan: FloorPlan? = nil) {
         guard let fleet else { return }
         world.removeAllChildren()
         people = [:]; chairs = [:]; chairState = [:]; screens = [:]; stickies = [:]; tags = [:]; tagKeys = [:]
         bubbles = [:]; reviewMarkers = [:]; alertMarkers = [:]; conduits = [:]; deskLights = [:]; monitorRects = [:]; robot = nil; coreLEDs = []; slots = []; blades = []; clocks = []
-        roomTiles = []; vacantRings = [:]; hovered = nil
-        playback.reset()
+        roomTiles = []; vacantRings = [:]
+        if existingPlan == nil {
+            hovered = nil
+            playback.reset()
+        }
+        trails.removeAll()
+        studioWash = nil
+        washHour = nil
+        steam = nil
+        rackHalo = nil
 
         let clockList = look.instance?.clocks ?? []
         let aspect = size.width > 0 && size.height > 0 ? size.width / size.height : nil
-        let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: clockList.map(\.city), fitting: aspect)
+        let plan = existingPlan ?? FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: clockList.map(\.city), fitting: aspect)
         self.plan = plan
         let byID = agentsByID
         let groupName = fleet.units.first { $0.id == "group" }?.name ?? "Commons"
 
-        let building = SKSpriteNode(texture: BuildingArt.texture(.init(plan: plan, look: look, agents: byID, groupName: groupName)), size: plan.size)
+        let input = BuildingArt.Input(plan: plan, look: look, agents: byID, groupName: groupName)
+        let texture = switch style {
+        case .studio: StudioArt.texture(input)
+        case .blueprint: BlueprintArt.texture(input)
+        case .classic: BuildingArt.texture(input)
+        }
+        let building = SKSpriteNode(texture: texture, size: plan.size)
         building.anchorPoint = .zero
-        building.zPosition = 0
         world.addChild(building)
 
-        let daylight = daylight.flatMap { $0.matches(plan) ? $0 : nil } ?? DaylightLayer(plan: plan)
-        self.daylight = daylight
-        world.addChild(daylight)
-        steam.position = sp(CGPoint(x: plan.espresso.midX, y: plan.espresso.minY))
-        world.addChild(steam)
-        rackHalo.position = sp(CGPoint(x: plan.coreRack.midX, y: plan.coreRack.midY))
-        world.addChild(rackHalo)
+        if style == .classic {
+            let layer = daylight.flatMap { $0.matches(plan) ? $0 : nil } ?? DaylightLayer(plan: plan)
+            daylight = layer
+            world.addChild(layer)
+            let steam = EspressoSteam(), halo = RackHalo()
+            self.steam = steam
+            rackHalo = halo
+            steam.position = sp(CGPoint(x: plan.espresso.midX, y: plan.espresso.minY))
+            halo.position = sp(CGPoint(x: plan.coreRack.midX, y: plan.coreRack.midY))
+            world.addChild(steam)
+            world.addChild(halo)
+        } else {
+            daylight = nil
+            if style == .studio {
+                let wash = SKSpriteNode()
+                wash.anchorPoint = .zero
+                wash.size = plan.size
+                wash.zPosition = 0.1
+                studioWash = wash
+                world.addChild(wash)
+            }
+        }
 
         for ws in plan.workstations {
             let hit = SKSpriteNode(color: .clear, size: CGSize(width: ws.rect.width, height: ws.rect.height - 20))
@@ -207,53 +252,63 @@ final class OfficeScene: SKScene {
             hit.zPosition = 0.5
             hit.name = ws.agent.map { "desk:\($0)" } ?? "vacant:\(ws.unit)"
             world.addChild(hit)
-            let chair = SKSpriteNode(texture: FurnitureArt.chairTexture, size: CGSize(width: 48, height: 46))
-            chair.position = sp(ws.seat)
-            chair.zPosition = 1
+            if style != .blueprint {
+                let texture = style == .studio ? StudioFurnitureArt.chairTexture : FurnitureArt.chairTexture
+                let chair = SKSpriteNode(texture: texture, size: CGSize(width: 48, height: 46))
+                chair.position = sp(ws.seat)
+                chair.zPosition = 1
+                if let id = ws.agent {
+                    chairs[id] = chair
+                } else {
+                    chair.alpha = 0.6
+                    chair.position.y += 6
+                }
+                world.addChild(chair)
+            }
             if ws.agent == nil {
-                chair.alpha = 0.6
-                chair.position.y += 6
                 let ring = SKShapeNode(rect: CGRect(x: -hit.size.width / 2, y: -hit.size.height / 2, width: hit.size.width, height: hit.size.height).insetBy(dx: 6, dy: 4), cornerRadius: 10)
                 ring.position = hit.position
-                ring.strokeColor = Art.nsColor("#e8eef5", 0.7)
+                ring.strokeColor = Art.nsColor(style == .blueprint ? "#334155" : "#e8eef5", 0.7)
                 ring.lineWidth = 2
                 ring.zPosition = 2.4
                 ring.isHidden = true
                 world.addChild(ring)
                 vacantRings[ws.unit, default: []].append(ring)
             }
-            world.addChild(chair)
             guard let id = ws.agent, let agent = byID[id] else { continue }
-            chairs[id] = chair
             let desk = look.desk(for: agent)
             let hue = look.hue(unit: agent.unit)
-            screens[id] = OfficeGeometry.monitors(ws, count: desk.apps.count).enumerated().map { i, m in
-                let inner = m.rect.insetBy(dx: 3, dy: 3)
-                let node = ScreenNode(app: desk.apps[i], size: inner.size, hue: hue)
-                node.position = sp(CGPoint(x: m.rect.midX, y: m.rect.midY))
+            screens[id] = OfficeGeometry.monitors(ws, count: desk.apps.count).enumerated().compactMap { i, m in
+                let position = sp(CGPoint(x: m.rect.midX, y: m.rect.midY))
                 let bezel = CGRect(x: -m.rect.width / 2, y: -m.rect.height / 2, width: m.rect.width, height: m.rect.height)
                     .applying(CGAffineTransform(rotationAngle: -m.angle))
-                    .offsetBy(dx: node.position.x, dy: node.position.y)
+                    .offsetBy(dx: position.x, dy: position.y)
                 monitorRects[ws.office ?? "group", default: []].append(bezel)
+                guard style != .blueprint else { return nil }
+                let inner = m.rect.insetBy(dx: 3, dy: 3)
+                let node = ScreenNode(app: desk.apps[i], size: inner.size, hue: hue)
+                node.position = position
                 node.zRotation = -m.angle
                 node.zPosition = 2
                 world.addChild(node)
                 return node
             }
-            let light = DeskLightNode(hue: hue)
-            light.position = sp(CGPoint(x: ws.rect.midX, y: ws.rect.minY + 36))
-            deskLights[id] = light
-            world.addChild(light)
-            let sticky = SKSpriteNode(texture: LabelArt.sticky())
-            sticky.size = sticky.texture!.size().applying(CGAffineTransform(scaleX: 1 / Art.scale, y: 1 / Art.scale))
-            sticky.position = sp(CGPoint(x: ws.rect.minX + 78, y: ws.rect.minY + 26))
-            sticky.zRotation = 4 * .pi / 180
-            sticky.zPosition = 3
-            sticky.isHidden = true
-            world.addChild(sticky)
-            stickies[id] = sticky
+            if style != .blueprint {
+                let light = DeskLightNode(hue: hue)
+                light.position = sp(CGPoint(x: ws.rect.midX, y: ws.rect.minY + 36))
+                deskLights[id] = light
+                world.addChild(light)
+                let sticky = SKSpriteNode(texture: LabelArt.sticky())
+                sticky.size = sticky.texture!.size().applying(CGAffineTransform(scaleX: 1 / Art.scale, y: 1 / Art.scale))
+                sticky.position = sp(CGPoint(x: ws.rect.minX + 78, y: ws.rect.minY + 26))
+                sticky.zRotation = 4 * .pi / 180
+                sticky.zPosition = 3
+                sticky.isHidden = true
+                world.addChild(sticky)
+                stickies[id] = sticky
+            }
 
-            let person = PersonNode(agentID: id, sprite: look.sprite(for: agent))
+            let person: SKNode = style == .blueprint ? BlueprintTokenNode(agentID: id) : PersonNode(agentID: id, sprite: look.sprite(for: agent))
             person.zPosition = 10
             person.position = sp(ws.seat)
             person.isAccessibilityElement = true
@@ -286,6 +341,7 @@ final class OfficeScene: SKScene {
         lastSecond = 0
         if fleet.robot != nil {
             let r = RobotNode()
+            r.setStyle(style)
             r.zPosition = 23  // over name tags and bubbles: its note is read while it writes
             r.position = sp(plan.dock)
             world.addChild(r)
@@ -302,7 +358,7 @@ final class OfficeScene: SKScene {
         var rooms = plan.offices.map { (unit: $0.unit.id, rect: $0.rect) }
         if plan.workstations.contains(where: { $0.office == nil && $0.agent != nil }) { rooms.append((unit: "group", rect: plan.lobby)) }
         for room in rooms {
-            let scrim = SKSpriteNode(color: Art.nsColor("#0b1117", 0.5), size: room.rect.size)
+            let scrim = SKSpriteNode(color: Art.nsColor(style == .blueprint ? BlueprintArt.paperColor : "#0b1117", 0.5), size: room.rect.size)
             scrim.position = sp(CGPoint(x: room.rect.midX, y: room.rect.midY))
             scrim.zPosition = 24
             scrim.isHidden = true
@@ -340,7 +396,7 @@ final class OfficeScene: SKScene {
                 world.addChild(hit)
                 rackHighlight = SKShapeNode(rect: CGRect(origin: .zero, size: rack.rect.size.applying(.init(scaleX: 1, y: 1))).insetBy(dx: -4, dy: -4), cornerRadius: 9)
                 rackHighlight.position = sp(CGPoint(x: rack.rect.minX, y: rack.rect.maxY))
-                rackHighlight.strokeColor = Art.nsColor("#e8eef5", 0.7)
+                rackHighlight.strokeColor = Art.nsColor(style == .blueprint ? "#334155" : "#e8eef5", 0.7)
                 rackHighlight.lineWidth = 2
                 rackHighlight.zPosition = 2.4
                 rackHighlight.isHidden = true
@@ -350,6 +406,7 @@ final class OfficeScene: SKScene {
                 rackSub.zPosition = 2
                 world.addChild(rackSub)
             }
+            guard style != .blueprint else { continue }
             for unit in OfficeGeometry.rackUnits(rack) {
                 for (i, p) in OfficeGeometry.leds(unit, core: rack.kind == .core).enumerated() {
                     let led = SKSpriteNode(texture: Self.ledTexture, size: CGSize(width: rack.kind == .core ? 9 : 7, height: rack.kind == .core ? 9 : 7))
@@ -379,6 +436,7 @@ final class OfficeScene: SKScene {
                 }
             }
         }
+        guard style != .blueprint else { return }
         let crac = OfficeGeometry.crac(plan)
         let fan = SKSpriteNode(texture: Self.fanTexture, size: CGSize(width: 20, height: 20))
         fan.position = sp(CGPoint(x: crac.midX, y: crac.midY))
@@ -401,6 +459,7 @@ final class OfficeScene: SKScene {
 
     private func refresh(force: Bool = false) {
         guard let fleet, let plan else { return }
+        let labels: any OfficeOverlayArt.Type = style == .blueprint ? BlueprintLabelArt.self : LabelArt.self
         let gw = fleet.gateway
         let now = serverNow
         for a in fleet.agents {
@@ -413,15 +472,15 @@ final class OfficeScene: SKScene {
             let far = detail == .far
             if let m = reviewMarkers[a.id] {
                 m.isHidden = r == 0 || far
-                if r > 0 { setTexture(m, LabelArt.marker("\(r)", alert: false)) }
+                if r > 0 { setTexture(m, labels.marker("\(r)", alert: false)) }
             }
             if let m = alertMarkers[a.id] {
                 m.isHidden = !mode.needsAttention || far
-                if mode.needsAttention { setTexture(m, LabelArt.marker("!", alert: true)) }
+                if mode.needsAttention { setTexture(m, labels.marker("!", alert: true)) }
             }
             if let b = bubbles[a.id] {
                 b.isHidden = mode != .busy || far
-                if mode == .busy { setTexture(b, LabelArt.bubble(OfficeLook.workLabel(a), thinking: (gw.active?[a.id] ?? 0) > 0)) }
+                if mode == .busy { setTexture(b, labels.bubble(OfficeLook.workLabel(a), thinking: (gw.active?[a.id] ?? 0) > 0)) }
             }
             people[a.id]?.alpha = mode == .unknown ? 0.55 : 1
             people[a.id]?.accessibilityLabel = "\(a.name), \(OfficeLook.statusText(a, serverNow: now))"
@@ -441,7 +500,7 @@ final class OfficeScene: SKScene {
         case .unused: sub = "online"
         }
         if let core = plan.racks.first(where: { $0.kind == .core }) {
-            setTexture(rackSub, LabelArt.rackSub(sub, color: rackColor, width: core.rect.width + 20))
+            setTexture(rackSub, labels.rackSub(sub, color: rackColor, width: core.rect.width + 20))
             if slots.count != gw.concurrency {
                 slots.forEach { $0.removeFromParent() }
                 slots = OfficeGeometry.slots(core, count: gw.concurrency).map { r in
@@ -468,17 +527,28 @@ final class OfficeScene: SKScene {
                 }
             }
             for (i, a) in fleet.agents.enumerated() where i < blades.count {
-                blades[i].texture = LabelArt.blade(a.id, color: (modes[a.id] ?? .unknown).color, size: rects[i].size)
+                blades[i].texture = labels.blade(a.id, color: (modes[a.id] ?? .unknown).color, size: rects[i].size)
             }
         }
-        rackHalo.update(active: gw.inflight > 0, still: reduceMotion)
-        steam.update(still: reduceMotion)
-        daylight?.update(now: now, zone: look.instance?.clocks.first?.tz, still: reduceMotion)
+        rackHalo?.update(active: gw.inflight > 0, still: reduceMotion)
+        steam?.update(still: reduceMotion)
+        updateDaylight(now: now, plan: plan)
         for a in fleet.agents {
-            guard (gw.active?[a.id] ?? 0) > 0, let screen = screens[a.id]?.first else {
+            guard (gw.active?[a.id] ?? 0) > 0, let ws = plan.workstation(of: a.id) else {
                 conduits.removeValue(forKey: a.id)?.removeFromParent()
                 continue
             }
+            if style == .blueprint {
+                if conduits[a.id] == nil {
+                    let link = BlueprintConduit.makeNode(plan: plan, from: plan.coreRack, to: ws.seat,
+                                                         floorHeight: plan.size.height, still: reduceMotion)
+                    link.zPosition = 1
+                    world.addChild(link)
+                    conduits[a.id] = link
+                }
+                continue
+            }
+            guard let screen = screens[a.id]?.first else { continue }
             if conduits[a.id] == nil {
                 let room = plan.office(plan.workstation(of: a.id)?.office)
                 let side = room?.side ?? (screen.position.x < plan.lobby.midX ? .left : .right)
@@ -493,7 +563,7 @@ final class OfficeScene: SKScene {
                 world.addChild(conduit)
                 conduits[a.id] = conduit
             }
-            conduits[a.id]?.update(still: reduceMotion)
+            (conduits[a.id] as? ConduitNode)?.update(still: reduceMotion)
         }
         for room in roomTiles {
             room.scrim.isHidden = detail != .far
@@ -502,7 +572,7 @@ final class OfficeScene: SKScene {
             let name = look.shortName(unit?.name ?? room.unit)
             let summary = RoomSummary(members(of: room.unit))
             room.tile.accessibilityLabel = "\(name): \(summary.words)"
-            if detail == .far { setTexture(room.tile, LabelArt.room(name: name, hue: look.hue(unit: room.unit), summary: summary)) }
+            if detail == .far { setTexture(room.tile, labels.room(name: name, hue: look.hue(unit: room.unit), summary: summary)) }
         }
         showSelection()
     }
@@ -526,7 +596,9 @@ final class OfficeScene: SKScene {
         let key = "\(status)|\(mode.color)|\(avatars[a.id] != nil)|\(stacked)"
         guard force || tagKeys[a.id] != key else { return }
         tagKeys[a.id] = key
-        setTexture(node, LabelArt.tag(name: a.name, status: status, ring: mode.color, hue: look.hue(unit: a.unit), avatar: avatars[a.id], stacked: stacked))
+        setTexture(node, style == .blueprint
+                   ? BlueprintLabelArt.tag(name: a.name, status: status, ring: mode.color, stacked: stacked)
+                   : LabelArt.tag(name: a.name, status: status, ring: mode.color, hue: look.hue(unit: a.unit), avatar: avatars[a.id], stacked: stacked))
         node.isHidden = false
     }
 
@@ -538,7 +610,12 @@ final class OfficeScene: SKScene {
         for a in fleet.agents {
             guard let person = people[a.id], let frame = playback.frame(for: a, plan: plan, now: now) else { continue }
             person.position = sp(frame.point)
-            person.apply(frame, reduceMotion: reduceMotion)
+            if let figure = person as? PersonNode {
+                figure.apply(frame, reduceMotion: reduceMotion)
+            } else {
+                person.isHidden = frame.away
+                updateTrail(id: a.id, frame: frame, plan: plan)
+            }
             person.zPosition = frame.walking || !frame.pose.seated ? 11 : 10
             let p = frame.point
             // Off shift there is nobody to name; a container that died keeps its tag and its `!`.
@@ -567,11 +644,40 @@ final class OfficeScene: SKScene {
         let second = Int(Date().timeIntervalSince1970)
         if second != lastSecond {
             lastSecond = second
-            daylight?.update(now: now, zone: look.instance?.clocks.first?.tz, still: reduceMotion)
+            updateDaylight(now: now, plan: plan)
             tickClocks(now: now)
             if second % 15 == 0 {
                 for a in fleet.agents { updateTag(a, mode: modes[a.id] ?? .unknown, now: now, force: false) }
             }
+        }
+    }
+
+    private func updateTrail(id: String, frame: PersonFrame, plan: FloorPlan) {
+        guard let seat = plan.workstation(of: id)?.seat, !frame.away,
+              hypot(frame.point.x - seat.x, frame.point.y - seat.y) > 18 else {
+            trails.removeValue(forKey: id)?.node.removeFromParent()
+            return
+        }
+        if let old = trails[id] {
+            guard hypot(old.end.x - frame.point.x, old.end.y - frame.point.y) >= 1 else { return }
+            old.node.removeFromParent()
+        }
+        let trail = BlueprintConduit.makeTrail(from: seat, to: frame.point, floorHeight: plan.size.height)
+        trail.zPosition = 1.5
+        world.addChild(trail)
+        trails[id] = (frame.point, trail)
+    }
+
+    private func updateDaylight(now: Int64, plan: FloorPlan) {
+        let zone = look.instance?.clocks.first?.tz
+        daylight?.update(now: now, zone: zone, still: reduceMotion)
+        guard let studioWash else { return }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+        let hour = calendar.component(.hour, from: Date(timeIntervalSince1970: Double(now) / 1000))
+        if hour != washHour {
+            studioWash.texture = StudioArt.daylightTexture(plan: plan, hour: hour)
+            washHour = hour
         }
     }
 
@@ -585,7 +691,7 @@ final class OfficeScene: SKScene {
         }
         let width = bubble.frame.width, height = bubble.frame.height
         let x = min(max(point.x + 9, room.minX + 8), room.maxX - 8 - width)
-        let top = sp(CGPoint(x: x, y: room.minY + FloorPlan.wallFaceHeight + 4)).y
+        let top = sp(CGPoint(x: x, y: room.minY + (style == .studio ? StudioArt.wallFaceHeight : FloorPlan.wallFaceHeight) + 4)).y
         let bottom = sp(CGPoint(x: x, y: room.maxY)).y + height
         let preferred = min(top, max(bottom, sp(point).y + 50))
         let monitors = monitorRects[office?.unit.id ?? "group"] ?? []
@@ -643,7 +749,9 @@ final class OfficeScene: SKScene {
             let night = h < 7 || h >= 19
             if c.node.userData?["time"] as? String != time {
                 c.node.userData = ["time": time]
-                c.node.texture = LabelArt.clock(city: c.clock.city, time: time, night: night, colon: true, size: c.rect.size)
+                c.node.texture = style == .blueprint
+                    ? BlueprintLabelArt.clock(city: c.clock.city, time: time, size: c.rect.size)
+                    : LabelArt.clock(city: c.clock.city, time: time, night: night, colon: true, size: c.rect.size, studio: style == .studio)
             }
         }
     }
@@ -667,7 +775,11 @@ final class OfficeScene: SKScene {
     private func showSelection() {
         for (id, p) in people {
             let on = selection == .agent(id)
-            p.setSelected(on, color: Art.nsColor((modes[id] ?? .unknown).color))
+            if let token = p as? BlueprintTokenNode, let agent = agentsByID[id] {
+                token.configure(name: agent.name, avatar: avatars[id], mode: modes[id] ?? .unknown,
+                                hue: look.hue(unit: agent.unit), selected: on)
+            }
+            (p as? PersonNode)?.setSelected(on, color: Art.nsColor((modes[id] ?? .unknown).color))
         }
         rackHighlight.isHidden = selection != .core
         for (unit, rings) in vacantRings { for r in rings { r.isHidden = selection != .vacant(unit) } }
