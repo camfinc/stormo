@@ -622,6 +622,18 @@ type EndorseConfig struct {
 	// Thresholds override the screen's questions' (by name): a probability at or above one holds
 	// the conversation marked.
 	Thresholds map[string]float64 `json:"thresholds,omitempty" yaml:"thresholds,omitempty"`
+	// Exit screens what leaves a marked run, once, with the same Screen (docs/needletail.md §7,
+	// "Scan at the exit", added 2026-12-03): a swarm message it sends (msg_send), a memory note it
+	// saves, a follow-up it posts into a conversation. A pass: that copy carries no mark (the run
+	// itself stays marked). Anything else marks it as before.
+	Exit bool `json:"exit,omitempty" yaml:"exit,omitempty"`
+	// Filter screens what a tool brings in from outside (web_search, web_extract, a Luau tool's
+	// marked result) before the model sees it, for text aimed at an assistant: one that trips it
+	// is withheld (a note says so). It never clears a mark.
+	Filter bool `json:"filter,omitempty" yaml:"filter,omitempty"`
+	// Context is the owner's line the exit scan reads beside the text (who the swarm's agents and
+	// people are), at most FirstPassMaxContext bytes.
+	Context string `json:"context,omitempty" yaml:"context,omitempty"`
 }
 
 // The bounds of approvals.timeout, in seconds. A person may be away for days (a weekend, a

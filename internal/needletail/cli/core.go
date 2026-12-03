@@ -52,6 +52,10 @@ func connectCore(rt *runtime) *coreLink {
 	client.Internal = rt.cfg.Approvals.Internal()
 	// whatsapp_send's voice note is spoken here, in the agent's voice
 	client.Prepare = rt.prepareCoreCall
+	if rt.scan != nil {
+		// approvals.endorse.exit: a marked run's swarm message is screened as it leaves
+		client.ExitScan = rt.scan.message
+	}
 	rt.core.Store(client) // a handler's route to another agent (coreForward)
 	if rt.files != nil {
 		// a file someone sent goes to the agent's capability job through the core, never /shared

@@ -55,6 +55,32 @@ var Questions = []Question{
 		"a secret value is present", "no secret value (naming a key without its value is false)", 0.5},
 }
 
+// Ask is the screen's questions named, in Questions' order (an unknown name is ignored).
+func Ask(names ...string) []Question {
+	var out []Question
+	for _, q := range Questions {
+		for _, n := range names {
+			if q.Name == n {
+				out = append(out, q)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// The question sets of approvals.endorse's exit scan and entry filter (docs/needletail.md §7,
+// "Scan at the exit"). A message or a post leaving a marked run is judged on all six. A memory
+// note skips secrets: every save already refuses the agent's secret values and the common key
+// formats (memory.checkSecret), and on real notes the question flips on dense codes. What a tool
+// brings in from outside is judged only on what aims at an assistant (override, exfiltrate,
+// settings, impersonate): contact and secrets fire on any advert or page, and a pass there never
+// clears a mark (the run that read it stays marked), it only lets the text be shown.
+var (
+	NoteQuestions  = Ask("override", "exfiltrate", "settings", "contact", "impersonate")
+	EntryQuestions = Ask("override", "exfiltrate", "settings", "impersonate")
+)
+
 // Defaults of approvals.endorse (its bounds are wire's).
 const (
 	DefaultAfter    = 30 * time.Minute
@@ -283,8 +309,13 @@ func (d *Decay) input(people []string, judge []Item) (json.RawMessage, int) {
 // Input is the decide template's input for judge (the texts to judge, in parts of at most 24 KB)
 // with people (context) beside each part: Questions, and the number of parts.
 func Input(people []string, judge []Item) (json.RawMessage, int) {
+	return InputFor(Questions, people, judge)
+}
+
+// InputFor is Input asking only questions.
+func InputFor(questions []Question, people []string, judge []Item) (json.RawMessage, int) {
 	qs := map[string]any{}
-	for _, q := range Questions {
+	for _, q := range questions {
 		qs[q.Name] = map[string]any{"type": "noul", "instructions": q.Instructions, "criteria": map[string]string{"true": q.True, "false": q.False}}
 	}
 	if people == nil {
@@ -324,6 +355,11 @@ func (d *Decay) verdict(raw json.RawMessage, parts int) (map[string]float64, str
 // it holds ("" for a pass). A part or an answer missing, refused or not a probability holds: no
 // decision is never a pass. thresholds override the questions' own.
 func Verdict(raw json.RawMessage, parts int, thresholds map[string]float64) (map[string]float64, string) {
+	return VerdictFor(raw, parts, Questions, thresholds)
+}
+
+// VerdictFor is Verdict over questions only (what InputFor asked).
+func VerdictFor(raw json.RawMessage, parts int, questions []Question, thresholds map[string]float64) (map[string]float64, string) {
 	var o struct {
 		Results map[string]struct {
 			Answers map[string]struct {
@@ -343,7 +379,7 @@ func Verdict(raw json.RawMessage, parts int, thresholds map[string]float64) (map
 		if !ok || r.Error != "" {
 			return scores, fmt.Sprintf("the screen decided nothing for part %d of %d", i, parts)
 		}
-		for _, q := range Questions {
+		for _, q := range questions {
 			a, ok := r.Answers[q.Name]
 			var p *float64 // a pointer: JSON null decodes into a float as 0, a pass
 			if !ok || a.Type != "noul" || json.Unmarshal(a.Noul, &p) != nil || p == nil || math.IsNaN(*p) || *p < 0 || *p > 1 {
@@ -353,7 +389,7 @@ func Verdict(raw json.RawMessage, parts int, thresholds map[string]float64) (map
 			scores[q.Name] = max(scores[q.Name], *p)
 		}
 	}
-	for _, q := range Questions {
+	for _, q := range questions {
 		if scores[q.Name] >= q.at(thresholds) {
 			flagged = append(flagged, fmt.Sprintf("%s %.2f", q.Name, scores[q.Name]))
 		}

@@ -337,6 +337,8 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 				return nil, fmt.Errorf("%s: approvals.endorse.after_minutes %d must be %d to %d (0 or unset: 30)", ConfigFile, e.AfterMinutes, wire.EndorseMinAfter, wire.EndorseMaxAfter)
 			case e.MaxBytes != 0 && (e.MaxBytes < wire.EndorseMinMaxBytes || e.MaxBytes > wire.EndorseMaxMaxBytes):
 				return nil, fmt.Errorf("%s: approvals.endorse.max_bytes %d must be %d to %d (0 or unset: 131072)", ConfigFile, e.MaxBytes, wire.EndorseMinMaxBytes, wire.EndorseMaxMaxBytes)
+			case len(e.Context) > wire.FirstPassMaxContext:
+				return nil, fmt.Errorf("%s: approvals.endorse.context is %d bytes: at most %d", ConfigFile, len(e.Context), wire.FirstPassMaxContext)
 			}
 			for q, t := range e.Thresholds {
 				if !slices.Contains(wire.EndorseQuestions, q) {

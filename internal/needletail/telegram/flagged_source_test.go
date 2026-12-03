@@ -7,6 +7,7 @@ import (
 
 	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"github.com/camfinc/stormo/internal/needletail/sched"
+	"github.com/camfinc/stormo/internal/needletail/slack"
 	"github.com/camfinc/stormo/internal/needletail/wire"
 )
 
@@ -77,5 +78,38 @@ func TestFlaggedSourceNotEscalatedByBeforeSend(t *testing.T) {
 	defer mu.Unlock()
 	if outside["telegram--100555"] == 0 {
 		t.Error("a clean conversation whose handler read marked data was not quarantined")
+	}
+}
+
+// approvals.endorse.exit for follow-ups (Options.ScreenOut), as on Slack.
+func TestScreenedFollowUpLandsUnmarked(t *testing.T) {
+	var mu sync.Mutex
+	outside := map[string]int{}
+	pass := true
+	asked := 0
+	_, tr, g := rig(t, func(o *Options) {
+		o.Quarantine = func(s string) error { mu.Lock(); outside[s]++; mu.Unlock(); return nil }
+		o.ScreenOut = func(context.Context, string, string, string) bool { asked++; return pass }
+	})
+	tr.mu.Lock()
+	tr.sessions["telegram--100555"] = true
+	tr.mu.Unlock()
+	post := func() {
+		if err := g.FollowUp(context.Background(), slack.FollowUpPost{Target: "telegram:-100555", Origin: "telegram-1001", Kind: slack.FollowUpMessage, Text: "a reminder", Untrusted: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post()
+	mu.Lock()
+	if outside["telegram--100555"] != 0 || asked != 1 {
+		t.Errorf("a passed follow-up: outside %v asked %d", outside, asked)
+	}
+	mu.Unlock()
+	pass = false
+	post()
+	mu.Lock()
+	defer mu.Unlock()
+	if outside["telegram--100555"] != 1 {
+		t.Errorf("a held follow-up did not mark its destination: %v", outside)
 	}
 }

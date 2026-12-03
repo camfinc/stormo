@@ -65,7 +65,7 @@ func (g *Gateway) FollowUp(ctx context.Context, p FollowUpPost) error {
 		if err := g.checkIn(channel, thread); err != nil {
 			return err
 		}
-		if p.Untrusted || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin) {
+		if (p.Untrusted || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin)) && !g.screenedOut(ctx, p.Origin, "its own conversation", text) {
 			if err := g.quarantineDestination(channel, thread); err != nil {
 				return err
 			}
@@ -93,7 +93,7 @@ func (g *Gateway) FollowUp(ctx context.Context, p FollowUpPost) error {
 	case channel == "":
 		channel = g.o.HomeChannel
 	}
-	if p.Untrusted || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin) {
+	if (p.Untrusted || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin)) && !g.screenedOut(ctx, p.Origin, t.String(), text) {
 		if err := g.quarantineDestination(channel, t.Thread); err != nil {
 			return err
 		}
@@ -162,6 +162,13 @@ func (g *Gateway) checkIn(channel, thread string) error {
 	}
 	_, err := policy.Check(messaging.Target{Platform: "slack", Channel: channel, Thread: thread}, false)
 	return err
+}
+
+// screenedOut is approvals.endorse.exit for a marked follow-up: whether the owner's screen passed
+// the text it posts (where names the destination), so it goes in without marking where it lands.
+// The follow-up's own conversation stays as it is.
+func (g *Gateway) screenedOut(ctx context.Context, origin, where, text string) bool {
+	return g.o.ScreenOut != nil && g.o.ScreenOut(ctx, origin, where, text)
 }
 
 // A channel's new top-level post has no canonical thread ID before Slack accepts it.

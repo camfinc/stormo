@@ -141,6 +141,8 @@ type runtime struct {
 	voiceReplies *voice.Replies
 	// core is the core's MCP client once serve connects (nil: not on a core)
 	core atomic.Pointer[mcp.Client]
+	// scan is approvals.endorse's exit scan and entry filter (scan.go); nil when off
+	scan *scanner
 }
 
 // operators are the conversations (their roots) this process started for the owner: a oneshot's.
@@ -331,6 +333,11 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 		logf(fmt.Sprintf("manual: %v: the guide names the pages written", err))
 	}
 	rt.guide.Manual = written
+	// the exit scan and the entry filter (approvals.endorse.exit, .filter): set before any turn
+	if rt.scan = startScanner(rt); rt.scan != nil {
+		rt.agent.Env.ScreenIn = rt.scan.entry
+		rt.agent.Env.ScreenNote = rt.scan.screenNote
+	}
 	rt.setGuide()
 	// what a gate holds for a person goes to the approvals (serve's; refused without them), and a
 	// risky command needs one in any conversation (docs/needletail.md §7)
@@ -767,6 +774,7 @@ func startSlack(rt *runtime, srv *api.Server) *slack.Gateway {
 			env.Session = session
 			return rt.approve(ctx, &env, tool, args, need)
 		},
+		ScreenOut: rt.screenOut(),
 		Taint: func(session string, t wire.Taint) error {
 			if _, ok := store.Root(session); !ok {
 				if _, err := store.Create(wire.Session{ID: session, Source: slack.Source, Title: "Slack conversation", Untrusted: true}); err != nil {
@@ -970,6 +978,11 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		decayDone := make(chan struct{})
 		go func() { defer close(decayDone); sweepDecay(ticks, rt, srv, dec) }()
 		defer func() { stopTicks(); <-decayDone }()
+	}
+	if rt.scan != nil {
+		notesDone := make(chan struct{})
+		go func() { defer close(notesDone); rt.scan.sweepNotes(ticks) }()
+		defer func() { stopTicks(); <-notesDone }()
 	}
 	// approvals (docs/needletail.md §7): the cards go through the gateway, which takes their buttons
 	out := newOutcomes(ticks, rt, srv, fu)

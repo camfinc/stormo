@@ -67,7 +67,10 @@ type Record struct {
 	// Untrusted: saved by a tainted run (docs/needletail.md §7): never hot, never recalled, and a
 	// search that returns it marks its reader; the owner's approval of a pin endorses it.
 	Untrusted bool
-	Text      string
+	// Screened: a marked record whose text passed the owner's screen (approvals.endorse.exit);
+	// valid only while its hash matches Text (ScreenedNow).
+	Screened *Screened
+	Text     string
 
 	extra map[string]json.RawMessage // header keys this version does not know, kept
 
@@ -246,6 +249,15 @@ func (r *Record) header(b *bytes.Buffer) {
 	}
 	if r.Untrusted {
 		b.WriteString(`,"untrusted":true`)
+	}
+	if sc := r.Screened; sc != nil {
+		b.WriteString(`,"screened":{"by":`)
+		jsonString(b, sc.By)
+		b.WriteString(`,"at":`)
+		jsonString(b, sc.At)
+		b.WriteString(`,"hash":`)
+		jsonString(b, sc.Hash)
+		b.WriteByte('}')
 	}
 	keys := make([]string, 0, len(r.extra))
 	for k := range r.extra {
@@ -533,18 +545,41 @@ func safeText(text string) string {
 
 // recordHeader is a header's known keys (the fast path: a header with no other key).
 type recordHeader struct {
-	ID        string   `json:"id"`
-	Kind      string   `json:"kind"`
-	Tags      []string `json:"tags"`
-	Imp       int      `json:"imp"`
-	Hot       int      `json:"hot"`
-	Src       string   `json:"src"`
-	Created   string   `json:"created"`
-	Updated   string   `json:"updated"`
-	Expires   string   `json:"expires"`
-	PII       []string `json:"pii"`
-	Scope     string   `json:"scope"`
-	Untrusted bool     `json:"untrusted"`
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Tags      []string  `json:"tags"`
+	Imp       int       `json:"imp"`
+	Hot       int       `json:"hot"`
+	Src       string    `json:"src"`
+	Created   string    `json:"created"`
+	Updated   string    `json:"updated"`
+	Expires   string    `json:"expires"`
+	PII       []string  `json:"pii"`
+	Scope     string    `json:"scope"`
+	Untrusted bool      `json:"untrusted"`
+	Screened  *Screened `json:"screened"`
+}
+
+// Screened is a marked record's pass through the owner's screen (approvals.endorse.exit, added
+// 2026-12-03): its text, as Hash says, was judged when a marked run saved it or by the runtime's
+// sweep. Reading it then marks no reader. It stays marked all the same (never recalled, never
+// always-shown without the owner), and an edit since voids it (the hash no longer matches).
+type Screened struct {
+	By   string `json:"by"`
+	At   string `json:"at"`
+	Hash string `json:"hash"`
+}
+
+// ScreenHash is a record text's screen hash: sha256 of the exact text (not normalized, so any
+// edit voids a pass), 16 hex.
+func ScreenHash(text string) string {
+	h := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(h[:])[:16]
+}
+
+// ScreenedNow is whether r is marked and its current text is the one that passed the screen.
+func (r *Record) ScreenedNow() bool {
+	return r.Untrusted && r.Screened != nil && r.Screened.Hash != "" && r.Screened.Hash == ScreenHash(r.Text)
 }
 
 func parseRecord(e string) (*Record, bool) {
@@ -564,7 +599,7 @@ func parseRecord(e string) (*Record, bool) {
 			return nil, false
 		}
 		h = recordHeader{}
-		for _, k := range []string{"id", "kind", "tags", "imp", "hot", "src", "created", "updated", "expires", "pii", "scope", "untrusted"} {
+		for _, k := range []string{"id", "kind", "tags", "imp", "hot", "src", "created", "updated", "expires", "pii", "scope", "untrusted", "screened"} {
 			delete(all, k)
 		}
 		if json.Unmarshal([]byte(m[1]), &h) != nil {
@@ -573,7 +608,7 @@ func parseRecord(e string) (*Record, bool) {
 		extra = all
 	}
 	r := &Record{ID: h.ID, Kind: h.Kind, Tags: h.Tags, Imp: h.Imp, Hot: h.Hot, Src: h.Src, Created: h.Created, Updated: h.Updated,
-		Expires: h.Expires, PII: h.PII, Scope: h.Scope, Untrusted: h.Untrusted, Text: trim(text)}
+		Expires: h.Expires, PII: h.PII, Scope: h.Scope, Untrusted: h.Untrusted, Screened: h.Screened, Text: trim(text)}
 	if !ValidID(r.ID) || !slices.Contains(Kinds, r.Kind) || r.Text == "" {
 		return nil, false
 	}

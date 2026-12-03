@@ -134,6 +134,10 @@ type Options struct {
 	// Taint durably marks a conversation with who brought marked data in (sessions.Store.AddTaint),
 	// before a tool shows it (thread_context). nil: Quarantine alone.
 	Taint func(session string, t wire.Taint) error
+	// ScreenOut, when set (approvals.endorse.exit), screens the text a marked follow-up posts, once
+	// (origin its conversation, where its destination): true posts it without marking where it
+	// lands. nil: it is marked there, as before.
+	ScreenOut func(ctx context.Context, origin, where, text string) bool
 	// Files keeps the files messages carry (files/<conversation>/); nil: none are fetched (the
 	// turn is told they were not). STT transcribes voice notes (nil: off). Sees is whether the
 	// model is shown images (nil: yes).

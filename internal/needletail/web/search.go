@@ -232,7 +232,7 @@ func SearchTool(s *Searcher, neutralise Neutralise) tools.Tool {
 			_ = json.Unmarshal([]byte(args), &a)
 			return fmt.Sprintf(`{"has_query":true,"max_results":%d}`, a.MaxResults)
 		},
-		Run: func(ctx context.Context, _ *tools.Env, raw json.RawMessage) (any, error) {
+		Run: func(ctx context.Context, env *tools.Env, raw json.RawMessage) (any, error) {
 			var a struct {
 				Query      string `json:"query"`
 				MaxResults int    `json:"max_results"`
@@ -252,6 +252,17 @@ func SearchTool(s *Searcher, neutralise Neutralise) tools.Tool {
 			}
 			for i := range results {
 				results[i].Title, results[i].Snippet = neutralise(results[i].Title), neutralise(results[i].Snippet)
+			}
+			// approvals.endorse.filter: results with text aimed at an assistant are never shown
+			// (the run stays marked either way)
+			if env != nil && env.ScreenIn != nil && len(results) > 0 {
+				var b strings.Builder
+				for _, r := range results {
+					fmt.Fprintf(&b, "%s\n%s\n%s\n\n", r.Title, r.URL, r.Snippet)
+				}
+				if !env.ScreenIn(ctx, "web_search for "+strconv.Quote(strings.TrimSpace(a.Query)), b.String()) {
+					return map[string]any{"provider": s.Provider, "results": []Result{}, "untrusted": true, "withheld": true, "note": withheldNote}, nil
+				}
 			}
 			return map[string]any{"provider": s.Provider, "results": results, "untrusted": true, "note": webNote}, nil
 		}}

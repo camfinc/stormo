@@ -39,6 +39,9 @@ type SaveOptions struct {
 	// Untrusted: a tainted run's save (docs/needletail.md §7): the record is kept marked, in the
 	// archive only (never hot), and with its source (Src) as its provenance.
 	Untrusted bool
+	// Screened: the owner's screen passed the text (approvals.endorse.exit); kept with a marked
+	// record only, its hash set from the text saved.
+	Screened *Screened
 }
 
 // Similar is a record a save found too close to its text.
@@ -46,8 +49,10 @@ type Similar struct {
 	ID    string  `json:"id"`
 	Text  string  `json:"text,omitempty"`
 	Score float64 `json:"score"`
-	// Untrusted: saved from words the agent may not obey: whoever is shown it is marked.
+	// Untrusted: saved from words the agent may not obey: whoever is shown it is marked, unless
+	// Screened (its text passed the owner's screen).
 	Untrusted bool `json:"untrusted,omitempty"`
+	Screened  bool `json:"screened,omitempty"`
 }
 
 // SaveResult is a save's answer: created (ID the new record), exists (ID the record with the same
@@ -202,6 +207,11 @@ func (s *Store) Save(o SaveOptions) (SaveResult, error) {
 	r := st.create(kind, c, o.Src, now)
 	st.unbury(target, c)
 	r.Tags, r.Imp, r.Expires, r.Scope, r.Untrusted = tags, imp, exp, scope, o.Untrusted
+	if o.Untrusted && o.Screened != nil {
+		sc := *o.Screened
+		sc.Hash = ScreenHash(c)
+		r.Screened = &sc
+	}
 	if o.Hot {
 		r.Hot = len(st.hot(target)) + 1
 	}
@@ -258,7 +268,7 @@ func (st *state) similar(text string, n int, ok func(*Record) bool) []Similar {
 		if len(out) == n {
 			break
 		}
-		out = append(out, Similar{ID: c.d.rec.ID, Text: cut(c.d.rec.Text, searchCut), Score: round(c.c), Untrusted: c.d.rec.Untrusted})
+		out = append(out, Similar{ID: c.d.rec.ID, Text: cut(c.d.rec.Text, searchCut), Score: round(c.c), Untrusted: c.d.rec.Untrusted, Screened: c.d.rec.ScreenedNow()})
 	}
 	return out
 }
@@ -507,6 +517,52 @@ func (s *Store) Endorse(a Audience, id string) error {
 	}
 	r.Untrusted = false
 	return s.commit(st)
+}
+
+// Pending is a marked record the owner's screen has not passed (its text as it is now).
+type Pending struct {
+	ID   string
+	Text string
+}
+
+// Unscreened are the marked records whose current text no screen has passed, for the runtime's
+// sweep (approvals.endorse.exit): every audience's, since the runtime, not a conversation, asks.
+func (s *Store) Unscreened() ([]Pending, error) {
+	defer s.lock()()
+	st, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	var out []Pending
+	for _, r := range st.recs {
+		if r.Untrusted && !r.ScreenedNow() {
+			out = append(out, Pending{ID: r.ID, Text: r.Text})
+		}
+	}
+	return out, nil
+}
+
+// Screen keeps that the owner's screen passed marked record id's text, whose hash must still be
+// its current text's (a record edited since it was read is left as it is: false). The record
+// stays marked.
+func (s *Store) Screen(id, hash string, sc Screened) (bool, error) {
+	defer s.lock()()
+	st, err := s.writable()
+	if err != nil {
+		return false, err
+	}
+	for _, r := range st.recs {
+		if r.ID != id {
+			continue
+		}
+		if !r.Untrusted || ScreenHash(r.Text) != hash {
+			return false, nil
+		}
+		sc.Hash = hash
+		r.Screened = &sc
+		return true, s.commit(st)
+	}
+	return false, ErrNotFound
 }
 
 // Unpin moves a hot record back to the archive.

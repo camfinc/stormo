@@ -81,6 +81,10 @@ type Client struct {
 	// refuses the call. gated is whether the call would go to a person first; ctx carries the
 	// calling conversation (messaging.SessionOf). Set once at boot.
 	Prepare func(ctx context.Context, name string, args json.RawMessage, gated bool) (map[string]string, error)
+	// ExitScan, when set (approvals.endorse.exit), screens a swarm message a marked run sends
+	// (msg_send) once, as its words leave the run: true sends it with no mark, so no reader is
+	// marked by it (the run itself stays marked). Set once at boot.
+	ExitScan func(ctx context.Context, args json.RawMessage) bool
 
 	ids         atomic.Int64
 	mu          sync.Mutex
@@ -329,6 +333,10 @@ func (c *Client) callWith(ctx context.Context, name string, args json.RawMessage
 	return &Result{Text: strings.Join(parts, "\n"), IsError: out.IsError}, nil
 }
 
+// ExitScanned is the core tool whose words approvals.endorse.exit screens as they leave a marked
+// run (Client.ExitScan).
+const ExitScanned = "msg_send"
+
 // Tools are the core's tools as registry entries named mcp_core_<name>. A tool error (isError)
 // reaches the model as {"error": text}; so does the core being away.
 func (c *Client) Tools(list []ToolInfo) []tools.Tool {
@@ -344,6 +352,9 @@ func (c *Client) Tools(list []ToolInfo) []tools.Tool {
 				gated := why != "" && !messaging.MarkedRunMay(name, c.Internal)
 				if env != nil && env.Session != "" && messaging.SessionOf(ctx) == "" {
 					ctx = messaging.WithSession(ctx, env.Session)
+				}
+				if why != "" && name == ExitScanned && c.ExitScan != nil && c.ExitScan(ctx, args) {
+					why = "" // the words that leave passed the owner's screen: the message carries no mark
 				}
 				var extra map[string]string
 				if c.Prepare != nil {

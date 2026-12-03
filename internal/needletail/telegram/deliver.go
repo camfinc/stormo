@@ -538,8 +538,10 @@ func (g *Gateway) FollowUp(ctx context.Context, p slack.FollowUpPost) error {
 	if err != nil {
 		return err
 	}
-	if untrusted || messaging.UntrustedWhy(ctx) != "" {
+	screened := (untrusted || messaging.UntrustedWhy(ctx) != "") && g.o.ScreenOut != nil && g.o.ScreenOut(ctx, p.Origin, t.String(), text)
+	if (untrusted || messaging.UntrustedWhy(ctx) != "") && !screened {
 		// marked text: its destination conversation is created and marked before it is posted
+		// (unless approvals.endorse.exit's screen passed it)
 		if g.o.Quarantine == nil {
 			return errors.New("durable Telegram destination quarantine is unavailable")
 		}

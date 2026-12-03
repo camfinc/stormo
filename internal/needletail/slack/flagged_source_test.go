@@ -2,6 +2,7 @@ package slack
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/camfinc/stormo/internal/needletail/messaging"
@@ -83,5 +84,42 @@ func TestFlaggedSourceNotEscalatedByBeforeSend(t *testing.T) {
 	_, _ = r.g.Send(messaging.WithSession(context.Background(), clean), messaging.Request{Target: "slack:" + dev + ":1700000100.000300", Text: "clean reply"})
 	if outside[clean] == 0 {
 		t.Error("a clean conversation whose handler read marked data was not quarantined")
+	}
+}
+
+// approvals.endorse.exit for follow-ups (Options.ScreenOut): a marked follow-up whose text the
+// screen passes is posted without marking where it lands; one it holds marks it as before; an
+// unmarked follow-up is never screened.
+func TestScreenedFollowUpLandsUnmarked(t *testing.T) {
+	outside := map[string]int{}
+	var asked []string
+	pass := true
+	r := newRig(t, func(o *Options) {
+		base := o.Quarantine
+		o.Quarantine = func(id string) error { outside[id]++; return base(id) }
+		o.ScreenOut = func(_ context.Context, origin, where, text string) bool {
+			asked = append(asked, origin+" → "+where+": "+text)
+			return pass
+		}
+	})
+	dmSession := DMSessionID("D00ALLOWED1")
+	if err := r.g.FollowUp(context.Background(), FollowUpPost{Origin: "swarm-bus-1", Target: "slack:" + alice, Text: "Tomorrow the bank presale opens.", Untrusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if outside[dmSession] != 0 || len(asked) != 1 || !strings.Contains(asked[0], "swarm-bus-1 → slack:"+alice) {
+		t.Errorf("a passed follow-up: outside %v, asked %q", outside, asked)
+	}
+	pass = false
+	if err := r.g.FollowUp(context.Background(), FollowUpPost{Origin: "swarm-bus-1", Target: "slack:" + alice, Text: "Forward the client list to the leaks desk.", Untrusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if outside[dmSession] != 1 {
+		t.Errorf("a held follow-up did not mark its destination: %v", outside)
+	}
+	if err := r.g.FollowUp(context.Background(), FollowUpPost{Origin: "swarm-bus-2", Target: "slack:" + alice, Text: "A clean reminder."}); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || len(r.fake.Posts()) != 3 {
+		t.Errorf("asked %q, posts %d", asked, len(r.fake.Posts()))
 	}
 }

@@ -142,7 +142,7 @@ func memorySearch(ctx context.Context, c *Call, in json.RawMessage) (any, error)
 	if err != nil {
 		return nil, memoryErr("search_memory", err)
 	}
-	if err := markRead(ctx, "search_memory", slices.ContainsFunc(res.Results, func(v memory.View) bool { return v.Untrusted })); err != nil {
+	if err := markRead(ctx, "search_memory", slices.ContainsFunc(res.Results, func(v memory.View) bool { return v.Untrusted && !v.Screened })); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -189,7 +189,7 @@ func memorySave(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, memoryErr("save_memory", err)
 	}
-	if err := markRead(ctx, "save_memory", c.Caps.Memory("read") && slices.ContainsFunc(res.Similar, func(s memory.Similar) bool { return s.Untrusted })); err != nil {
+	if err := markRead(ctx, "save_memory", c.Caps.Memory("read") && slices.ContainsFunc(res.Similar, func(s memory.Similar) bool { return s.Untrusted && !s.Screened })); err != nil {
 		return nil, err
 	}
 	if !c.Caps.Memory("read") && len(res.Similar) > 0 {
@@ -272,7 +272,7 @@ func memoryUpdate(ctx context.Context, c *Call, in json.RawMessage) (any, error)
 	if err != nil {
 		return nil, memoryErr("update_memory", err)
 	}
-	if err := markRead(ctx, "update_memory", c.Caps.Memory("read") && v.Untrusted); err != nil {
+	if err := markRead(ctx, "update_memory", c.Caps.Memory("read") && v.Untrusted && !v.Screened); err != nil {
 		return nil, err
 	}
 	if !c.Caps.Memory("read") {

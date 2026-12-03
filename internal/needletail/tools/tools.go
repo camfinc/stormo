@@ -62,6 +62,13 @@ type Env struct {
 	SharedWrite func(ctx context.Context, path string)
 	// Session is the calling session's id.
 	Session string
+	// ScreenIn, when set (approvals.endorse.filter), is whether text a tool brought in from the
+	// open web (source names it) may be shown to the model: false withholds it, a note says so. It
+	// never clears a mark: the run that read it stays marked (docs/needletail.md §7).
+	ScreenIn func(ctx context.Context, source, text string) bool
+	// ScreenNote, when set (approvals.endorse.exit), screens a note a marked run in session saves:
+	// the screen's pass (kept with the note, which stays marked, so reading it marks no one) or nil.
+	ScreenNote func(ctx context.Context, session, text string) *memory.Screened
 	// Untrusted, when set, says why a call in session may defer no work ("" when it may): the
 	// run acts on words the agent may not obey, or its conversation has taken some in
 	// (docs/needletail.md §7). nil: only the run's own context decides (messaging.UntrustedWhy).
