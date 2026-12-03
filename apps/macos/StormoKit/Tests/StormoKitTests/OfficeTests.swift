@@ -145,6 +145,15 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
 }
 
 @Suite struct Floor {
+    private func checkZoneGeometry(_ plan: FloorPlan) throws {
+        for zone in plan.zones {
+            let room = try #require(plan.office(zone.unit))
+            #expect(zone.rect.minX > room.rect.minX && zone.rect.maxX < room.rect.maxX)
+            #expect(zone.rect.minY > room.rect.minY && zone.rect.maxY < room.rect.maxY)
+            #expect(plan.workstations.allSatisfy { !zone.rect.intersects($0.rect) })
+        }
+    }
+
     @Test func everyDeskIsInItsOfficeAndRoutesConnect() throws {
         let (fleet, look) = try demo()
         let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: ["Lisbon", "New York"])
@@ -166,11 +175,13 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
             #expect(route.first == plan.dock)
             #expect(route.last == CGPoint(x: ws.seat.x + 46, y: ws.seat.y + 4))
         }
-        // Each office has at least one row of two desks; an odd count gets one open desk.
         for o in plan.offices {
             let desks = plan.workstations.filter { $0.office == o.unit.id }
-            #expect(desks.count >= 2 && desks.count % 2 == 0 && desks.filter { $0.agent == nil }.count <= 1)
+            let count = fleet.agents.filter { $0.unit == o.unit.id }.count
+            #expect(desks.count == max(1, count))
+            #expect(desks.filter { $0.agent == nil }.count == (count == 0 ? 1 : 0))
         }
+        try checkZoneGeometry(plan)
         #expect(plan.lobby.minY > plan.server.maxY && plan.racks.count == 4 && plan.clocks.count == 2)
         #expect(plan.size.width == 1400)
         // Two short clocks fit beside the lobby sign; four long ones get their own row, kitchen below.
@@ -197,12 +208,17 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         #expect(abs(narrow.size.width / narrow.size.height - FloorPlan.aspectRange.lowerBound) < 0.01)
     }
 
-    @Test func lobbyAgentsAndOddUnits() {
+    @Test func lobbyAgentsAndOddUnits() throws {
         let units = [FleetUnit(id: "group", name: "G"), FleetUnit(id: "a", name: "A"), FleetUnit(id: "b", name: "B"), FleetUnit(id: "c", name: "C")]
         let agents = [agent("core", unit: "group"), agent("x", unit: "a")] + (1...7).map { agent("c\($0)", unit: "c") }
         let plan = FloorPlan(units: units, agents: agents, look: OfficeLook(instance: nil))
         // a and c on the left, b on the right running down both rows.
         #expect(plan.office("b")?.span == 2)
+        let emptyRoomDesks = plan.workstations.filter { $0.office == "b" }
+        #expect(emptyRoomDesks.count == 1 && emptyRoomDesks.first?.agent == nil)
+        #expect(plan.workstations.filter { $0.office == "c" }.count == 7)
+        #expect(Set(plan.zones.map(\.id)) == ["zone-a-side", "zone-b-upper"])
+        try checkZoneGeometry(plan)
         #expect(plan.lobby.contains(plan.workstation(of: "core")!.rect))
         #expect(plan.spot("window", for: "core") == nil)
         #expect(plan.office("c")!.rect.contains(plan.workstation(of: "c7")!.rect))

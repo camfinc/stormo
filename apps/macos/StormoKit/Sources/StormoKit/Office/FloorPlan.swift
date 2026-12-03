@@ -23,6 +23,21 @@ public struct FloorPlan: Sendable {
         public var id: String { unit.id }
     }
 
+    public struct Zone: Sendable, Identifiable {
+        public enum Kind: String, Sendable { case lounge, huddle, studio, library }
+        public var id: String
+        public var unit: String
+        public var kind: Kind
+        public var rect: CGRect
+
+        public init(id: String, unit: String, kind: Kind, rect: CGRect) {
+            self.id = id
+            self.unit = unit
+            self.kind = kind
+            self.rect = rect
+        }
+    }
+
     public struct Workstation: Sendable, Identifiable {
         /// nil for an open desk.
         public var agent: String?
@@ -54,10 +69,9 @@ public struct FloorPlan: Sendable {
     // Workstation and furniture sizes, shared with the scene.
     public static let workstation = CGSize(width: 156, height: 136)
     static let deskGap = CGSize(width: 40, height: 26)
-    /// A room has at least one row of desks; an odd count is padded with an open one.
-    static let minDesks = 2
-    static let wall: CGFloat = 8, gap: CGFloat = 6, hall: CGFloat = 52
-    static let officeWidth: CGFloat = 433, middleWidth: CGFloat = 390
+    public static let wallFaceHeight: CGFloat = 26
+    static let wall: CGFloat = 8, gap: CGFloat = 6, hall: CGFloat = 44
+    static let officeWidth: CGFloat = 437, middleWidth: CGFloat = 398
     /// The chair centre inside a workstation box.
     public static let seatOffset = CGPoint(x: 78, y: 88)
 
@@ -67,6 +81,7 @@ public struct FloorPlan: Sendable {
     public private(set) var server: CGRect = .zero
     public private(set) var lobby: CGRect = .zero
     public private(set) var workstations: [Workstation] = []
+    public private(set) var zones: [Zone] = []
     /// Each agent's place in `workstations` (the scene asks every frame).
     private var deskIndex: [String: Int] = [:]
     public private(set) var racks: [Rack] = []
@@ -98,7 +113,7 @@ public struct FloorPlan: Sendable {
 
     // MARK: Layout
 
-    private static func deskRows(_ n: Int) -> Int { (max(minDesks, n + n % 2) + 1) / 2 }
+    private static func deskRows(_ n: Int) -> Int { (max(1, n) + 1) / 2 }
     private static func deskBlockHeight(rows: Int) -> CGFloat {
         rows == 0 ? 0 : CGFloat(rows) * workstation.height + CGFloat(rows - 1) * deskGap.height
     }
@@ -120,11 +135,13 @@ public struct FloorPlan: Sendable {
         let lobbyAgents = agents.filter { !roomIDs.contains($0.unit) }
 
         // Row height: every office fits its desks; the middle column fits the server room and lobby.
+        let topReserve = Self.wallFaceHeight + 24
+        let bottomReserve: CGFloat = 24
         var rowHeight: CGFloat = 320
         for list in [left, right] {
             for (i, u) in list.enumerated() {
                 let span = i == list.count - 1 ? rows - i : 1
-                let need = 56 + Self.deskBlockHeight(rows: Self.deskRows(agents.filter { $0.unit == u.id }.count)) + 30
+                let need = topReserve + Self.deskBlockHeight(rows: Self.deskRows(agents.filter { $0.unit == u.id }.count)) + bottomReserve
                 rowHeight = max(rowHeight, (need - CGFloat(span - 1) * Self.gap) / CGFloat(span))
             }
         }
@@ -182,11 +199,29 @@ public struct FloorPlan: Sendable {
                 offices.append(Office(unit: u, rect: rect, side: side, row: i, span: span, hue: look.hue(unit: u.id),
                                       floor: look.floor(unit: u.id), wall: look.wall(unit: u.id), door: door, windows: windows))
                 let members = agents.filter { $0.unit == u.id }.map(\.id)
-                let total = max(Self.minDesks, members.count + members.count % 2)
-                let block = Self.deskBlockHeight(rows: (total + 1) / 2)
-                let top = rect.minY + 56 + ((rect.height - 86) - block) / 2
-                placeDesks((0..<total).map { $0 < members.count ? members[$0] : nil }, unit: u.id, office: u.id,
+                let block = Self.deskBlockHeight(rows: Self.deskRows(members.count))
+                let zoneKind: Zone.Kind = switch look.wall(unit: u.id) {
+                case "map": .huddle
+                case "board": .lounge
+                case "moodboard": .studio
+                default: .library
+                }
+                var deskAreaTop = rect.minY + topReserve
+                if span >= 2, rect.height - (Self.wallFaceHeight + 26 + block + bottomReserve) >= 122 {
+                    let zoneWidth = min(rect.width - 56, 310)
+                    let upper = CGRect(x: rect.midX - zoneWidth / 2, y: rect.minY + Self.wallFaceHeight + 18,
+                                       width: zoneWidth, height: 104)
+                    zones.append(Zone(id: "zone-\(u.id)-upper", unit: u.id, kind: zoneKind, rect: upper))
+                    deskAreaTop = upper.maxY + 16
+                }
+                let top = deskAreaTop + (rect.maxY - bottomReserve - deskAreaTop - block) / 2
+                placeDesks(members.isEmpty ? [nil] : members.map { Optional($0) }, unit: u.id, office: u.id,
                            centerX: rect.midX, top: top)
+                if members.count == 1 {
+                    let origin = CGPoint(x: rect.midX + Self.deskGap.width / 2, y: top)
+                    zones.append(Zone(id: "zone-\(u.id)-side", unit: u.id, kind: zoneKind,
+                                      rect: CGRect(origin: origin, size: Self.workstation)))
+                }
             }
         }
 

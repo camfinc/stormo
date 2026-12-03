@@ -95,6 +95,61 @@ enum Art {
         ctx.restoreGState()
     }
 
+    /// A horizontal gradient filling `rect` (optionally rounded).
+    static func hgradient(_ ctx: CGContext, _ rect: CGRect, _ left: CGColor, _ right: CGColor, radius: CGFloat = 0) {
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: min(radius, rect.width / 2), cornerHeight: min(radius, rect.height / 2), transform: nil))
+        ctx.clip()
+        let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [left, right] as CFArray, locations: [0, 1])!
+        ctx.drawLinearGradient(g, start: CGPoint(x: rect.minX, y: rect.midY), end: CGPoint(x: rect.maxX, y: rect.midY), options: [])
+        ctx.restoreGState()
+    }
+
+    /// Rounded slab with a recessed front edge, in floor (y-down) coordinates.
+    static func box25D(_ ctx: CGContext, _ rect: CGRect, top: CGColor, front: CGColor,
+                       edgeHeight: CGFloat, radius: CGFloat, shadow: Bool = true) {
+        guard !rect.isEmpty else { return }
+        let base = { fill(ctx, rect, front, radius: radius) }
+        if shadow {
+            shadowed(ctx, blur: 5, offset: CGSize(width: 0, height: 3), alpha: 0.35, base)
+        } else {
+            base()
+        }
+
+        let face = CGRect(x: rect.minX, y: rect.minY, width: rect.width,
+                          height: rect.height - min(rect.height, max(0, edgeHeight)))
+        guard !face.isEmpty else { return }
+        fill(ctx, face, top, radius: radius)
+        vgradient(ctx, face, color("#fff8eb", 0.06), color("#fff8eb", 0), radius: radius)
+        ctx.saveGState()
+        let rim = color("#fff8eb", 0.10)
+        // Clip the rim to the north-facing and west-facing edges.
+        ctx.clip(to: [CGRect(x: face.minX, y: face.minY, width: face.width, height: 1),
+                      CGRect(x: face.minX, y: face.minY, width: 1, height: face.height)])
+        stroke(ctx, face, rim, width: 1, radius: max(0, min(radius, min(face.width, face.height) / 2) - 0.5))
+        ctx.restoreGState()
+    }
+
+    static func innerShadowTop(_ ctx: CGContext, _ rect: CGRect, height: CGFloat, alpha: CGFloat = 0.35) {
+        guard height > 0, !rect.isEmpty else { return }
+        let strip = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(height, rect.height))
+        vgradient(ctx, strip, CGColor(gray: 0, alpha: alpha), CGColor(gray: 0, alpha: 0))
+    }
+
+    static func innerShadowLeft(_ ctx: CGContext, _ rect: CGRect, width: CGFloat, alpha: CGFloat = 0.22) {
+        guard width > 0, !rect.isEmpty else { return }
+        let strip = CGRect(x: rect.minX, y: rect.minY, width: min(width, rect.width), height: rect.height)
+        hgradient(ctx, strip, CGColor(gray: 0, alpha: alpha), CGColor(gray: 0, alpha: 0))
+    }
+
+    static func hashUnit(_ seed: UInt32) -> CGFloat {
+        var bits = seed
+        bits = (bits ^ (bits >> 16)) &* 0x7feb352d
+        bits = (bits ^ (bits >> 15)) &* 0x846ca68b
+        bits ^= bits >> 16
+        return CGFloat(bits) / CGFloat(UInt32.max)
+    }
+
     /// A soft round glow (light pools, screen glow).
     static func glow(_ ctx: CGContext, center: CGPoint, radius: CGFloat, _ color: CGColor) {
         let clear = color.copy(alpha: 0)!
