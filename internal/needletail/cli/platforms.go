@@ -57,6 +57,18 @@ func (p *platforms) Deliver(ctx context.Context, d sched.Delivery) error {
 	return fmt.Errorf("%w: needletail does not deliver to %s", sched.ErrUnsupportedPlatform, d.Target.Platform)
 }
 
+// Admits implements sched.Admitter, by the target's platform (no gateway: not admitted).
+func (p *platforms) Admits(ctx context.Context, d sched.Delivery) bool {
+	d.Target = p.route(d.Target)
+	switch {
+	case d.Target.Platform == "slack" && p.slack != nil:
+		return p.slack.Admits(ctx, d)
+	case d.Target.Platform == telegram.Source && p.telegram != nil:
+		return p.telegram.Admits(ctx, d)
+	}
+	return false
+}
+
 // CheckTarget is the messaging policy for a job's target, by its platform.
 func (p *platforms) CheckTarget(t sched.Target) error {
 	t = p.route(t)

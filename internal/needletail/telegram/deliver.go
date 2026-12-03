@@ -438,6 +438,12 @@ func (g *Gateway) deliveryQuarantine(ctx context.Context, d sched.Delivery) stri
 	return why
 }
 
+// Admits implements sched.Admitter: a marked run's report goes to d's target without a person
+// (deliveryQuarantine finds nothing holding it). Deliver checks again.
+func (g *Gateway) Admits(ctx context.Context, d sched.Delivery) bool {
+	return d.Target.Platform == Source && g.deliveryQuarantine(ctx, d) == ""
+}
+
 // inside is whether target reaches only an audience the owner configured, under approvals.marked
 // internal: the home chat (any topic of it) or the private chat of a person allowed_users names
 // (its chat id is theirs).

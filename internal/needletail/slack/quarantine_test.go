@@ -170,7 +170,25 @@ func TestInternalMarkedReportsGoInside(t *testing.T) {
 	if p := r.fake.Posts(); len(p) != 3 || p[0].Channel != dev || p[1].Channel != home || p[2].Channel != dm {
 		t.Errorf("posts %+v", p)
 	}
+	// Admits answers as Deliver decides, so the scheduler sends what goes and holds the rest
+	for _, c := range []struct {
+		d    sched.Delivery
+		want bool
+	}{
+		{sched.Delivery{Target: sched.Target{Platform: "slack", Channel: dev}, Trusted: true}, true},
+		{sched.Delivery{Target: sched.Target{Platform: "slack"}}, true},
+		{sched.Delivery{Target: sched.Target{Platform: "slack", Channel: dm}}, true},
+		{sched.Delivery{Target: sched.Target{Platform: "slack", Channel: dev}}, false},
+		{sched.Delivery{Target: sched.Target{Platform: "telegram"}, Trusted: true}, false},
+	} {
+		if got := r.g.Admits(ctx, c.d); got != c.want {
+			t.Errorf("internal Admits %+v = %v", c.d.Target, got)
+		}
+	}
 	strict := newRig(t, nil)
+	if strict.g.Admits(ctx, sched.Delivery{Target: sched.Target{Platform: "slack", Channel: dev}, Trusted: true}) {
+		t.Error("strict admits a marked report")
+	}
 	if err := strict.g.Deliver(ctx, sched.Delivery{JobID: "repo", Target: sched.Target{Platform: "slack", Channel: dev}, Text: "repo report", Trusted: true}); !errors.Is(err, messaging.ErrRefused) {
 		t.Errorf("strict, a repo job's marked report: not held: %v", err)
 	}

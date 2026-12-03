@@ -91,14 +91,17 @@ type deliveryTarget struct {
 	Sent   bool   `json:"sent"`
 }
 type pendingDelivery struct {
-	JobName       string           `json:"job_name,omitempty"`
-	ID            string           `json:"id"`
-	JobID         string           `json:"job_id"`
-	Session       string           `json:"session,omitempty"`
-	Text          string           `json:"text"`
-	Failure       bool             `json:"failure"`
-	Trusted       bool             `json:"trusted"`
-	Quarantined   bool             `json:"quarantined"`
+	JobName     string `json:"job_name,omitempty"`
+	ID          string `json:"id"`
+	JobID       string `json:"job_id"`
+	Session     string `json:"session,omitempty"`
+	Text        string `json:"text"`
+	Failure     bool   `json:"failure"`
+	Trusted     bool   `json:"trusted"`
+	Quarantined bool   `json:"quarantined"`
+	// Admitted: the run was marked, but under approvals.marked internal the deliverer admitted
+	// every target (Admitter): it goes, and the deliverer checks each attempt again (additive).
+	Admitted      bool             `json:"admitted,omitempty"`
 	Targets       []deliveryTarget `json:"targets"`
 	Attempts      int              `json:"attempts"`
 	Failed        bool             `json:"failed"`
@@ -179,6 +182,12 @@ func (s *Scheduler) deliveryBlocked(id string) bool {
 	return p != nil && !p.complete()
 }
 func (s *Scheduler) enqueueDelivery(ctx context.Context, j *Job, o outcome, targets []Target) string {
+	return s.enqueue(ctx, j, o, targets, false)
+}
+
+// enqueue retains a report and attempts it; admitted is a marked run's report the deliverer
+// admitted (deliver), which goes instead of being refused as quarantined.
+func (s *Scheduler) enqueue(ctx context.Context, j *Job, o outcome, targets []Target, admitted bool) string {
 	if len(targets) == 0 {
 		return ""
 	}
@@ -201,7 +210,7 @@ func (s *Scheduler) enqueueDelivery(ctx context.Context, j *Job, o outcome, targ
 	if _, e = rand.Read(b); e != nil {
 		return "Could not allocate delivery ID."
 	}
-	p := &pendingDelivery{ID: hex.EncodeToString(b), JobID: j.ID(), JobName: j.Name(), Session: o.session, Text: o.text, Failure: o.failed(), Trusted: s.trusted(j), Quarantined: messaging.UntrustedWhy(ctx) != ""}
+	p := &pendingDelivery{ID: hex.EncodeToString(b), JobID: j.ID(), JobName: j.Name(), Session: o.session, Text: o.text, Failure: o.failed(), Trusted: s.trusted(j), Quarantined: !admitted && messaging.UntrustedWhy(ctx) != "", Admitted: admitted}
 	for _, t := range targets {
 		p.Targets = append(p.Targets, deliveryTarget{Target: t})
 	}
@@ -234,7 +243,7 @@ func (s *Scheduler) attemptDelivery(ctx context.Context, f *deliveryFile, p *pen
 			if t.Sent {
 				continue
 			}
-			if messaging.UntrustedWhy(ctx) != "" {
+			if !p.Admitted && messaging.UntrustedWhy(ctx) != "" {
 				p.Quarantined = true
 				p.Blocked = true
 				break
@@ -262,7 +271,7 @@ func (s *Scheduler) attemptDelivery(ctx context.Context, f *deliveryFile, p *pen
 			}
 		}
 	}
-	if messaging.UntrustedWhy(ctx) != "" {
+	if !p.Admitted && messaging.UntrustedWhy(ctx) != "" {
 		p.Quarantined = true
 		p.Blocked = true
 	}

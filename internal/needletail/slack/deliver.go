@@ -614,6 +614,12 @@ func deliveryTarget(t sched.Target) messaging.Target {
 	return messaging.Target{Platform: "slack", Channel: t.Channel, Thread: t.Thread}
 }
 
+// Admits implements sched.Admitter: a marked run's report goes to d's target without a person
+// (deliveryQuarantine finds nothing holding it). Deliver checks again.
+func (g *Gateway) Admits(ctx context.Context, d sched.Delivery) bool {
+	return d.Target.Platform == "slack" && g.deliveryQuarantine(ctx, d) == ""
+}
+
 // deliveryQuarantine is why a scheduled report waits for a person ("" when it goes): its run's
 // mark, unless a person approved it or, under approvals.marked internal, it goes where its repo
 // job says or to an audience the owner configured.

@@ -58,6 +58,13 @@ type Deliverer interface {
 	Deliver(ctx context.Context, d Delivery) error
 }
 
+// Admitter is a Deliverer that tells whether a marked run's report goes to a target without a
+// person: under approvals.marked internal, a repo job's own targets or an audience the owner
+// configured (docs/needletail.md §7, "Marked runs inside"). Its Deliver checks again.
+type Admitter interface {
+	Admits(ctx context.Context, d Delivery) bool
+}
+
 // Targets reads a job's deliver (or failure_deliver) value as Hermes does: comma-separated
 // targets; "" and "local" deliver nowhere (the run is only recorded); "origin" is the chat the
 // job was made from (its origin), else the home channel; "all" and "home" are the home channel;

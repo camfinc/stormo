@@ -48,6 +48,7 @@ const (
 	maxDiff              = 4000      // characters of the monitor's diff in the prompt
 	maxShown             = 8000      // characters of the monitor's output in the prompt
 	failureNudgeAt       = 3         // failures in a row that add a "worth a review" line
+	heldPauseAt          = 3         // reports in a row held for a person that pause the job
 	maxScriptPrompt      = 16 << 10  // bytes of a pre-run script's output in the prompt
 	// MaxGates is how many job scripts (monitors, pre-run scripts, script-only jobs) run at once.
 	MaxGates = 2
@@ -1362,10 +1363,24 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 		default:
 			live.Set("last_delivery_error", nil)
 		}
+		// reports held for a person in a row: nobody sees the job's work, so it stops spending runs
+		held := 0
+		if heldNote != "" {
+			held = live.Int("held_streak") + 1
+		}
+		if held > 0 || live.Has("held_streak") {
+			live.Set("held_streak", held)
+		}
 		times, completed := live.Repeat()
 		completed++
 		live.SetCompleted(completed)
 		switch {
+		case o.pause == "" && held >= heldPauseAt:
+			live.Set("enabled", false)
+			live.Set("state", "paused")
+			live.Set("paused_at", s.at(now))
+			live.Set("paused_reason", fmt.Sprintf("Auto-paused by the scheduler: its last %d reports waited for a person's approval. "+
+				"Resume it once they are seen, or make it deliver where its reports can go.", held))
 		case o.pause != "":
 			live.Set("enabled", false)
 			live.Set("state", "paused")
@@ -1436,9 +1451,27 @@ func (s *Scheduler) deliver(ctx context.Context, j *Job, o outcome) (errText, he
 		return "", "" // local: the run record is the delivery, tainted or not
 	}
 	if messaging.UntrustedWhy(ctx) != "" {
-		return "", s.hold(ctx, j, o, targets)
+		if !s.admits(ctx, j, o, targets) {
+			return "", s.hold(ctx, j, o, targets)
+		}
+		return s.enqueue(ctx, j, o, targets, true), ""
 	}
 	return s.enqueueDelivery(ctx, j, o, targets), ""
+}
+
+// admits is whether the deliverer lets a marked run's report reach every one of targets without
+// a person (Admitter; none: it is held). One target outside holds the whole report.
+func (s *Scheduler) admits(ctx context.Context, j *Job, o outcome, targets []Target) bool {
+	a, ok := s.o.Deliver.(Admitter)
+	if !ok {
+		return false
+	}
+	for _, t := range targets {
+		if !a.Admits(ctx, Delivery{JobID: j.ID(), JobName: j.Name(), Target: t, Text: o.text, Failure: o.failed(), Session: o.session, Trusted: s.trusted(j)}) {
+			return false
+		}
+	}
+	return true
 }
 
 // record keeps the run's output in state/needletail/jobs/<id>/<time>.md (the newest

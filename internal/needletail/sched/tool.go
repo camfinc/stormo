@@ -314,6 +314,9 @@ func (s *Scheduler) manage(a cronArgs, origin json.RawMessage, untrusted string)
 			j.Set("state", "scheduled")
 			j.Set("paused_at", nil)
 			j.Set("paused_reason", nil)
+			if j.Has("held_streak") {
+				j.Set("held_streak", 0) // a person resumed it: the held reports were seen
+			}
 			// an occurrence that elapsed while it was paused stays due (one run, not a replay)
 			if next, ok := parseStamp(j.Str("next_run_at")); !ok || next.After(now) {
 				j.Set("next_run_at", nil)
