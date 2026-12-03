@@ -40,24 +40,27 @@ final class DaylightLayer: SKNode {
                     end = CGPoint(x: window.maxX, y: y)
                     drift = CGPoint(x: 22, y: top ? 88 : -88)
                 }
-                let path = CGMutablePath()
-                path.move(to: start)
-                path.addLine(to: end)
-                path.addLine(to: CGPoint(x: end.x + drift.x, y: end.y + drift.y))
-                path.addLine(to: CGPoint(x: start.x + drift.x, y: start.y + drift.y))
-                path.closeSubpath()
-                let rect = path.boundingBox.intersection(floor)
-                guard !rect.isEmpty else { continue }
+                // A sheared elliptical wash follows the inward light vector. Its entire
+                // perimeter (including the window-side edge) reaches zero alpha before clipping.
+                let center = CGPoint(x: (start.x + end.x + drift.x) / 2,
+                                     y: (start.y + end.y + drift.y) / 2)
+                let axial = CGPoint(x: drift.x / 2, y: drift.y / 2)
+                let span = CGPoint(x: (end.x - start.x) / 2, y: (end.y - start.y) / 2)
+                let extentX = hypot(axial.x, span.x), extentY = hypot(axial.y, span.y)
+                let rect = CGRect(x: center.x - extentX, y: center.y - extentY,
+                                  width: extentX * 2, height: extentY * 2).intersection(floor)
+                guard !rect.isEmpty, !rect.isNull else { continue }
                 let mask = Art.texture(rect.size) { ctx in
                     ctx.translateBy(x: -rect.minX, y: -rect.minY)
-                    ctx.addPath(path)
-                    ctx.clip()
-                    let inner = CGPoint(x: start.x + (vertical ? drift.x : 0),
-                                        y: start.y + (vertical ? 0 : drift.y))
+                    ctx.clip(to: floor)
+                    ctx.concatenate(CGAffineTransform(a: axial.x, b: axial.y, c: span.x, d: span.y,
+                                                      tx: center.x, ty: center.y))
                     let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                              colors: [Art.color("#ffffff"), Art.color("#ffffff", 0)] as CFArray,
-                                              locations: [0, 1])!
-                    ctx.drawLinearGradient(gradient, start: start, end: inner, options: [])
+                                              colors: [Art.color("#ffffff"), Art.color("#ffffff", 0.66),
+                                                       Art.color("#ffffff", 0.18), Art.color("#ffffff", 0)] as CFArray,
+                                              locations: [0, 0.35, 0.72, 1])!
+                    ctx.drawRadialGradient(gradient, startCenter: CGPoint(x: -0.35, y: 0), startRadius: 0,
+                                           endCenter: .zero, endRadius: 1, options: [])
                 }
                 let beam = Art.sprite(mask, at: rect, floorHeight: plan.size.height)
                 beam.colorBlendFactor = 1

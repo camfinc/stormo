@@ -287,11 +287,34 @@ enum FurnitureArt {
                     spines(s, x: -4, baseline: y + 11, count: 4, scale: 0.68)
                 }
             case "whiteboard":
-                s.line(-6, 13, -8, 21, ink, 2)
-                s.line(6, 13, 8, 21, ink, 2)
-                s.slab(-9, -17, 18, 33, "#c0c6be", "#687477", 3)
-                for i in 0..<3 { s.line(-5, CGFloat(i * 5 - 10), CGFloat(3 - i), CGFloat(i * 5 - 10), hue, 1) }
-                s.fill(-7, 10, 14, 2, "#869393")
+                // Rolling feet and brushed aluminum uprights ground the narrow glass easel.
+                Art.shadowed(s.ctx, blur: 3, offset: .init(width: 1, height: 2), alpha: 0.42) {
+                    s.oval(-12, 17, 25, 8, "#14181c80")
+                }
+                for x: CGFloat in [-7, 6] {
+                    s.line(x, 10, x, 19, "#788286", 1.8)
+                    s.line(x - 3, 22, x + 3, 18, "#3b4348", 2.8)
+                    s.oval(x - 4.4, 21, 3, 2.4, "#1b2026")
+                    s.oval(x + 1.8, 17.5, 3, 2.4, "#1b2026")
+                }
+                s.ctx.saveGState()
+                s.ctx.concatenate(CGAffineTransform(a: 1, b: -0.15, c: 0, d: 1, tx: 0, ty: 0))
+                s.polygon([(-10, -17), (-6, -21), (11, -21), (7, -17)], "#b2baba")
+                s.polygon([(7, -17), (11, -21), (11, 9), (7, 13)], "#566469")
+                s.fill(-10, -17, 17, 30, "#879497", 1)
+                Art.vgradient(s.ctx, CGRect(x: -8.8, y: -15.8, width: 14.6, height: 26.5),
+                              Art.color("#c5d1ce"), Art.color("#859b9c"), radius: 0.7)
+                s.line(-9, -16, 6, -16, "#e1e8df80", 0.6)
+                let diagram = "#465f665f"
+                s.fill(-6, -11, 4, 4, "#465f6640", 0.6)
+                s.fill(0, -4, 4, 3.5, "#465f6640", 0.6)
+                s.line(-2, -9, 2, -9, diagram, 0.65)
+                s.line(2, -9, 2, -4, diagram, 0.65)
+                s.line(-6, 2, 3, 2, diagram, 0.65)
+                s.line(-6, 5, 0, 5, diagram, 0.65)
+                s.slab(-10, 12, 18, 3, "#606b6e", "#323a40", 1.5, 0.8)
+                s.line(-5, 12, 0, 12, "#343e43", 1.1)
+                s.ctx.restoreGState()
             default: break
             }
         }
@@ -436,9 +459,9 @@ enum FurnitureArt {
         }
         for x in stride(from: r.minX + 5, to: r.maxX - 4, by: 4) {
             s.line(x, r.minY + 2, x, r.maxY - 2, "#201e2419", 0.55)
-            s.line(x, r.maxY - 1, x + 0.5, r.maxY + 1, "#b5a68f78", 0.8)
+            s.line(x, r.maxY - 1, x + 0.5, r.maxY + 0.6, "#332d2942", 0.65)
         }
-        s.stitch(r, "#b1a68d")
+        s.stitch(r, "#302c2b42")
     }
 
     private static func roundTable(_ s: Surface, _ w: CGFloat, _ h: CGFloat, top: String) {
@@ -605,14 +628,17 @@ enum FurnitureArt {
 
     static func lobbyLounge(_ ctx: CGContext, _ plan: FloorPlan) {
         let s = Surface(ctx: ctx)
-        let seating = plan.cafeTables.reduce(plan.sofa.union(plan.coffeeTable)) { $0.union($1) }
-        rug(s, seating.insetBy(dx: -10, dy: -13), hue: "#a99577", floor: "wood")
+        let seating = plan.sofa.union(plan.coffeeTable)
+        rug(s, seating.insetBy(dx: -5, dy: -9), hue: "#a99577", floor: "wood")
         sofa(s, plan.sofa, seats: 3, hue: "#b99569")
         coffeeTable(s, plan.coffeeTable)
         for table in plan.cafeTables {
             s.local(table.midX, table.midY) {
-                for x in [-table.width * 0.56, table.width * 0.56] {
-                    bentwood(s, x: x, y: 3, angle: x < 0 ? -1.3 : 1.3, scale: 0.72)
+                // Three inward-facing seats, with their bentwood backs projecting beyond the tabletop.
+                bentwood(s, x: 0, y: -table.height * 0.60, angle: 0, scale: 0.85)
+                for direction: CGFloat in [-1, 1] {
+                    bentwood(s, x: direction * table.width * 0.58, y: table.height * 0.35,
+                             angle: direction * 2.12, scale: 0.85)
                 }
                 roundTable(s, table.width, table.height, top: "#ac8965")
                 s.local(2, 0, scale: 0.48) { drawProp(s, "mug", hue: brass) }

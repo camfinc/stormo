@@ -433,7 +433,7 @@ enum LabelArt {
             let nameText = Art.attributed(name, Art.font(11, weight: .bold), Art.nsColor(OfficeTheme.ink))
             let statusText = Art.attributed(status, Art.font(stacked ? 10 : 11, weight: .semibold), NSColor(cgColor: Art.mix(ring, OfficeTheme.ink, 0.42))!)
             let ns = nameText.size(), ss = statusText.size()
-            let statusW = min(ss.width, stacked ? 96 : 150)
+            let statusW = min(ss.width, stacked ? 124 : 150)
             let size = stacked
                 ? CGSize(width: max(18 + 5 + ns.width, statusW) + 14 + 4, height: 38 + 4)
                 : CGSize(width: 18 + 5 + ns.width + 5 + statusW + 12 + 4, height: 24 + 4)
@@ -602,14 +602,16 @@ enum LabelArt {
     /// The core rack's status line ("Using ChatGPT plan").
     static func rackSub(_ text: String, color: String, width: CGFloat) -> SKTexture {
         cached("sub|\(text)|\(color)|\(width)") {
-            let t = Art.attributed(text, Art.font(10.5, weight: .medium, mono: true), Art.nsColor(OfficeTheme.ink2))
+            let t = Art.attributed(text, Art.font(9.5, weight: .medium, mono: true), Art.nsColor(OfficeTheme.ink2))
             let s = t.size()
-            return Art.texture(CGSize(width: width, height: s.height)) { ctx in
-                let textWidth = max(0, min(s.width, width - 14))
-                let x = (width - textWidth - 8) / 2
-                Art.fill(ctx, CGRect(x: x - 3, y: 0, width: textWidth + 14, height: s.height), Art.color(OfficeTheme.pillBg, 0.9), radius: 4)
-                Art.circle(ctx, CGPoint(x: x + 2, y: s.height / 2), 1.8, Art.color(color))
-                Art.text(t, at: CGPoint(x: x + 8, y: 0), maxWidth: textWidth)
+            return Art.texture(CGSize(width: width, height: s.height + 2)) { ctx in
+                // The scene supplies an extra 20pt of sprite width; keep the pill inside the cabinet.
+                let textWidth = max(0, min(s.width, width - 30 - 14))
+                let pillWidth = textWidth + 14
+                let x = (width - pillWidth) / 2
+                Art.fill(ctx, CGRect(x: x, y: 0, width: pillWidth, height: s.height + 2), Art.color(OfficeTheme.pillBg, 0.9), radius: 4)
+                Art.circle(ctx, CGPoint(x: x + 5, y: s.height / 2 + 1), 1.8, Art.color(color))
+                Art.text(t, at: CGPoint(x: x + 10, y: 1), maxWidth: textWidth)
             }
         }
     }
