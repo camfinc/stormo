@@ -21,6 +21,7 @@ final class OfficeScene: SKScene {
     var reduceMotion = false {
         didSet {
             guard reduceMotion != oldValue else { return }
+            if reduceMotion, cam.action(forKey: "focusEase") != nil { placeCamera() }
             playback.reduceMotion = reduceMotion
             refresh(force: true)
         }
@@ -49,9 +50,12 @@ final class OfficeScene: SKScene {
     private var bubbles: [String: SKSpriteNode] = [:]
     private var reviewMarkers: [String: SKSpriteNode] = [:]
     private var alertMarkers: [String: SKSpriteNode] = [:]
-    private var arcs: [String: SKShapeNode] = [:]
-    /// Each arc's dashes at every step of their march, made once: a frame only picks one.
-    private var arcFrames: [String: [CGPath]] = [:]
+    private var daylight: DaylightLayer?
+    private var deskLights: [String: DeskLightNode] = [:]
+    private let steam = EspressoSteam()
+    private let rackHalo = RackHalo()
+    private var conduits: [String: ConduitNode] = [:]
+    private var monitorRects: [String: [CGRect]] = [:]
     private var robot: RobotNode?
     private var coreLEDs: [SKSpriteNode] = []
     private var slots: [SKSpriteNode] = []
@@ -81,7 +85,7 @@ final class OfficeScene: SKScene {
         scaleMode = .resizeFill
         // The floor fills the view (it is laid out to the view's shape); while a resize is under way
         // the gap, if any, is the colour of its outer wall, so it reads as more wall.
-        backgroundColor = Art.nsColor(BuildingArt.wallColor)
+        backgroundColor = Art.nsColor(OfficeTheme.wallCap)
         world.alpha = 0
         addChild(world)
         addChild(cam)
@@ -149,7 +153,7 @@ final class OfficeScene: SKScene {
             return [a.id, a.unit, a.name, d.apps.joined(separator: "+"), d.props.joined(separator: "+"), d.side,
                     s.skin, s.hair, s.hairStyle, s.shirt, s.pants, s.accessory].joined(separator: ":")
         }.joined(separator: ",")
-        let inst = look.instance.map { i in "\(i.name)|\(i.org)|\(i.clocks.map(\.city))|\(i.units.keys.sorted().map { "\($0)=\(i.units[$0]!)" })" } ?? ""
+        let inst = look.instance.map { i in "\(i.name)|\(i.org)|\(i.clocks.map { [$0.city, $0.tz] })|\(i.units.keys.sorted().map { "\($0)=\(i.units[$0]!)" })" } ?? ""
         return "\(units)|\(agents)|\(f.robot != nil)|\(inst)"
     }
 
@@ -164,7 +168,7 @@ final class OfficeScene: SKScene {
         guard let fleet else { return }
         world.removeAllChildren()
         people = [:]; chairs = [:]; chairState = [:]; screens = [:]; stickies = [:]; tags = [:]; tagKeys = [:]
-        bubbles = [:]; reviewMarkers = [:]; alertMarkers = [:]; arcs = [:]; arcFrames = [:]; robot = nil; coreLEDs = []; slots = []; blades = []; clocks = []
+        bubbles = [:]; reviewMarkers = [:]; alertMarkers = [:]; conduits = [:]; deskLights = [:]; monitorRects = [:]; robot = nil; coreLEDs = []; slots = []; blades = []; clocks = []
         roomTiles = []; vacantRings = [:]; hovered = nil
         playback.reset()
 
@@ -180,13 +184,21 @@ final class OfficeScene: SKScene {
         building.zPosition = 0
         world.addChild(building)
 
+        let daylight = daylight.flatMap { $0.matches(plan) ? $0 : nil } ?? DaylightLayer(plan: plan)
+        self.daylight = daylight
+        world.addChild(daylight)
+        steam.position = sp(CGPoint(x: plan.espresso.midX, y: plan.espresso.minY))
+        world.addChild(steam)
+        rackHalo.position = sp(CGPoint(x: plan.coreRack.midX, y: plan.coreRack.midY))
+        world.addChild(rackHalo)
+
         for ws in plan.workstations {
             let hit = SKSpriteNode(color: .clear, size: CGSize(width: ws.rect.width, height: ws.rect.height - 20))
             hit.position = sp(CGPoint(x: ws.rect.midX, y: ws.rect.midY - 10))
             hit.zPosition = 0.5
             hit.name = ws.agent.map { "desk:\($0)" } ?? "vacant:\(ws.unit)"
             world.addChild(hit)
-            let chair = SKSpriteNode(texture: Self.chairTexture, size: CGSize(width: 48, height: 46))
+            let chair = SKSpriteNode(texture: FurnitureArt.chairTexture, size: CGSize(width: 48, height: 46))
             chair.position = sp(ws.seat)
             chair.zPosition = 1
             if ws.agent == nil {
@@ -210,11 +222,19 @@ final class OfficeScene: SKScene {
                 let inner = m.rect.insetBy(dx: 3, dy: 3)
                 let node = ScreenNode(app: desk.apps[i], size: inner.size, hue: hue)
                 node.position = sp(CGPoint(x: m.rect.midX, y: m.rect.midY))
+                let bezel = CGRect(x: -m.rect.width / 2, y: -m.rect.height / 2, width: m.rect.width, height: m.rect.height)
+                    .applying(CGAffineTransform(rotationAngle: -m.angle))
+                    .offsetBy(dx: node.position.x, dy: node.position.y)
+                monitorRects[ws.office ?? "group", default: []].append(bezel)
                 node.zRotation = -m.angle
                 node.zPosition = 2
                 world.addChild(node)
                 return node
             }
+            let light = DeskLightNode(hue: hue)
+            light.position = sp(CGPoint(x: ws.rect.midX, y: ws.rect.minY + 36))
+            deskLights[id] = light
+            world.addChild(light)
             let sticky = SKSpriteNode(texture: LabelArt.sticky())
             sticky.size = sticky.texture!.size().applying(CGAffineTransform(scaleX: 1 / Art.scale, y: 1 / Art.scale))
             sticky.position = sp(CGPoint(x: ws.rect.minX + 78, y: ws.rect.minY + 26))
@@ -294,18 +314,6 @@ final class OfficeScene: SKScene {
         guard let fleet, let plan else { return [] }
         if unit != "group" { return fleet.agents.filter { $0.unit == unit } }
         return fleet.agents.filter { plan.workstation(of: $0.id)?.office == nil }
-    }
-
-    private static let chairTexture: SKTexture = Art.texture(CGSize(width: 48, height: 46)) { ctx in
-        let r = CGRect(x: 4, y: 3, width: 40, height: 36)
-        let path = CGMutablePath()
-        path.addPath(CGPath(roundedRect: r, cornerWidth: 13, cornerHeight: 13, transform: nil))
-        Art.shadowed(ctx, blur: 8, offset: CGSize(width: 0, height: 4), alpha: 0.4) {
-            ctx.setFillColor(Art.color("#1b242e"))
-            ctx.addPath(path)
-            ctx.fillPath()
-        }
-        Art.stroke(ctx, r, Art.color("#26313d"), width: 2, radius: 13)
     }
 
     private static let ledTexture: SKTexture = Art.texture(CGSize(width: 8, height: 8)) { ctx in
@@ -388,6 +396,7 @@ final class OfficeScene: SKScene {
         let now = serverNow
         for a in fleet.agents {
             let mode = modes[a.id] ?? .unknown
+            deskLights[a.id]?.update(mode, still: reduceMotion)
             for s in screens[a.id] ?? [] { s.set(mode, still: reduceMotion) }
             updateTag(a, mode: mode, now: now, force: force)
             let r = a.toReview
@@ -453,24 +462,29 @@ final class OfficeScene: SKScene {
                 blades[i].texture = LabelArt.blade(a.id, color: (modes[a.id] ?? .unknown).color, size: rects[i].size)
             }
         }
-        // Model calls in flight through the core: a dotted arc from the rack to the agent's screen.
+        rackHalo.update(active: gw.inflight > 0, still: reduceMotion)
+        steam.update(still: reduceMotion)
+        daylight?.update(now: now, zone: look.instance?.clocks.first?.tz, still: reduceMotion)
         for a in fleet.agents {
-            let active = (gw.active?[a.id] ?? 0) > 0
-            if active, arcs[a.id] == nil {
-                let n = SKShapeNode()
-                n.strokeColor = Art.nsColor(look.hue(unit: a.unit), 0.9)
-                n.lineWidth = 2.5
-                n.lineCap = .round
-                n.zPosition = 9
-                world.addChild(n)
-                arcs[a.id] = n
-                arcFrames[a.id] = arcPaths(to: a.id)
-                n.path = arcFrames[a.id]?.first
-            } else if !active, let n = arcs[a.id] {
-                n.removeFromParent()
-                arcs[a.id] = nil
-                arcFrames[a.id] = nil
+            guard (gw.active?[a.id] ?? 0) > 0, let screen = screens[a.id]?.first else {
+                conduits.removeValue(forKey: a.id)?.removeFromParent()
+                continue
             }
+            if conduits[a.id] == nil {
+                let room = plan.office(plan.workstation(of: a.id)?.office)
+                let side = room?.side ?? (screen.position.x < plan.lobby.midX ? .left : .right)
+                guard let lane = plan.halls[side], let door = room?.door ?? plan.lobbyDoors[side] else { continue }
+                let start = sp(CGPoint(x: plan.coreRack.midX, y: plan.coreRack.midY))
+                let entry = sp(CGPoint(x: lane.midX, y: door.midY))
+                let end = screen.position
+                let aisleY = sp(CGPoint(x: 0, y: plan.coreRack.maxY + 12)).y
+                let points = [start, CGPoint(x: start.x, y: aisleY), CGPoint(x: lane.midX, y: aisleY), entry,
+                              CGPoint(x: end.x, y: entry.y), end]
+                let conduit = ConduitNode(points: points, hue: look.hue(unit: a.unit))
+                world.addChild(conduit)
+                conduits[a.id] = conduit
+            }
+            conduits[a.id]?.update(still: reduceMotion)
         }
         for room in roomTiles {
             room.scrim.isHidden = detail != .far
@@ -483,19 +497,6 @@ final class OfficeScene: SKScene {
         }
         showSelection()
     }
-
-    /// The dotted arc from the core rack to an agent's first screen, at each step of its march.
-    private func arcPaths(to id: String) -> [CGPath] {
-        guard let plan, let screen = screens[id]?.first, let core = plan.racks.first(where: { $0.kind == .core }) else { return [] }
-        let from = sp(CGPoint(x: core.rect.midX, y: core.rect.midY)), to = screen.position
-        let path = CGMutablePath()
-        path.move(to: from)
-        path.addQuadCurve(to: to, control: CGPoint(x: (from.x + to.x) / 2, y: max(from.y, to.y) + 60))
-        return (0..<Self.arcSteps).map { path.copy(dashingWithPhase: CGFloat($0) / CGFloat(Self.arcSteps) * -14, lengths: [2, 12]) }
-    }
-
-    /// Steps in one dash period (2 + 12 points), marched through every 0.45 s.
-    private static let arcSteps = 14
 
     /// A label's texture at its drawn size; the node's own scale (the camera's distance) is kept.
     private func setTexture(_ node: SKSpriteNode, _ t: SKTexture) {
@@ -541,18 +542,13 @@ final class OfficeScene: SKScene {
                 // Over a far room's scrim when it is the one being looked at.
                 t.zPosition = hovered == a.id || selection == .agent(a.id) ? 26 : 20
             }
-            bubbles[a.id]?.position = sp(CGPoint(x: p.x + 9, y: p.y - 50))
+            if let bubble = bubbles[a.id], !bubble.isHidden {
+                placeBubble(bubble, at: p, plan: plan)
+            }
             followMarkers(a.id, p, time: currentTime)
             if frame.away { bubbles[a.id]?.isHidden = true }
             stickies[a.id]?.isHidden = !frame.away || down
             moveChair(a.id, frame)
-        }
-        if !reduceMotion, !arcs.isEmpty {
-            let step = Int(currentTime.truncatingRemainder(dividingBy: 0.45) / 0.45 * Double(Self.arcSteps)) % Self.arcSteps
-            if step != arcStep {
-                arcStep = step
-                for (id, arc) in arcs { if let frames = arcFrames[id], step < frames.count { arc.path = frames[step] } }
-            }
         }
         if let robot, let r = fleet.robot {
             let f = playback.robotFrame(r, plan: plan, now: now)
@@ -562,6 +558,7 @@ final class OfficeScene: SKScene {
         let second = Int(Date().timeIntervalSince1970)
         if second != lastSecond {
             lastSecond = second
+            daylight?.update(now: now, zone: look.instance?.clocks.first?.tz, still: reduceMotion)
             tickClocks(now: now)
             if second % 15 == 0 {
                 for a in fleet.agents { updateTag(a, mode: modes[a.id] ?? .unknown, now: now, force: false) }
@@ -569,9 +566,34 @@ final class OfficeScene: SKScene {
         }
     }
 
-    /// Markers ride above the person's head, bobbing gently (1.8 s).
-    private var arcStep = -1
+    private func placeBubble(_ bubble: SKSpriteNode, at point: CGPoint, plan: FloorPlan) {
+        let office = plan.offices.first { $0.rect.contains(point) }
+        let room = office?.rect ?? CGRect(origin: .zero, size: plan.size)
+        if let texture = bubble.texture {
+            let naturalWidth = texture.size().width / Art.scale
+            let scale = min(labelScale, (room.width - 16) / max(1, naturalWidth))
+            if bubble.xScale != scale { bubble.setScale(scale) }
+        }
+        let width = bubble.frame.width, height = bubble.frame.height
+        let x = min(max(point.x + 9, room.minX + 8), room.maxX - 8 - width)
+        let top = sp(CGPoint(x: x, y: room.minY + FloorPlan.wallFaceHeight + 4)).y
+        let bottom = sp(CGPoint(x: x, y: room.maxY)).y + height
+        let preferred = min(top, max(bottom, sp(point).y + 50))
+        let monitors = monitorRects[office?.unit.id ?? "group"] ?? []
+        func fits(_ y: CGFloat) -> Bool {
+            let frame = CGRect(x: x, y: y - height, width: width, height: height)
+            return !monitors.contains { $0.intersects(frame) }
+        }
+        var y = preferred
+        if !fits(y) {
+            let edges = monitors.flatMap { [$0.maxY + height + 2, $0.minY - 2] }
+            y = edges.filter { $0 >= bottom && $0 <= top && fits($0) }
+                .min { abs($0 - preferred) < abs($1 - preferred) } ?? preferred
+        }
+        bubble.position = CGPoint(x: x, y: y)
+    }
 
+    /// Markers ride above the person's head, bobbing gently (1.8 s).
     private func followMarkers(_ id: String, _ p: CGPoint, time: TimeInterval) {
         let base = sp(CGPoint(x: p.x, y: p.y - 46))
         let bob = reduceMotion ? 0 : 1.5 * (1 - cos(time * 2 * .pi / 1.8))
@@ -610,15 +632,9 @@ final class OfficeScene: SKScene {
             let h = cal.component(.hour, from: date), m = cal.component(.minute, from: date)
             let time = String(format: "%02d:%02d", h, m)
             let night = h < 7 || h >= 19
-            let on = LabelArt.clock(city: c.clock.city, time: time, night: night, colon: true, size: c.rect.size)
-            let off = LabelArt.clock(city: c.clock.city, time: time, night: night, colon: false, size: c.rect.size)
             if c.node.userData?["time"] as? String != time {
                 c.node.userData = ["time": time]
-                c.node.removeAllActions()
-                c.node.texture = on
-                if !reduceMotion {
-                    c.node.run(.repeatForever(.animate(with: [on, off], timePerFrame: 0.5)))
-                }
+                c.node.texture = LabelArt.clock(city: c.clock.city, time: time, night: night, colon: true, size: c.rect.size)
             }
         }
     }
@@ -788,18 +804,26 @@ final class OfficeScene: SKScene {
     }
 
     /// Fit the floor to the view, then the user's zoom and pan.
-    func placeCamera() {
+    func placeCamera(eased: Bool = false) {
+        cam.removeAction(forKey: "focusEase")
         guard let plan else { return }
         lens.fit = fitScale()
         lens.setZoom(lens.zoom)
         if !lens.isZoomed { panOffset = .zero }
         let s = lens.scale
-        cam.setScale(s)
         let visible = CGSize(width: size.width * s, height: size.height * s)
         // Keep the floor in view.
         let maxX = max(0, (plan.size.width - visible.width) / 2 + 40), maxY = max(0, (plan.size.height - visible.height) / 2 + 40)
         panOffset = CGPoint(x: min(maxX, max(-maxX, panOffset.x)), y: min(maxY, max(-maxY, panOffset.y)))
-        cam.position = CGPoint(x: plan.size.width / 2 + panOffset.x, y: plan.size.height / 2 + panOffset.y)
+        let target = CGPoint(x: plan.size.width / 2 + panOffset.x, y: plan.size.height / 2 + panOffset.y)
+        if eased && !reduceMotion {
+            let ease = SKAction.group([.move(to: target, duration: 0.26), .scale(to: s, duration: 0.26)])
+            ease.timingMode = .easeInEaseOut
+            cam.run(ease, withKey: "focusEase")
+        } else {
+            cam.setScale(s)
+            cam.position = target
+        }
         showDetail(for: s)
     }
 
@@ -833,8 +857,16 @@ final class OfficeScene: SKScene {
     /// Whether there is floor outside the view to move to.
     var isZoomed: Bool { lens.isZoomed }
 
+    private func interruptCameraEase() {
+        guard cam.action(forKey: "focusEase") != nil, let plan else { return }
+        cam.removeAction(forKey: "focusEase")
+        lens.setZoom(lens.fitScale / cam.xScale)
+        panOffset = CGPoint(x: cam.position.x - plan.size.width / 2, y: cam.position.y - plan.size.height / 2)
+    }
+
     /// Zoom; with an anchor (a point in the scene), that point stays under the pointer.
     func zoom(by factor: CGFloat, at anchor: CGPoint? = nil) {
+        interruptCameraEase()
         let before = cam.xScale
         lens.fit = fitScale()
         lens.setZoom(lens.zoom * factor)
@@ -850,6 +882,7 @@ final class OfficeScene: SKScene {
     }
 
     func pan(dx: CGFloat, dy: CGFloat) {
+        interruptCameraEase()
         let s = cam.xScale
         panOffset.x -= dx * s
         panOffset.y += dy * s
@@ -859,7 +892,7 @@ final class OfficeScene: SKScene {
     func resetZoom() {
         lens.setZoom(1)
         panOffset = .zero
-        placeCamera()
+        placeCamera(eased: true)
     }
 
     /// Goes into a room (a floor rect): close enough to read it, centred on it.
@@ -869,6 +902,6 @@ final class OfficeScene: SKScene {
         lens.setZoom(lens.fitScale / 1.0)
         let c = sp(CGPoint(x: room.midX, y: room.midY))
         panOffset = CGPoint(x: c.x - plan.size.width / 2, y: c.y - plan.size.height / 2)
-        placeCamera()
+        placeCamera(eased: true)
     }
 }
