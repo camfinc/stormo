@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/camfinc/stormo/internal/needletail/approvals"
 	"github.com/camfinc/stormo/internal/needletail/messaging"
@@ -15,6 +16,7 @@ import (
 	"github.com/camfinc/stormo/internal/needletail/slack"
 	"github.com/camfinc/stormo/internal/needletail/tools"
 	"github.com/camfinc/stormo/internal/needletail/voice"
+	"github.com/camfinc/stormo/internal/needletail/wire"
 )
 
 // The messaging policy on Telegram (docs/needletail.md §4.14): what the agent sends on its own
@@ -136,17 +138,27 @@ func (g *Gateway) beforeSend(ctx context.Context, o messaging.Outgoing, target m
 		source = messaging.SessionOf(ctx)
 	}
 	ctx = messaging.WithSession(ctx, source)
+	// A conversation flagged before its handlers run keeps an ordinary flag that taint decay may
+	// clear: what a handler reads adds to it, and the handlers' answer, which echoes the run's mark
+	// even when none of them ran, never makes it a person-only one (as Slack's beforeSendAs).
+	already := messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(source)
 	if g.o.Untrusted != nil && g.o.Untrusted(source) {
 		ctx = messaging.WithUntrusted(ctx, messaging.UntrustedConversation)
 	}
-	ctx = messaging.WithQuarantine(ctx, func(string) error {
+	ctx = messaging.WithQuarantine(ctx, func(why string) error {
+		if already {
+			if source == "" || g.o.Taint == nil || g.o.Exists != nil && !g.o.Exists(source) {
+				return nil
+			}
+			return g.o.Taint(source, wire.Taint{Why: why, At: time.Now().UTC().Format(time.RFC3339)})
+		}
 		if source == "" || g.o.Quarantine == nil {
 			return errors.New("durable before_send quarantine unavailable")
 		}
 		return g.o.Quarantine(source)
 	})
 	v := g.o.Handlers.BeforeSend(ctx, o)
-	if v.Untrusted != "" {
+	if v.Untrusted != "" && !already {
 		if source == "" || g.o.Quarantine == nil {
 			return "", errors.New("marked before_send result requires durable conversation quarantine")
 		}

@@ -1287,6 +1287,16 @@ func (g *Gateway) beforeSend(ctx context.Context, o messaging.Outgoing, target m
 	return g.beforeSendAs(ctx, o, target, o.Kind == messaging.KindNotice)
 }
 
+// taintSource adds what a before_send handler read to a conversation that was flagged before it
+// ran: an ordinary mark with its reason (sessions.Store.AddTaint), never a person-only one. A
+// conversation the store does not hold is left alone: the run that sends from it is marked.
+func (g *Gateway) taintSource(source, why string) error {
+	if source == "" || g.o.Taint == nil || g.o.Exists != nil && !g.o.Exists(source) {
+		return nil
+	}
+	return g.o.Taint(source, wire.Taint{Why: why, At: time.Now().UTC().Format(time.RFC3339)})
+}
+
 // beforeSendAs is beforeSend; notice marks the runtime's own message (its busy and error notes, a
 // job's failure or auto-pause notice): a handler that failed (fails closed) does not keep it
 // back, so a broken handler cannot silence the runtime's word that something went wrong. It is
@@ -1306,21 +1316,25 @@ func (g *Gateway) beforeSendAs(ctx context.Context, o messaging.Outgoing, target
 		source = messaging.SessionOf(ctx)
 	}
 	ctx = messaging.WithSession(ctx, source)
+	// A conversation flagged before its handlers run (its own mark, or the run's) keeps an ordinary
+	// flag that taint decay may clear: what a handler reads adds to it, and the handlers' answer,
+	// which echoes the run's mark even when none of them ran, never makes it a person-only one.
+	// Only a clean conversation whose handlers brought marked data in is quarantined.
+	already := messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(source)
 	if g.o.Untrusted != nil && g.o.Untrusted(source) {
 		ctx = messaging.WithUntrusted(ctx, messaging.UntrustedConversation)
 	}
-	ctx = messaging.WithQuarantine(ctx, func(string) error {
+	ctx = messaging.WithQuarantine(ctx, func(why string) error {
+		if already {
+			return g.taintSource(source, why)
+		}
 		if source == "" || g.o.Quarantine == nil {
 			return fmt.Errorf("durable before_send quarantine unavailable")
 		}
 		return g.o.Quarantine(source)
 	})
 	v := g.o.Handlers.BeforeSend(ctx, o)
-	if v.Untrusted != "" {
-		source := o.Session
-		if source == "" {
-			source = messaging.SessionOf(ctx)
-		}
+	if v.Untrusted != "" && !already {
 		if source == "" || g.o.Quarantine == nil {
 			return "", fmt.Errorf("marked before_send result requires durable conversation quarantine")
 		}

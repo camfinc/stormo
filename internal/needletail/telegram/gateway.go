@@ -72,6 +72,10 @@ type Options struct {
 	Root       func(session string) (string, bool)
 	Quarantine func(session string) error
 	Untrusted  func(session string) bool
+	// Taint adds an ordinary mark with its reason to a conversation the store holds
+	// (sessions.Store.AddTaint): what a before_send handler reads in a conversation that was
+	// already flagged. nil: nothing is added (the conversation is flagged already).
+	Taint func(session string, t wire.Taint) error
 	// Chats are the conversations the agent has on Telegram (their session ids): send_message's
 	// targets.
 	Chats func() []string

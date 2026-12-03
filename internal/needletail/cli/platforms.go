@@ -224,6 +224,12 @@ func startTelegram(rt *runtime, srv *api.Server) *telegram.Gateway {
 			// what the gateway marks it for (a marked post, a handler's result) is not among its rows
 			return store.MarkOutside(session)
 		},
+		Taint: func(session string, t wire.Taint) error {
+			if _, ok := store.Root(session); !ok {
+				return nil
+			}
+			return store.AddTaint(session, t)
+		},
 		Chats:        func() []string { return telegramChats(rt) },
 		AllowedUsers: envList("TELEGRAM_ALLOWED_USERS"),
 		AllowAll:     strings.EqualFold(os.Getenv("TELEGRAM_ALLOW_ALL_USERS"), "true"),
