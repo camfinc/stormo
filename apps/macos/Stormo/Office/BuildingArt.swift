@@ -5,7 +5,9 @@ import StormoKit
 /// Everything that does not move, drawn once per floor plan: walls, floors, furniture, desks.
 /// What changes (screens, chairs, lights, people) are nodes on top (OfficeScene).
 enum BuildingArt {
-    static let wallColor = "#2a3746", hall = "#161c23", ink = "#e8eef5", ink2 = "#a9b6c4", ink3 = "#6b7b8c", line = "#243241"
+    static let wallColor = OfficeTheme.wallCap
+    static let ink = OfficeTheme.ink, ink2 = OfficeTheme.ink2, ink3 = OfficeTheme.ink3, line = OfficeTheme.line
+
 
     struct Input {
         var plan: FloorPlan
@@ -26,127 +28,167 @@ enum BuildingArt {
         for office in plan.offices { room(ctx, office, input.look) }
         serverRoom(ctx, plan, groupName: input.look.shortName(input.groupName))
         lobby(ctx, plan)
+        for z in plan.zones {
+            FurnitureArt.zone(ctx, z, hue: input.look.hue(unit: z.unit), floor: input.look.floor(unit: z.unit))
+        }
         for ws in plan.workstations {
-            workstation(ctx, ws, agent: ws.agent.flatMap { input.agents[$0] }, look: input.look)
+            FurnitureArt.workstation(ctx, ws, agent: ws.agent.flatMap { input.agents[$0] }, look: input.look)
         }
     }
 
-    // MARK: Hallways
+    /// Enumerate material courses in local coordinates so a room can move without changing its finish.
+    private static func tiles(_ r: CGRect, width: CGFloat, height: CGFloat,
+                              _ paint: (CGRect, Int, Int) -> Void) {
+        for row in 0..<Int(ceil(r.height / height)) {
+            for col in 0..<Int(ceil(r.width / width)) {
+                paint(CGRect(x: r.minX + CGFloat(col) * width, y: r.minY + CGFloat(row) * height,
+                             width: width, height: height), row, col)
+            }
+        }
+    }
+
+    private static func bevel(_ ctx: CGContext, _ r: CGRect) {
+        Art.fill(ctx, CGRect(x: r.minX, y: r.minY, width: r.width, height: 1), Art.color(OfficeTheme.wallBevel))
+        Art.fill(ctx, CGRect(x: r.minX, y: r.minY, width: 1, height: r.height), Art.color(OfficeTheme.wallBevel))
+    }
 
     static func hallway(_ ctx: CGContext, _ r: CGRect) {
-        Art.fill(ctx, r, Art.color(hall))
-        let runner = r.insetBy(dx: 11, dy: 14)
+        Art.fill(ctx, r, Art.color(OfficeTheme.hallTrim))
+        let field = r.insetBy(dx: 4, dy: 2)
         ctx.saveGState()
-        ctx.clip(to: runner)
-        var y = runner.minY
-        var odd = false
-        while y < runner.maxY {
-            Art.fill(ctx, CGRect(x: runner.minX, y: y, width: runner.width, height: 10), Art.color(odd ? "#1b232d" : "#1f2833"))
-            y += 10
-            odd.toggle()
+        ctx.clip(to: field)
+        tiles(field, width: field.width / 2, height: 54) { tile, row, col in
+            let stone = (row + col).isMultiple(of: 3) ? OfficeTheme.hallTileAlt : OfficeTheme.hallFloor
+            Art.fill(ctx, tile.insetBy(dx: 0.4, dy: 0.4), Art.color(stone))
         }
         ctx.restoreGState()
-        Art.stroke(ctx, runner, Art.color("#2a3644"), width: 2, radius: 3)
-        let exit = CGRect(x: r.midX - 12, y: r.minY + 6, width: 24, height: 9)
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 10, color: Art.color("#22c55e", 0.55))
-        Art.fill(ctx, exit, Art.color("#16a34a"), radius: 2)
-        ctx.restoreGState()
+        bevel(ctx, r)
+        let plate = CGRect(x: r.midX - 14, y: r.minY + 6, width: 28, height: 10)
+        Art.vgradient(ctx, plate, Art.color("#484640"), Art.color("#2f3035"), radius: 1)
+        let exit = Art.attributed("EXIT", Art.font(6, mono: true), Art.nsColor(ink2), kern: 1)
+        Art.text(exit, at: CGPoint(x: plate.midX - exit.size().width / 2, y: plate.midY - exit.size().height / 2))
     }
-
-    // MARK: Offices
 
     static func floorMaterial(_ ctx: CGContext, _ r: CGRect, _ kind: String) {
         ctx.saveGState()
         ctx.clip(to: r)
         switch kind {
         case "wood":
-            Art.fill(ctx, r, Art.color("#2c241e"))
-            var x = r.minX + 37
-            while x < r.maxX {
-                Art.fill(ctx, CGRect(x: x, y: r.minY, width: 1, height: r.height), Art.color("#221c17"))
-                x += 38
-            }
-            // Board ends, staggered, so it reads as planks.
-            var col = 0
-            x = r.minX
-            while x < r.maxX {
-                var y = r.minY + CGFloat((col * 61) % 140)
+            Art.fill(ctx, r, Art.color("#332920"))
+            for col in 0..<Int(ceil(r.width / 34)) {
+                let x = r.minX + CGFloat(col) * 34
+                var y = r.minY - CGFloat((col * 61) % 147)
+                var seed = UInt32(truncatingIfNeeded: col * 7919)
                 while y < r.maxY {
-                    Art.fill(ctx, CGRect(x: x, y: y, width: 37, height: 1), Art.color("#241d18"))
-                    y += 140
+                    let plank = CGRect(x: x, y: y, width: 34, height: 147)
+                    Art.fill(ctx, plank, Art.mix("#30261f", "#59422d", Art.hashUnit(seed)))
+                    Art.stroke(ctx, plank, Art.color("#1c140e", 0.45), width: 0.8)
+                    for i in 1...4 {
+                        let offset = Art.hashUnit(seed &+ UInt32(i)) * 30 + 2
+                        let start = y + Art.hashUnit(seed &+ UInt32(i + 4)) * 85 + 2
+                        Art.line(ctx, CGPoint(x: x + offset, y: start), CGPoint(x: x + offset + 0.6, y: start + 54),
+                                 Art.color("#e8bf8c", 0.07), width: 0.65)
+                    }
+                    y += plank.height
+                    seed &+= 31
                 }
-                x += 38
-                col += 1
             }
         case "carpet":
-            let tile: CGFloat = 28
-            var y = r.minY, row = 0
-            while y < r.maxY {
-                var x = r.minX, col = 0
-                while x < r.maxX {
-                    Art.fill(ctx, CGRect(x: x, y: y, width: tile, height: tile), Art.color((row + col) % 2 == 0 ? "#18202b" : "#1b2431"))
-                    x += tile
-                    col += 1
-                }
-                y += tile
-                row += 1
+            Art.fill(ctx, r, Art.color("#181c26"))
+            let rug = r.insetBy(dx: 28, dy: 32)
+            Art.fill(ctx, rug, Art.color("#202430"), radius: 5)
+            Art.stroke(ctx, rug.insetBy(dx: 3, dy: 3), Art.color("#ac9c90", 0.16), width: 1, radius: 3)
+            for x in stride(from: r.minX, to: r.maxX, by: 4) {
+                Art.line(ctx, CGPoint(x: x, y: r.minY), CGPoint(x: x, y: r.maxY),
+                         Art.color("#b5a7a4", 0.055), width: 0.7)
+            }
+            for y in stride(from: r.minY, to: r.maxY, by: 3) {
+                Art.line(ctx, CGPoint(x: r.minX, y: y), CGPoint(x: r.maxX, y: y),
+                         Art.color("#000000", 0.14), width: 0.8, dash: [2, 2])
             }
         case "concrete":
-            let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [Art.color("#2a2d31"), Art.color("#1d2024")] as CFArray, locations: [0, 1])!
-            ctx.drawRadialGradient(g, startCenter: CGPoint(x: r.minX + r.width * 0.3, y: r.minY + r.height * 0.2), startRadius: 0,
-                                   endCenter: CGPoint(x: r.minX + r.width * 0.3, y: r.minY + r.height * 0.2), endRadius: max(r.width, r.height), options: [.drawsAfterEndLocation])
-            var y = r.minY + 4
-            while y < r.maxY {
-                var x = r.minX + 4
-                while x < r.maxX {
-                    Art.circle(ctx, CGPoint(x: x, y: y), 0.8, Art.color("#ffffff", 0.04))
-                    x += 9
-                }
-                y += 9
+            Art.vgradient(ctx, r, Art.color("#242428"), Art.color("#1a1b1f"))
+            tiles(r, width: 90, height: 90) { tile, row, col in
+                let t = Art.hashUnit(UInt32(truncatingIfNeeded: row * 193 + col))
+                ctx.saveGState()
+                ctx.translateBy(x: tile.midX + (t - 0.5) * 58, y: tile.midY)
+                ctx.rotate(by: (t - 0.5) * 1.4)
+                ctx.scaleBy(x: 1.4, y: 0.65)
+                Art.glow(ctx, center: .zero, radius: 34 + t * 38, Art.color("#ded3c6", 0.03))
+                ctx.restoreGState()
+                Art.stroke(ctx, tile, Art.color("#090a0d", 0.22), width: 0.8)
             }
         case "library":
-            Art.fill(ctx, r, Art.color("#14211c"))
-            ctx.setStrokeColor(Art.color("#172620"))
-            ctx.setLineWidth(6 / sqrt(2) * 1.4)
-            var d = -r.height
-            while d < r.width + r.height {
-                ctx.move(to: CGPoint(x: r.minX + d, y: r.maxY))
-                ctx.addLine(to: CGPoint(x: r.minX + d + r.height, y: r.minY))
-                d += 12 * sqrt(2)
+            Art.fill(ctx, r, Art.color("#23241e"))
+            tiles(r, width: 36, height: 36) { tile, row, col in
+                for i in 0..<4 {
+                    let strip = (row + col).isMultiple(of: 2)
+                        ? CGRect(x: tile.minX + CGFloat(i * 9), y: tile.minY, width: 9, height: 36)
+                        : CGRect(x: tile.minX, y: tile.minY + CGFloat(i * 9), width: 36, height: 9)
+                    let t = Art.hashUnit(UInt32(truncatingIfNeeded: row * 199 + col * 17 + i))
+                    Art.fill(ctx, strip.insetBy(dx: 0.35, dy: 0.35), Art.mix("#33352d", "#4b3b30", t))
+                    Art.innerShadowLeft(ctx, strip, width: 2, alpha: 0.12)
+                }
             }
-            ctx.strokePath()
         default:
-            Art.fill(ctx, r, Art.color("#171d24"))
+            Art.fill(ctx, r, Art.color("#202027"))
         }
-        // Warm ceiling-light pools.
-        for (fx, fy, a) in [(0.28, 0.38, 0.07), (0.72, 0.38, 0.07), (0.28, 0.78, 0.055), (0.72, 0.78, 0.055)] {
-            Art.glow(ctx, center: CGPoint(x: r.minX + r.width * fx, y: r.minY + r.height * fy), radius: 0.26 * max(r.width, r.height), Art.color("#fff3dc", a))
+        for fx in [0.26, 0.74] {
+            Art.glow(ctx, center: CGPoint(x: r.minX + r.width * fx, y: r.midY),
+                     radius: min(r.height, r.width) * 0.47, Art.color("#ffdfae", 0.075))
         }
+        ctx.restoreGState()
+    }
+
+    private static func northWall(_ ctx: CGContext, _ r: CGRect, hue: String) {
+        let (face, floor) = r.divided(atDistance: FloorPlan.wallFaceHeight, from: .minYEdge)
+        Art.vgradient(ctx, face, Art.mix(OfficeTheme.wallFaceTop, hue, 0.08), Art.mix(OfficeTheme.wallFaceBottom, hue, 0.06))
+        Art.fill(ctx, CGRect(x: face.minX, y: face.minY + 1, width: face.width, height: 1.5), Art.color(hue, 0.35))
+        Art.fill(ctx, CGRect(x: face.minX, y: face.maxY - 3, width: face.width, height: 3), Art.color(OfficeTheme.baseboard))
+        Art.innerShadowTop(ctx, floor, height: 18, alpha: 0.34)
+        Art.innerShadowLeft(ctx, floor, width: 14, alpha: 0.22)
+        bevel(ctx, r)
+    }
+
+    private static func plaque(_ ctx: CGContext, _ r: CGRect, name: String, hue: String, available: CGFloat) {
+        let x = r.minX + 16, y = r.minY + FloorPlan.wallFaceHeight / 2
+        Art.fill(ctx, CGRect(x: x, y: y - 6, width: 3, height: 12), Art.color(hue))
+        let text = Art.attributed(name.uppercased(), Art.font(11, weight: .semibold, mono: true), Art.nsColor(ink), kern: 1.8)
+        let size = text.size()
+        let scale = min(1, available / max(1, size.width))
+        ctx.saveGState()
+        ctx.translateBy(x: x + 10, y: y - size.height * scale / 2)
+        ctx.scaleBy(x: scale, y: scale)
+        Art.text(text, at: .zero)
         ctx.restoreGState()
     }
 
     static func room(_ ctx: CGContext, _ o: FloorPlan.Office, _ look: OfficeLook) {
         floorMaterial(ctx, o.rect, o.floor)
+        northWall(ctx, o.rect, hue: o.hue)
         for w in o.windows { window(ctx, w) }
         door(ctx, o.door, opensInto: o.side == .left ? .left : .right)
-        sign(ctx, at: CGPoint(x: o.rect.minX + 16, y: o.rect.minY + 12), name: look.shortName(o.unit.name), desc: o.unit.description ?? "",
-             hue: o.hue, maxWidth: o.rect.width - 170)
-        wallArt(ctx, o.wall, topRight: CGPoint(x: o.rect.maxX - 44, y: o.rect.minY + 8))
-        plant(ctx, CGRect(x: o.rect.maxX - 38, y: o.rect.minY + 8, width: 30, height: 30))
+        plaque(ctx, o.rect, name: look.shortName(o.unit.name), hue: o.hue, available: o.rect.width - 188)
+        FurnitureArt.wallArt(ctx, o.wall, wallRect: CGRect(x: o.rect.maxX - 154, y: o.rect.minY + 3, width: 112, height: 21), hue: o.hue)
+        FurnitureArt.plant(ctx, CGRect(x: o.rect.maxX - 38, y: o.rect.minY + FloorPlan.wallFaceHeight + 6, width: 28, height: 28),
+                           variant: Int(OfficeLook.hash(o.unit.id)))
     }
 
     static func window(_ ctx: CGContext, _ r: CGRect) {
         let vertical = r.height > r.width
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 18, color: Art.color("#7dd3fc", 0.2))
-        var p: CGFloat = 0
-        let length = vertical ? r.height : r.width
-        while p < length {
-            let seg = min(52, length - p)
-            let pane = vertical ? CGRect(x: r.minX, y: r.minY + p, width: r.width, height: seg) : CGRect(x: r.minX + p, y: r.minY, width: seg, height: r.height)
-            Art.fill(ctx, pane, Art.color("#a5e3ff", 0.4))
-            p += 56
+        ctx.setShadow(offset: .zero, blur: 5, color: Art.color(OfficeTheme.glassTint, 0.12))
+        Art.fill(ctx, r, Art.color(OfficeTheme.glassMullion))
+        ctx.restoreGState()
+        let frame = r.insetBy(dx: 1.25, dy: 1.25)
+        ctx.saveGState()
+        ctx.clip(to: frame)
+        tiles(frame, width: vertical ? frame.width : 55, height: vertical ? 55 : frame.height) { tile, _, _ in
+            let pane = tile.insetBy(dx: vertical ? 0 : 1, dy: vertical ? 1 : 0)
+            Art.fill(ctx, pane, Art.color(OfficeTheme.glassTint, 0.38))
+            Art.stroke(ctx, pane, Art.color("#ebece5", 0.21), width: 0.7)
+            Art.line(ctx, CGPoint(x: pane.midX - 3, y: pane.midY + 4), CGPoint(x: pane.midX + 3, y: pane.midY - 4),
+                     Art.color("#daedea", 0.36), width: 0.8)
         }
         ctx.restoreGState()
     }
@@ -155,8 +197,13 @@ enum BuildingArt {
 
     /// An opening in the wall with the leaf swung into the room and its arc on the floor.
     static func door(_ ctx: CGContext, _ r: CGRect, opensInto: DoorSwing) {
-        Art.fill(ctx, r, Art.color(hall))
-        let leaf = Art.color("#8193a7"), arc = Art.color("#8193a7", 0.33)
+        Art.fill(ctx, r, Art.color("#24252d"))
+        let jamb = Art.color("#57514b")
+        let horizontal = r.width > r.height
+        for edge in horizontal ? [CGRectEdge.minXEdge, .maxXEdge] : [.minYEdge, .maxYEdge] {
+            Art.fill(ctx, r.divided(atDistance: 2, from: edge).slice, jamb)
+        }
+        let leaf = Art.color("#786653"), arc = Art.color(ink2, 0.14)
         ctx.saveGState()
         ctx.setLineDash(phase: 0, lengths: [3, 3])
         ctx.setStrokeColor(arc)
@@ -183,20 +230,13 @@ enum BuildingArt {
         }
     }
 
-    static func sign(_ ctx: CGContext, at p: CGPoint, name: String, desc: String, hue: String, maxWidth: CGFloat) {
-        let label = Art.attributed(name.uppercased(), Art.font(11.5, weight: .semibold, mono: true), Art.nsColor(hue), kern: 1.8)
-        let size = label.size()
-        let pill = CGRect(x: p.x, y: p.y, width: size.width + 16, height: size.height + 6)
-        Art.fill(ctx, pill, Art.mix("#0b1117", hue, 0.14), radius: 4)
-        Art.stroke(ctx, pill, Art.color(hue, 0.3), width: 1, radius: 4)
-        Art.text(label, at: CGPoint(x: p.x + 8, y: p.y + 3))
-        if !desc.isEmpty {
-            let d = Art.attributed(desc, Art.font(12, weight: .regular), Art.nsColor(ink3))
-            Art.text(d, at: CGPoint(x: pill.maxX + 10, y: p.y + 4), maxWidth: max(0, maxWidth - pill.width - 10))
-        }
-    }
-
     static func wallArt(_ ctx: CGContext, _ kind: String, topRight: CGPoint) {
+        // Fit the legacy furniture adapter inside the wall until its replacement is available.
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.translateBy(x: topRight.x, y: topRight.y)
+        ctx.scaleBy(x: 0.8, y: 0.5)
+        ctx.translateBy(x: -topRight.x, y: -topRight.y)
         switch kind {
         case "map":
             let r = CGRect(x: topRight.x - 92, y: topRight.y, width: 92, height: 30)
@@ -255,67 +295,59 @@ enum BuildingArt {
 
     static func serverRoom(_ ctx: CGContext, _ plan: FloorPlan, groupName: String) {
         let r = plan.server
-        Art.fill(ctx, r, Art.color("#1a2530"))
+        let teal = "#2dd4bf", indigo = "#818cf8"
         ctx.saveGState()
         ctx.clip(to: r)
-        // Raised floor: 30-point tiles with dotted vents.
-        var x = r.minX
-        while x < r.maxX {
-            Art.fill(ctx, CGRect(x: x, y: r.minY, width: 1, height: r.height), Art.color("#0b1117", 0.5))
-            x += 30
+        Art.fill(ctx, r, Art.color("#121518"))
+        tiles(r, width: 30, height: 30) { tile, row, col in
+            let t = Art.hashUnit(UInt32(truncatingIfNeeded: row * 173 + col))
+            Art.fill(ctx, tile.insetBy(dx: 0.6, dy: 0.6), Art.mix("#202328", "#292b30", t))
+            Art.fill(ctx, CGRect(x: tile.minX + 1, y: tile.minY + 1, width: 28, height: 0.6), Art.color(ink2, 0.12))
         }
-        var y = r.minY
-        while y < r.maxY {
-            Art.fill(ctx, CGRect(x: r.minX, y: y, width: r.width, height: 1), Art.color("#0b1117", 0.5))
-            y += 30
+        let row = plan.racks.reduce(CGRect.null) { $0.union($1.rect) }
+        let fiber = CGRect(x: row.minX - 6, y: row.maxY + 2, width: row.width + 12, height: 1.5)
+        Art.hgradient(ctx, fiber, Art.color(teal, 0.38), Art.color(indigo, 0.38))
+        for (x, tint) in [(row.midX - row.width / 4, teal), (row.midX + row.width / 4, indigo)] {
+            Art.glow(ctx, center: CGPoint(x: x, y: row.maxY), radius: 85, Art.color(tint, 0.13))
         }
-        y = r.minY + 5
-        while y < r.maxY {
-            x = r.minX + 5
-            while x < r.maxX {
-                Art.circle(ctx, CGPoint(x: x, y: y), 0.7, Art.color("#ffffff", 0.05))
-                x += 10
-            }
-            y += 10
-        }
-        Art.glow(ctx, center: CGPoint(x: r.midX, y: r.midY), radius: r.width * 0.6, Art.color("#67e8f9", 0.08))
         ctx.restoreGState()
-        // Glass walls to the hallways.
-        for gx in [r.minX - 6, r.maxX] {
-            ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: 14, color: Art.color("#67e8f9", 0.27))
-            var p: CGFloat = 0
-            while p < r.height {
-                Art.fill(ctx, CGRect(x: gx, y: r.minY + p, width: 6, height: min(60, r.height - p)), Art.color("#8be9ff", 0.4))
-                p += 63
-            }
-            ctx.restoreGState()
+        northWall(ctx, r, hue: teal)
+        plaque(ctx, r, name: groupName.isEmpty ? "Server room" : "Server room · " + groupName, hue: teal, available: r.width - 42)
+        for x in [r.minX - 6, r.maxX] {
+            window(ctx, CGRect(x: x, y: r.minY, width: 6, height: r.height))
         }
         door(ctx, plan.serverDoor, opensInto: .up)
-        Art.fill(ctx, CGRect(x: plan.serverDoor.minX + 66, y: plan.serverDoor.minY - 12, width: 6, height: 9), Art.color("#0b1117"), radius: 1)
-        Art.fill(ctx, CGRect(x: plan.serverDoor.minX + 66, y: plan.serverDoor.minY - 6, width: 6, height: 3), Art.color("#22c55e"))
-        // Cable tray.
         let tray = CGRect(x: r.minX + r.width * 0.12, y: r.minY + 46, width: r.width * 0.76, height: 7)
-        Art.line(ctx, CGPoint(x: tray.minX, y: tray.midY), CGPoint(x: tray.maxX, y: tray.midY), Art.color("#facc15", 0.19), width: 7, dash: [6, 4])
-        Art.stroke(ctx, tray, Art.color("#facc15", 0.25), width: 1, radius: 2)
-        sign(ctx, at: CGPoint(x: r.minX + 16, y: r.minY + 12), name: "Server room", desc: "\(groupName) · authorised staff only", hue: "#67e8f9", maxWidth: r.width - 32)
+        Art.vgradient(ctx, tray, Art.color("#656568"), Art.color("#323438"), radius: 1)
+        Art.line(ctx, CGPoint(x: tray.minX + 2, y: tray.midY), CGPoint(x: tray.maxX - 2, y: tray.midY),
+                 Art.color("#1b1d22"), width: 3, dash: [7, 2])
         for rack in plan.racks { rackFrame(ctx, rack) }
-        // Cooling unit (its fan turns: a node) and an extinguisher.
         let crac = OfficeGeometry.crac(plan)
-        Art.shadowed(ctx, blur: 14, offset: CGSize(width: 0, height: 6)) {
-            Art.vgradient(ctx, crac, Art.color("#cbd5e1"), Art.color("#94a3b8"), radius: 4)
+        Art.box25D(ctx, crac, top: Art.color("#7c8080"), front: Art.color("#44484b"), edgeHeight: 6, radius: 3)
+        for i in 0..<4 {
+            let y = crac.maxY - 11 - CGFloat(i * 2)
+            Art.line(ctx, CGPoint(x: crac.minX + 4, y: y), CGPoint(x: crac.maxX - 4, y: y), Art.color("#303439"), width: 1)
         }
-        Art.fill(ctx, CGRect(x: r.minX + 12, y: r.maxY - 30, width: 9, height: 16), Art.color("#dc2626"), radius: 3)
+        let bottle = CGRect(x: r.minX + 12, y: r.maxY - 30, width: 8, height: 14)
+        Art.fill(ctx, bottle.offsetBy(dx: 1, dy: -3).insetBy(dx: 2, dy: 0), Art.color(ink3), radius: 1)
+        Art.hgradient(ctx, bottle, Art.color("#9c4d42"), Art.color("#552a28"), radius: 3)
+        Art.circle(ctx, plan.dock, 16, Art.color("#171c20"))
+        Art.circle(ctx, plan.dock, 14, Art.color(teal, 0.36))
+        Art.circle(ctx, plan.dock, 12.5, Art.color("#202528"))
     }
 
     static func rackFrame(_ ctx: CGContext, _ rack: FloorPlan.Rack) {
         let r = rack.rect
-        Art.shadowed(ctx, blur: 24, offset: CGSize(width: 0, height: 10), alpha: 0.8) {
-            Art.vgradient(ctx, r, Art.color("#1f2b38"), Art.color("#121a23"), radius: 6)
+        let cabinet = r.union(CGRect(x: r.minX, y: r.minY - 5, width: r.width, height: 5))
+        Art.box25D(ctx, cabinet, top: Art.color("#22252a"), front: Art.color("#353942"),
+                   edgeHeight: r.height - 1, radius: 3)
+        Art.fill(ctx, r.insetBy(dx: 3, dy: 4), Art.color("#191c22"), radius: 2)
+        if rack.kind == .core {
+            let spiral = CGRect(x: r.midX - 6, y: OfficeGeometry.rackLabelY(rack) - 10, width: 12, height: 10)
+            OfficeTheme.drawStormoSpiral(ctx, in: spiral, alpha: 0.48)
         }
-        Art.stroke(ctx, r.insetBy(dx: -2, dy: -2), Art.color("#3b4b5c"), width: 2, radius: 7)
         for u in OfficeGeometry.rackUnits(rack) {
-            Art.fill(ctx, u, Art.color("#0b1117"), radius: 2)
+            Art.fill(ctx, u, Art.color("#090b10"), radius: 2)
             Art.fill(ctx, CGRect(x: u.minX + (rack.kind == .core ? 38 : 22), y: u.midY - 1, width: u.width - (rack.kind == .core ? 44 : 26), height: 2), Art.color("#233140"), radius: 1)
         }
         let label: String
@@ -334,86 +366,50 @@ enum BuildingArt {
 
     static func lobby(_ ctx: CGContext, _ plan: FloorPlan) {
         let r = plan.lobby
-        Art.fill(ctx, r, Art.color("#21262c"))
+        Art.fill(ctx, r, Art.color("#222126"))
         ctx.saveGState()
         ctx.clip(to: r)
-        var y = r.minY
-        var row = 0
-        while y < r.maxY {
-            var x = r.minX + (row % 2 == 0 ? 0 : 3.5)
-            while x < r.maxX {
-                Art.circle(ctx, CGPoint(x: x, y: y), 0.9, Art.color("#ffffff", 0.035))
-                x += 7
-            }
-            y += 11
-            row += 1
+        tiles(r, width: 10, height: 10) { tile, row, col in
+            let seed = UInt32(truncatingIfNeeded: (row * 193 + col) * 5)
+            let x = tile.minX + Art.hashUnit(seed) * 10
+            let y = tile.minY + Art.hashUnit(seed &+ 1) * 10
+            let w = 0.6 + Art.hashUnit(seed &+ 2) * 1.9
+            ctx.setFillColor(Art.color((row + col).isMultiple(of: 3) ? "#c2a184" : "#b9b9b5", 0.15))
+            ctx.move(to: CGPoint(x: x, y: y))
+            ctx.addLine(to: CGPoint(x: x + w, y: y - 0.7))
+            ctx.addLine(to: CGPoint(x: x + 0.5, y: y + 1.3))
+            ctx.fillPath()
         }
-        Art.glow(ctx, center: CGPoint(x: r.midX, y: r.midY), radius: r.width * 0.55, Art.color("#fff3dc", 0.05))
+        Art.glow(ctx, center: CGPoint(x: r.midX, y: r.midY), radius: r.width * 0.53, Art.color("#ffddb0", 0.07))
         ctx.restoreGState()
-        sign(ctx, at: CGPoint(x: r.minX + 16, y: r.minY + 12), name: "Lobby · kitchen", desc: "", hue: "#34d399", maxWidth: r.width)
+        northWall(ctx, r, hue: "#b29976")
+        plaque(ctx, r, name: "Lobby · kitchen", hue: "#b29976", available: r.width - 42)
         for (side, d) in plan.lobbyDoors { door(ctx, d, opensInto: side == .left ? .right : .left) }
-        for c in plan.clocks {
-            Art.shadowed(ctx, blur: 10, offset: CGSize(width: 0, height: 4)) {
-                Art.vgradient(ctx, c, Art.color("#0a0d12"), Art.color("#05070a"), radius: 4)
-            }
-            Art.stroke(ctx, c.insetBy(dx: -2, dy: -2), Art.color("#3a4b5e"), width: 2, radius: 5)
+        if let first = plan.clocks.first, let last = plan.clocks.last {
+            Art.fill(ctx, first.union(last).insetBy(dx: -3, dy: -2), Art.color(OfficeTheme.wallBevel), radius: 3)
         }
-        // Kitchen.
-        Art.shadowed(ctx) {
-            Art.vgradient(ctx, plan.fridge, Art.color("#e2e8f0"), Art.color("#cbd5e1"), radius: 3)
-            Art.vgradient(ctx, plan.counter, Art.color("#5b6573"), Art.color("#48515d"), radius: 3)
+        for clock in plan.clocks {
+            Art.fill(ctx, clock, Art.color(OfficeTheme.pillBg), radius: 2)
         }
-        Art.fill(ctx, CGRect(x: plan.fridge.maxX - 3, y: plan.fridge.minY, width: 3, height: plan.fridge.height), Art.color("#94a3b8"))
-        Art.fill(ctx, plan.sink, Art.color("#cbd5e1"), radius: 4)
-        Art.fill(ctx, plan.sink.insetBy(dx: 2, dy: 2), Art.color("#94a3b8"), radius: 3)
-        Art.fill(ctx, plan.espresso, Art.color("#111827"), radius: 3)
-        Art.circle(ctx, CGPoint(x: plan.fruit.midX, y: plan.fruit.midY), 7.5, Art.color("#e5e7eb"))
-        Art.circle(ctx, CGPoint(x: plan.fruit.minX + 5, y: plan.fruit.minY + 6), 3, Art.color("#ef4444"))
-        Art.circle(ctx, CGPoint(x: plan.fruit.minX + 10, y: plan.fruit.minY + 8), 3, Art.color("#facc15"))
-        Art.circle(ctx, CGPoint(x: plan.fruit.minX + 7, y: plan.fruit.minY + 10.5), 3, Art.color("#84cc16"))
-        let cc = CGPoint(x: plan.cooler.midX, y: plan.cooler.midY)
-        Art.circle(ctx, cc, 9, Art.color("#e2e8f0"))
-        Art.circle(ctx, cc, 8, Art.color("#38bdf8"))
-        Art.circle(ctx, cc, 5, Art.color("#bae6fd"))
-        // Seating.
-        for t in plan.cafeTables {
-            for (dx, dy) in [(-12.0, 9.0), (30.0, 9.0), (9.0, 31.0)] {
-                let chair = CGRect(x: t.minX + dx, y: t.minY + dy, width: 12, height: 12)
-                ctx.setFillColor(Art.color("#1b242e"))
-                ctx.fillEllipse(in: chair)
-                ctx.setStrokeColor(Art.color("#26313d"))
-                ctx.setLineWidth(2)
-                ctx.strokeEllipse(in: chair.insetBy(dx: 1, dy: 1))
-            }
-            Art.shadowed(ctx, blur: 12, offset: CGSize(width: 0, height: 6)) {
-                ctx.setFillColor(Art.color("#3a4a5b"))
-                ctx.fillEllipse(in: t)
-            }
+        OfficeTheme.drawStormoSpiral(ctx, in: CGRect(x: r.midX - 17, y: r.maxY - 62, width: 34, height: 34), alpha: 0.16)
+        FurnitureArt.lobbyKitchen(ctx, plan)
+        FurnitureArt.lobbyLounge(ctx, plan)
+        let entry = plan.entrance
+        Art.vgradient(ctx, entry, Art.color("#514c44"), Art.color("#2d2e31"))
+        for direction: CGFloat in [-1, 1] {
+            let hinge = CGPoint(x: entry.midX + direction * (entry.width / 2 - 2), y: entry.minY)
+            let tip = CGPoint(x: hinge.x - direction * 13, y: hinge.y - 36)
+            Art.line(ctx, hinge, tip, Art.color(OfficeTheme.glassMullion), width: 5)
+            Art.line(ctx, hinge, tip, Art.color(OfficeTheme.glassTint, 0.38), width: 2.5)
+            Art.circle(ctx, hinge, 2.5, Art.color("#a28a69"))
         }
-        Art.shadowed(ctx, blur: 14, offset: CGSize(width: 0, height: 6)) {
-            Art.fill(ctx, plan.sofa, Art.color("#2b3a4a"), radius: 9)
-        }
-        Art.fill(ctx, CGRect(x: plan.sofa.minX, y: plan.sofa.maxY - 9, width: plan.sofa.width, height: 9), Art.color("#223040"), radius: 6)
-        Art.shadowed(ctx, blur: 10) { Art.fill(ctx, plan.coffeeTable, Art.color("#4a3b2e"), radius: 5) }
-        Art.shadowed(ctx, blur: 10) { Art.vgradient(ctx, plan.reception, Art.color("#5b6b7c"), Art.color("#3a4a5b"), radius: 6) }
-        // The main entrance: double doors in the outer wall.
-        Art.fill(ctx, plan.entrance, Art.color("#21262c"))
-        for (hinge, start, end, cw) in [(CGPoint(x: plan.entrance.minX + 2, y: plan.entrance.minY), CGFloat.pi / 2, CGFloat.pi * 1.5, true),
-                                        (CGPoint(x: plan.entrance.maxX - 2, y: plan.entrance.minY), CGFloat.pi / 2, -CGFloat.pi / 2, false)] {
-            ctx.saveGState()
-            ctx.setLineDash(phase: 0, lengths: [3, 3])
-            ctx.setStrokeColor(Art.color("#8193a7", 0.33))
-            ctx.setLineWidth(1)
-            ctx.addArc(center: hinge, radius: 40, startAngle: start + .pi, endAngle: end + .pi, clockwise: cw)
-            ctx.strokePath()
-            ctx.restoreGState()
-            Art.line(ctx, hinge, CGPoint(x: hinge.x, y: hinge.y - 40), Art.color("#8193a7"), width: 3)
-        }
-        let mat = Art.attributed("WELCOME", Art.font(7, weight: .bold, mono: true), Art.nsColor(ink3), kern: 1.2)
-        let ms = mat.size()
-        Art.text(mat, at: CGPoint(x: plan.entrance.midX - ms.width / 2, y: plan.entrance.minY - ms.height - 4))
-        plant(ctx, CGRect(x: r.maxX - 40, y: r.maxY - 48, width: 30, height: 30))
-        plant(ctx, CGRect(x: r.minX + 10, y: r.maxY - 48, width: 30, height: 30))
+        let mat = CGRect(x: entry.midX - 31, y: entry.minY - 17, width: 62, height: 15)
+        Art.fill(ctx, mat, Art.color("#28272a"), radius: 1)
+        Art.stroke(ctx, mat, Art.color("#766551"), width: 0.8, radius: 1)
+        let welcome = Art.attributed("WELCOME", Art.font(7, mono: true), Art.nsColor(ink2), kern: 1.2)
+        Art.text(welcome, at: CGPoint(x: mat.midX - welcome.size().width / 2, y: mat.midY - welcome.size().height / 2))
+        FurnitureArt.plant(ctx, CGRect(x: r.minX + 10, y: r.maxY - 48, width: 30, height: 30), variant: 0)
+        FurnitureArt.plant(ctx, CGRect(x: r.maxX - 40, y: r.maxY - 48, width: 30, height: 30), variant: 1)
     }
 
     // MARK: Workstations
