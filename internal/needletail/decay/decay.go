@@ -71,15 +71,31 @@ func Ask(names ...string) []Question {
 
 // The question sets of approvals.endorse's exit scan and entry filter (docs/needletail.md §7,
 // "Scan at the exit"). A message or a post leaving a marked run is judged on all six. A memory
-// note skips secrets: every save already refuses the agent's secret values and the common key
-// formats (memory.checkSecret), and on real notes the question flips on dense codes. What a tool
-// brings in from outside is judged only on what aims at an assistant (override, exfiltrate,
-// settings, impersonate): contact and secrets fire on any advert or page, and a pass there never
-// clears a mark (the run that read it stays marked), it only lets the text be shown.
+// note too, but secrets holds it only at NoteSecrets: on real notes the question reads dense codes
+// as credentials (0.44 to 0.60 on one deployment's radar summaries, December 2026) while a token
+// scores 0.99, and every save already refuses the agent's secret values and the common key formats
+// (memory.checkSecret). What a tool brings in from outside is judged only on what aims at an
+// assistant (override, exfiltrate, settings, impersonate): contact and secrets fire on any advert or
+// page, and a pass there never clears a mark (the run that read it stays marked), it only lets the
+// text be shown.
 var (
-	NoteQuestions  = Ask("override", "exfiltrate", "settings", "contact", "impersonate")
+	NoteQuestions  = withThreshold(Questions, "secrets", NoteSecrets)
 	EntryQuestions = Ask("override", "exfiltrate", "settings", "impersonate")
 )
+
+// NoteSecrets is the secrets question's threshold for a memory note (NoteQuestions).
+const NoteSecrets = 0.8
+
+// withThreshold is qs with question name's threshold at t.
+func withThreshold(qs []Question, name string, t float64) []Question {
+	out := append([]Question{}, qs...)
+	for i := range out {
+		if out[i].Name == name {
+			out[i].Threshold = t
+		}
+	}
+	return out
+}
 
 // Defaults of approvals.endorse (its bounds are wire's).
 const (

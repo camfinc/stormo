@@ -40,7 +40,7 @@ type SaveOptions struct {
 	// archive only (never hot), and with its source (Src) as its provenance.
 	Untrusted bool
 	// Screened: the owner's screen passed the text (approvals.endorse.exit); kept with a marked
-	// record only, its hash set from the text saved.
+	// record only, and only when its Hash is the saved text's (ScreenHash of CleanText's).
 	Screened *Screened
 }
 
@@ -207,9 +207,9 @@ func (s *Store) Save(o SaveOptions) (SaveResult, error) {
 	r := st.create(kind, c, o.Src, now)
 	st.unbury(target, c)
 	r.Tags, r.Imp, r.Expires, r.Scope, r.Untrusted = tags, imp, exp, scope, o.Untrusted
-	if o.Untrusted && o.Screened != nil {
+	if o.Untrusted && o.Screened != nil && o.Screened.Hash == ScreenHash(c) {
+		// the pass binds only to the very text the screen judged (CleanText's)
 		sc := *o.Screened
-		sc.Hash = ScreenHash(c)
 		r.Screened = &sc
 	}
 	if o.Hot {

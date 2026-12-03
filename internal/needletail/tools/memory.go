@@ -459,10 +459,19 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 }
 
 // screenNote is the owner's screen's pass for a note a marked run saves (approvals.endorse.exit,
-// env.ScreenNote), or nil without one.
+// env.ScreenNote), or nil without one. The screen judges the text exactly as the save will store
+// it, and the pass carries that text's hash: the store keeps it only for the very same text.
 func screenNote(ctx context.Context, env *Env, text string) *memory.Screened {
 	if env == nil || env.ScreenNote == nil {
 		return nil
 	}
-	return env.ScreenNote(ctx, env.Session, text)
+	c, err := memory.CleanText(text)
+	if err != nil {
+		return nil // the save refuses it anyway
+	}
+	sc := env.ScreenNote(ctx, env.Session, c)
+	if sc != nil {
+		sc.Hash = memory.ScreenHash(c)
+	}
+	return sc
 }

@@ -700,6 +700,10 @@ func (s *Store) RemoveEntry(target, old, entry string) (Usage, error) {
 	return s.usage(target, texts(st.hot(target))), s.commit(st, target)
 }
 
+// CleanText is content as a save stores it (trimmed; refused when empty or holding the
+// delimiter): what an owner's screen must judge for its pass to bind to the record (Screened).
+func CleanText(content string) (string, error) { return clean(content) }
+
 func clean(content string) (string, error) {
 	c := trim(content)
 	if c == "" {

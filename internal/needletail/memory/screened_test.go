@@ -14,7 +14,14 @@ func TestScreenedRecords(t *testing.T) {
 	s := newStore(home)
 	pass := &Screened{By: "screen:decision.ask", At: "2026-12-03T10:00:00Z"}
 	text := "Radar 28 Nov: an airline resumes a route from 4 Jan 2027; inventory to confirm."
-	res, err := s.Save(SaveOptions{Text: text, Kind: KindEpisode, Src: "chat:swarm-bus-1", Untrusted: true, Screened: pass, Force: true})
+	// a pass for other text (the screen judged something else) is not kept
+	other := *pass
+	other.Hash = ScreenHash(text + " ")
+	if r, err := s.Save(SaveOptions{Text: "Another note: " + text, Kind: KindEpisode, Src: "chat:swarm-bus-1", Untrusted: true, Screened: &other, Force: true}); err != nil || r.Status != StatusCreated {
+		t.Fatalf("save = %+v, %v", r, err)
+	}
+	pass.Hash = ScreenHash(text)
+	res, err := s.Save(SaveOptions{Text: "  " + text + "\n", Kind: KindEpisode, Src: "chat:swarm-bus-1", Untrusted: true, Screened: pass, Force: true})
 	if err != nil || res.Status != StatusCreated {
 		t.Fatalf("save = %+v, %v", res, err)
 	}
@@ -40,8 +47,8 @@ func TestScreenedRecords(t *testing.T) {
 	if v.ID != res.ID || !v.Untrusted || !v.Screened {
 		t.Errorf("search view = %+v; want marked and screened", v)
 	}
-	if pending, err := s2.Unscreened(); err != nil || len(pending) != 0 {
-		t.Errorf("unscreened = %+v, %v; want none", pending, err)
+	if pending, err := s2.Unscreened(); err != nil || len(pending) != 1 || !strings.HasPrefix(pending[0].Text, "Another note") {
+		t.Errorf("unscreened = %+v, %v; want only the note whose pass was for other text", pending, err)
 	}
 	if got, _ := s2.Recall(Audience{}, "airline route January", nil, 0, 0); strings.Contains(got, "resumes a route") {
 		t.Errorf("a screened marked record was recalled: %q", got)
@@ -51,9 +58,15 @@ func TestScreenedRecords(t *testing.T) {
 	if _, err := s2.Update(Audience{}, res.ID, Change{Text: ptr(text + " Updated.")}, false); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := s2.Unscreened()
-	if err != nil || len(pending) != 1 || pending[0].ID != res.ID {
-		t.Fatalf("unscreened after an edit = %+v, %v", pending, err)
+	all, err := s2.Unscreened()
+	var pending []Pending
+	for _, p := range all {
+		if p.ID == res.ID {
+			pending = append(pending, p)
+		}
+	}
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("unscreened after an edit = %+v, %v", all, err)
 	}
 	if ok, err := s2.Screen(res.ID, ScreenHash(text), *pass); err != nil || ok {
 		t.Errorf("a pass for the old text was kept: %v, %v", ok, err)
@@ -64,7 +77,7 @@ func TestScreenedRecords(t *testing.T) {
 	if ok, err := s2.Screen(clean.ID, ScreenHash("An unmarked note about cabins on deck nine."), *pass); err != nil || ok {
 		t.Errorf("an unmarked record took a screen pass: %v, %v", ok, err)
 	}
-	if pending, _ := s2.Unscreened(); len(pending) != 0 {
+	if pending, _ := s2.Unscreened(); len(pending) != 1 {
 		t.Errorf("still pending: %+v", pending)
 	}
 }
