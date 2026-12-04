@@ -39,6 +39,19 @@ final class PersonNode: SKNode {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// Squeeze the figure's own layering (limbs, shadow, ring) into `range` of z, so a floor that
+    /// sorts people by depth (Studio) can sort the whole figure, not just its root. Call once, after
+    /// init: the parts' z is set only there.
+    func compressLayers(into range: CGFloat) {
+        func walk(_ node: SKNode) {
+            for child in node.children {
+                child.zPosition *= range
+                walk(child)
+            }
+        }
+        walk(self)
+    }
+
     /// The ring under the feet while selected.
     func setSelected(_ on: Bool, color: NSColor) {
         ring.strokeColor = on ? color : .clear

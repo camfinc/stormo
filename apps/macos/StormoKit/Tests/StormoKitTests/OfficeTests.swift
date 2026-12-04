@@ -208,6 +208,48 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         #expect(abs(narrow.size.width / narrow.size.height - FloorPlan.aspectRange.lowerBound) < 0.01)
     }
 
+    @Test func lobbyWalksGoAroundTheSeating() throws {
+        let (fleet, look) = try demo()
+        for aspect in [nil, 1.2, 1.8] as [CGFloat?] {
+            let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: ["Lisbon"], fitting: aspect)
+            let seating = [plan.sofa, plan.coffeeTable] + plan.cafeTables
+            for a in fleet.agents {
+                for trip in ["coffee", "water"] {
+                    let spot = try #require(plan.spot(trip, for: a.id))
+                    let path = try #require(plan.path(for: a.id, to: spot))
+                    for (p, q) in zip(path, path.dropFirst()) {
+                        let leg = CGRect(x: min(p.x, q.x), y: min(p.y, q.y), width: abs(q.x - p.x), height: abs(q.y - p.y))
+                        #expect(!seating.contains { $0.intersects(leg) }, "\(a.id) \(trip) \(String(describing: aspect))")
+                        #expect(p.x == q.x || p.y == q.y)
+                    }
+                }
+                // A walk to the sofa still ends on it.
+                let sit = try #require(plan.spot("sofa", for: a.id))
+                #expect(plan.path(for: a.id, to: sit)?.last == sit.point)
+            }
+        }
+    }
+
+    @Test func styleShapesAndWallReserve() throws {
+        let (fleet, look) = try demo()
+        let shapes: ClosedRange<CGFloat> = 1.6...2.4
+        let squat = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, fitting: 1.2, shapes: shapes, wallReserve: 92)
+        #expect(abs(squat.size.width / squat.size.height - shapes.lowerBound) < 0.01)
+        #expect(squat.wallReserve == 92)
+        for ws in squat.workstations where ws.office != nil {
+            let room = try #require(squat.office(ws.office))
+            #expect(ws.rect.minY >= room.rect.minY + 92, "\(ws.id)")
+            #expect(room.rect.contains(ws.rect))
+        }
+        for zone in squat.zones where zone.id.hasSuffix("-upper") {
+            #expect(zone.rect.minY >= squat.office(zone.unit)!.rect.minY + 92)
+        }
+        try checkZoneGeometry(squat)
+        // The default keeps the old shape and wall.
+        let plain = FloorPlan(units: fleet.units, agents: fleet.agents, look: look)
+        #expect(plain.wallReserve == FloorPlan.wallFaceHeight)
+    }
+
     @Test func lobbyAgentsAndOddUnits() throws {
         let units = [FleetUnit(id: "group", name: "G"), FleetUnit(id: "a", name: "A"), FleetUnit(id: "b", name: "B"), FleetUnit(id: "c", name: "C")]
         let agents = [agent("core", unit: "group"), agent("x", unit: "a")] + (1...7).map { agent("c\($0)", unit: "c") }

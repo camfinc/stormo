@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import StormoKit
 
 /// Visual style for the live Office floor: Studio (#1 default), Blueprint (#3), or Classic (dark 2.5D).
 enum OfficeStyle: String, CaseIterable, Identifiable {
@@ -21,6 +22,21 @@ enum OfficeStyle: String, CaseIterable, Identifiable {
         case .blueprint: "ruler"
         case .classic: "moon.stars"
         }
+    }
+
+    /// The floor shapes this style lays out to; past them the view shows a margin. Studio and
+    /// Blueprint keep rooms near their concepts' wide proportions (about 1.6–1.8:1) instead of
+    /// stretching them into tall, empty slabs; Classic fills any window.
+    var shapes: ClosedRange<CGFloat> {
+        switch self {
+        case .studio, .blueprint: 1.6...2.4
+        case .classic: FloorPlan.aspectRange
+        }
+    }
+
+    /// How deep each office's back wall is: Studio draws it as a tall face in elevation.
+    var wallReserve: CGFloat {
+        self == .studio ? StudioArt.wallFaceHeight : FloorPlan.wallFaceHeight
     }
 
     private static let key = "office.style"

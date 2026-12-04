@@ -7,8 +7,9 @@ enum Art {
     /// Pixels per point in textures: sharp on a Retina display at up to 1.5× camera zoom.
     static let scale: CGFloat = 3
 
-    /// A texture of `size` points, drawn with y growing down.
-    static func texture(_ size: CGSize, _ draw: (CGContext) -> Void) -> SKTexture {
+    /// A texture of `size` points, drawn with y growing down. Soft, large layers (light washes)
+    /// pass a lower `scale`: they lose nothing and take a ninth of the memory at 1.
+    static func texture(_ size: CGSize, scale: CGFloat = Art.scale, _ draw: (CGContext) -> Void) -> SKTexture {
         let w = max(1, Int(ceil(size.width * scale))), h = max(1, Int(ceil(size.height * scale)))
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!

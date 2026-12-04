@@ -309,7 +309,8 @@ final class RobotNode: SKNode {
             body.size = CGSize(width: 34, height: 42)
             body.anchorPoint = CGPoint(x: 0.5, y: 7.0 / 42)
             note.position = CGPoint(x: 0, y: 38)
-            note.zPosition = 15
+            // In Studio the robot sorts at depth 4…12; the note stays under the tags (20).
+            note.zPosition = 7
         } else {
             body.size = CGSize(width: 30, height: 34)
             body.anchorPoint = CGPoint(x: 0.5, y: 10.0 / 34)
@@ -453,8 +454,8 @@ enum LabelArt: OfficeOverlayArt {
 
     /// Architectural frosted-slate surface with a fine inner highlight along the top.
     private static func panel(_ ctx: CGContext, _ rect: CGRect, alpha: CGFloat = 0.92, radius: CGFloat,
-                              border: CGColor = Art.color(OfficeTheme.wallBevel)) {
-        Art.fill(ctx, rect, Art.color(OfficeTheme.pillBg, alpha), radius: radius)
+                              border: CGColor = Art.color(OfficeTheme.wallBevel), fill: String = OfficeTheme.pillBg) {
+        Art.fill(ctx, rect, Art.color(fill, alpha), radius: radius)
         Art.stroke(ctx, rect, border, width: 1, radius: radius)
         ctx.saveGState()
         ctx.clip(to: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: radius + 1))
@@ -464,10 +465,13 @@ enum LabelArt: OfficeOverlayArt {
 
     /// The name tag under a person: portrait (or initials), name, what it is doing, ringed in its mode's colour.
     /// `stacked` puts the status under the name: narrower, so it can grow when the camera is far.
-    static func tag(name: String, status: String, ring: String, hue: String, avatar: NSImage?, stacked: Bool = false) -> SKTexture {
-        cached("tag|\(name)|\(status)|\(ring)|\(hue)|\(avatar.map { ObjectIdentifier($0).hashValue } ?? 0)|\(stacked)") {
-            let nameText = Art.attributed(name, Art.font(11, weight: .bold), Art.nsColor(OfficeTheme.ink))
-            let statusText = Art.attributed(status, Art.font(stacked ? 10 : 11, weight: .semibold), NSColor(cgColor: Art.mix(ring, OfficeTheme.ink, 0.42))!)
+    /// `light` is the warm paper plate for a sunlit floor (Studio) instead of the dark slate.
+    static func tag(name: String, status: String, ring: String, hue: String, avatar: NSImage?, stacked: Bool = false, light: Bool = false) -> SKTexture {
+        cached("tag|\(name)|\(status)|\(ring)|\(hue)|\(avatar.map { ObjectIdentifier($0).hashValue } ?? 0)|\(stacked)|\(light)") {
+            let ink = light ? "#2a211b" : OfficeTheme.ink
+            let plate = light ? "#fbf6ec" : OfficeTheme.pillBg
+            let nameText = Art.attributed(name, Art.font(11, weight: .bold), Art.nsColor(ink))
+            let statusText = Art.attributed(status, Art.font(stacked ? 10 : 11, weight: .semibold), NSColor(cgColor: Art.mix(ring, ink, light ? 0.5 : 0.42))!)
             let ns = nameText.size(), ss = statusText.size()
             let statusW = min(ss.width, stacked ? 124 : 150)
             let size = stacked
@@ -475,18 +479,19 @@ enum LabelArt: OfficeOverlayArt {
                 : CGSize(width: 18 + 5 + ns.width + 5 + statusW + 12 + 4, height: 24 + 4)
             return Art.texture(size) { ctx in
                 let pill = CGRect(x: 2, y: 2, width: size.width - 4, height: size.height - 4)
-                Art.shadowed(ctx, blur: 4, offset: CGSize(width: 0, height: 2), alpha: 0.35) {
-                    panel(ctx, pill, alpha: 0.90, radius: stacked ? 9 : 12, border: Art.mix(OfficeTheme.line, ring, 0.42))
+                Art.shadowed(ctx, blur: 4, offset: CGSize(width: 0, height: 2), alpha: light ? 0.2 : 0.35) {
+                    panel(ctx, pill, alpha: light ? 0.95 : 0.90, radius: stacked ? 9 : 12,
+                          border: Art.mix(light ? "#c9b79c" : OfficeTheme.line, ring, light ? 0.35 : 0.42), fill: plate)
                 }
                 let mini = CGRect(x: pill.minX + 4, y: pill.minY + 3, width: 18, height: 18)
                 ctx.saveGState()
                 ctx.addEllipse(in: mini)
                 ctx.clip()
-                Art.fill(ctx, mini, Art.mix(OfficeTheme.pillBg, hue, 0.35))
+                Art.fill(ctx, mini, Art.mix(plate, hue, 0.35))
                 if let avatar {
                     avatar.draw(in: mini.insetBy(dx: -3, dy: -3).offsetBy(dx: 0, dy: 2), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
                 } else {
-                    let initials = Art.attributed(String(name.split(separator: " ").compactMap(\.first).prefix(2)).uppercased(), Art.font(8, weight: .bold), Art.nsColor(OfficeTheme.ink))
+                    let initials = Art.attributed(String(name.split(separator: " ").compactMap(\.first).prefix(2)).uppercased(), Art.font(8, weight: .bold), Art.nsColor(ink))
                     let isz = initials.size()
                     Art.text(initials, at: CGPoint(x: mini.midX - isz.width / 2, y: mini.midY - isz.height / 2))
                 }

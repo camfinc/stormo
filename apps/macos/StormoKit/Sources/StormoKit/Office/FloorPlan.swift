@@ -100,12 +100,18 @@ public struct FloorPlan: Sendable {
     public private(set) var cafeTables: [CGRect] = []
     public private(set) var reception: CGRect = .zero
     public private(set) var clocks: [CGRect] = []
+    /// How deep each office's back wall is drawn: desks and zones start below it (a style that
+    /// draws the wall as a tall face asks for more than `wallFaceHeight`).
+    public private(set) var wallReserve: CGFloat = FloorPlan.wallFaceHeight
 
     /// `clocks` are the world clocks' city names (stormo.yaml office.clocks), for the lobby wall.
     /// `fitting` is the width/height of the view it fills: the floor takes that shape (taller rows,
-    /// or wider offices and middle) so it fills the view edge to edge, within sane limits.
-    public init(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks: [String] = [], fitting aspect: CGFloat? = nil) {
-        layout(units: units, agents: agents, look: look, clocks: clocks, aspect: aspect)
+    /// or wider offices and middle) so it fills the view edge to edge, within `shapes` (beyond them
+    /// it is shown with a margin). `wallReserve` is the back wall's depth (see `wallReserve`).
+    public init(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks: [String] = [], fitting aspect: CGFloat? = nil,
+                shapes: ClosedRange<CGFloat> = FloorPlan.aspectRange, wallReserve: CGFloat = FloorPlan.wallFaceHeight) {
+        self.wallReserve = max(FloorPlan.wallFaceHeight, wallReserve)
+        layout(units: units, agents: agents, look: look, clocks: clocks, aspect: aspect, shapes: shapes)
     }
 
     /// The shapes a floor can stretch to; beyond them it is shown with a margin.
@@ -126,7 +132,8 @@ public struct FloorPlan: Sendable {
         }
     }
 
-    private mutating func layout(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks cities: [String], aspect: CGFloat?) {
+    private mutating func layout(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks cities: [String], aspect: CGFloat?,
+                                 shapes: ClosedRange<CGFloat>) {
         let rooms = units.filter { $0.id != "group" }
         let roomIDs = Set(rooms.map(\.id))
         let left = rooms.enumerated().filter { $0.offset % 2 == 0 }.map(\.element)
@@ -135,7 +142,7 @@ public struct FloorPlan: Sendable {
         let lobbyAgents = agents.filter { !roomIDs.contains($0.unit) }
 
         // Row height: every office fits its desks; the middle column fits the server room and lobby.
-        let topReserve = Self.wallFaceHeight + 24
+        let topReserve = wallReserve + 24
         let bottomReserve: CGFloat = 24
         var rowHeight: CGFloat = 320
         for list in [left, right] {
@@ -159,7 +166,7 @@ public struct FloorPlan: Sendable {
         // Take the view's shape: more height for the rows, or more width for the offices and middle.
         var officeWidth = Self.officeWidth, middleWidth = Self.middleWidth
         if let aspect, aspect > 0 {
-            let a = min(max(aspect, Self.aspectRange.lowerBound), Self.aspectRange.upperBound)
+            let a = min(max(aspect, shapes.lowerBound), shapes.upperBound)
             let naturalW = 2 * Self.wall + 2 * officeWidth + middleWidth + 2 * Self.hall + 4 * Self.gap
             let naturalH = inner + 2 * Self.wall
             if naturalW / naturalH > a {
@@ -207,9 +214,9 @@ public struct FloorPlan: Sendable {
                 default: .library
                 }
                 var deskAreaTop = rect.minY + topReserve
-                if span >= 2, rect.height - (Self.wallFaceHeight + 26 + block + bottomReserve) >= 122 {
+                if span >= 2, rect.height - (wallReserve + 26 + block + bottomReserve) >= 122 {
                     let zoneWidth = min(rect.width - 56, 310)
-                    let upper = CGRect(x: rect.midX - zoneWidth / 2, y: rect.minY + Self.wallFaceHeight + 18,
+                    let upper = CGRect(x: rect.midX - zoneWidth / 2, y: rect.minY + wallReserve + 18,
                                        width: zoneWidth, height: 104)
                     zones.append(Zone(id: "zone-\(u.id)-upper", unit: u.id, kind: zoneKind, rect: upper))
                     deskAreaTop = upper.maxY + 16
@@ -324,7 +331,7 @@ public struct FloorPlan: Sendable {
         case "window":
             guard let room = office(ws.office), let w = room.windows.first else { return nil }
             let fromLeft = room.side == .left
-            let y = min(max(ws.seat.y, room.rect.minY + 70), room.rect.maxY - 40) + side
+            let y = min(max(ws.seat.y, room.rect.minY + wallReserve + 44), room.rect.maxY - 40) + side
             return Spot(point: CGPoint(x: w.midX + (fromLeft ? 34 : -34), y: y), pose: .stand,
                         facing: fromLeft ? .left : .right, inLobby: false)
         case "stretch":
@@ -349,9 +356,35 @@ public struct FloorPlan: Sendable {
         let d = CGPoint(x: room.door.midX, y: room.door.midY)
         let l = CGPoint(x: ld.midX, y: ld.midY)
         let inward: CGFloat = room.side == .left ? -28 : 28
+        let inside = CGPoint(x: l.x - inward, y: l.y)
         return [seat, aisle, CGPoint(x: d.x + inward, y: aisle.y), CGPoint(x: d.x + inward, y: d.y), d,
-                CGPoint(x: hall.midX, y: d.y), CGPoint(x: hall.midX, y: l.y), l, CGPoint(x: l.x - inward, y: l.y),
-                CGPoint(x: spot.point.x, y: l.y), spot.point]
+                CGPoint(x: hall.midX, y: d.y), CGPoint(x: hall.midX, y: l.y), l] + lobbyLegs(from: inside, to: spot.point)
+    }
+
+    /// The lobby furniture a walker goes around.
+    private var lobbyObstacles: [CGRect] {
+        ([sofa, coffeeTable] + cafeTables + workstations.filter { $0.office == nil }.map(\.rect)).filter { !$0.isEmpty }
+    }
+
+    /// From just inside a lobby door to a spot: across, then up or down to it; when that would cross
+    /// the seating (the espresso bar is behind the sofa), up the side of the room and across instead.
+    private func lobbyLegs(from a: CGPoint, to b: CGPoint) -> [CGPoint] {
+        let direct = [a, CGPoint(x: b.x, y: a.y), b]
+        guard crosses(direct, lobbyObstacles) else { return direct }
+        let around = [a, CGPoint(x: a.x, y: b.y), b]
+        return crosses(around, lobbyObstacles) ? direct : around
+    }
+
+    /// Whether an axis-aligned polyline runs through any of the rects. The furniture the walk ends
+    /// at (the sofa, for a sit) does not count.
+    private func crosses(_ pts: [CGPoint], _ rects: [CGRect]) -> Bool {
+        guard let end = pts.last else { return false }
+        let others = rects.filter { !$0.insetBy(dx: -6, dy: -6).contains(end) }
+        for (p, q) in zip(pts, pts.dropFirst()) {
+            let leg = CGRect(x: min(p.x, q.x), y: min(p.y, q.y), width: abs(q.x - p.x), height: abs(q.y - p.y)).insetBy(dx: -4, dy: -4)
+            if others.contains(where: { leg.intersects($0) }) { return true }
+        }
+        return false
     }
 
     /// The robot's dock: in front of the core rack.

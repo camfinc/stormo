@@ -23,7 +23,10 @@ final class OfficeScene: SKScene {
             guard style != oldValue else { return }
             backgroundColor = floorBackground
             if plan != nil {
-                rebuild(keeping: plan)
+                // Styles lay the floor out differently (shape, wall depth): a new plan, unless
+                // both lay it out the same way.
+                let same = style.shapes == oldValue.shapes && style.wallReserve == oldValue.wallReserve
+                rebuild(keeping: same ? plan : nil)
                 refresh(force: true)
                 update(ProcessInfo.processInfo.systemUptime)
             }
@@ -66,6 +69,9 @@ final class OfficeScene: SKScene {
     private var trails: [String: (end: CGPoint, node: SKNode)] = [:]
     private var studioWash: SKSpriteNode?
     private var studioGlass: SKSpriteNode?
+    /// Studio's night: a multiply over the floor and its baked furniture (under screens, lamps,
+    /// people and labels, which keep their own light).
+    private var studioGrade: SKSpriteNode?
     private var washHour: Int?
     private var people: [String: SKNode] = [:]
     private var chairs: [String: SKSpriteNode] = [:]
@@ -136,7 +142,7 @@ final class OfficeScene: SKScene {
     /// Whether the floor's shape no longer matches the view's.
     private var needsRelayout: Bool {
         guard let plan, size.width > 0, size.height > 0 else { return false }
-        let want = min(max(size.width / size.height, FloorPlan.aspectRange.lowerBound), FloorPlan.aspectRange.upperBound)
+        let want = min(max(size.width / size.height, style.shapes.lowerBound), style.shapes.upperBound)
         return abs(plan.size.width / plan.size.height - want) > 0.01
     }
 
@@ -193,14 +199,6 @@ final class OfficeScene: SKScene {
         4.0 + min(max(y / max(1, plan.size.height), 0), 1) * 8.0
     }
 
-    // PersonNode's limbs have relative Z positions. Keep those in a fraction of a floor
-    // point's depth so the whole figure, not just its shadow, sorts against other sprites.
-    private func studioFigureDepth(_ node: SKNode, plan: FloorPlan) {
-        for child in node.children {
-            child.zPosition /= max(1, plan.size.height)
-            studioFigureDepth(child, plan: plan)
-        }
-    }
 
     // MARK: Building the floor
 
@@ -217,13 +215,15 @@ final class OfficeScene: SKScene {
         trails.removeAll()
         studioWash = nil
         studioGlass = nil
+        studioGrade = nil
         washHour = nil
         steam = nil
         rackHalo = nil
 
         let clockList = look.instance?.clocks ?? []
         let aspect = size.width > 0 && size.height > 0 ? size.width / size.height : nil
-        let plan = existingPlan ?? FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: clockList.map(\.city), fitting: aspect)
+        let plan = existingPlan ?? FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: clockList.map(\.city),
+                                             fitting: aspect, shapes: style.shapes, wallReserve: style.wallReserve)
         self.plan = plan
         let byID = agentsByID
         let groupName = fleet.units.first { $0.id == "group" }?.name ?? "Commons"
@@ -258,11 +258,19 @@ final class OfficeScene: SKScene {
                 wash.zPosition = 0.1
                 studioWash = wash
                 world.addChild(wash)
-                let glass = SKSpriteNode(texture: StudioArt.glassOverlayTexture(plan: plan), size: plan.size)
-                glass.anchorPoint = .zero
+                let glassRect = StudioArt.glassRect(plan: plan)
+                let glass = SKSpriteNode(texture: StudioArt.glassOverlayTexture(plan: plan), size: glassRect.size)
+                glass.position = sp(CGPoint(x: glassRect.midX, y: glassRect.midY))
                 glass.zPosition = studioDepthZ(y: plan.server.maxY, plan: plan)
                 studioGlass = glass
                 world.addChild(glass)
+                let grade = SKSpriteNode(color: .white, size: plan.size)
+                grade.anchorPoint = .zero
+                grade.blendMode = .multiply
+                grade.zPosition = 1
+                grade.isHidden = true
+                studioGrade = grade
+                world.addChild(grade)
             }
         }
 
@@ -329,7 +337,8 @@ final class OfficeScene: SKScene {
             }
 
             let person: SKNode = style == .blueprint ? BlueprintTokenNode(agentID: id) : PersonNode(agentID: id, sprite: look.sprite(for: agent))
-            if style == .studio { studioFigureDepth(person, plan: plan) }
+            // A figure's own layers fit inside one floor point of depth, so it sorts as a whole.
+            if style == .studio { (person as? PersonNode)?.compressLayers(into: 1 / max(1, plan.size.height)) }
             person.zPosition = style == .studio ? studioDepthZ(y: ws.seat.y, plan: plan) : 10
             person.position = sp(ws.seat)
             person.isAccessibilityElement = true
@@ -380,7 +389,12 @@ final class OfficeScene: SKScene {
         var rooms = plan.offices.map { (unit: $0.unit.id, rect: $0.rect) }
         if plan.workstations.contains(where: { $0.office == nil && $0.agent != nil }) { rooms.append((unit: "group", rect: plan.lobby)) }
         for room in rooms {
-            let scrim = SKSpriteNode(color: Art.nsColor(style == .blueprint ? BlueprintArt.paperColor : "#0b1117", 0.5), size: room.rect.size)
+            let scrimColor = switch style {
+            case .blueprint: BlueprintArt.paperColor
+            case .studio: StudioArt.wallColor
+            case .classic: "#0b1117"
+            }
+            let scrim = SKSpriteNode(color: Art.nsColor(scrimColor, 0.5), size: room.rect.size)
             scrim.position = sp(CGPoint(x: room.rect.midX, y: room.rect.midY))
             scrim.zPosition = 24
             scrim.isHidden = true
@@ -620,7 +634,8 @@ final class OfficeScene: SKScene {
         tagKeys[a.id] = key
         setTexture(node, style == .blueprint
                    ? BlueprintLabelArt.tag(name: a.name, status: status, ring: mode.color, stacked: stacked)
-                   : LabelArt.tag(name: a.name, status: status, ring: mode.color, hue: look.hue(unit: a.unit), avatar: avatars[a.id], stacked: stacked))
+                   : LabelArt.tag(name: a.name, status: status, ring: mode.color, hue: look.hue(unit: a.unit), avatar: avatars[a.id],
+                                  stacked: stacked, light: style == .studio))
         node.isHidden = false
     }
 
@@ -666,6 +681,7 @@ final class OfficeScene: SKScene {
                 chair.zPosition = studioDepthZ(y: y - 1, plan: plan)
             }
         }
+        separateTags()
         if let robot, let r = fleet.robot {
             let f = playback.robotFrame(r, plan: plan, now: now)
             robot.position = sp(f.point)
@@ -683,14 +699,37 @@ final class OfficeScene: SKScene {
         }
     }
 
+    /// Tags that would overlap push the lower one down (in floor terms) until they clear, so two
+    /// people side by side stay readable. Cheap: a handful of tags, sorted once per frame.
+    private func separateTags() {
+        let shown = tags.values.filter { !$0.isHidden }.sorted { $0.position.y > $1.position.y }
+        guard shown.count > 1 else { return }
+        var placed: [CGRect] = []
+        for tag in shown {
+            var frame = tag.frame
+            for _ in 0..<4 {
+                guard let hit = placed.first(where: { $0.insetBy(dx: 2, dy: 1).intersects(frame) }) else { break }
+                let drop = frame.maxY - hit.minY + 2
+                tag.position.y -= drop
+                frame = frame.offsetBy(dx: 0, dy: -drop)
+            }
+            placed.append(frame)
+        }
+    }
+
+    /// Blueprint's dashed "went from here" arc. It is drawn only while the person is still in their
+    /// own room (the straight arc would cut through walls once they leave it), and redrawn only
+    /// every few points of movement, not every frame.
     private func updateTrail(id: String, frame: PersonFrame, plan: FloorPlan) {
-        guard let seat = plan.workstation(of: id)?.seat, !frame.away,
-              hypot(frame.point.x - seat.x, frame.point.y - seat.y) > 18 else {
+        guard let ws = plan.workstation(of: id), !frame.away,
+              hypot(frame.point.x - ws.seat.x, frame.point.y - ws.seat.y) > 18,
+              (plan.office(ws.office)?.rect ?? plan.lobby).contains(frame.point) else {
             trails.removeValue(forKey: id)?.node.removeFromParent()
             return
         }
+        let seat = ws.seat
         if let old = trails[id] {
-            guard hypot(old.end.x - frame.point.x, old.end.y - frame.point.y) >= 1 else { return }
+            guard hypot(old.end.x - frame.point.x, old.end.y - frame.point.y) >= 6 else { return }
             old.node.removeFromParent()
         }
         let trail = BlueprintConduit.makeTrail(from: seat, to: frame.point, floorHeight: plan.size.height)
@@ -705,10 +744,25 @@ final class OfficeScene: SKScene {
         guard let studioWash else { return }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
-        let hour = calendar.component(.hour, from: Date(timeIntervalSince1970: Double(now) / 1000))
+        var hour = calendar.component(.hour, from: Date(timeIntervalSince1970: Double(now) / 1000))
+        #if DEBUG
+        // A visual check of Studio's light at any hour: STORMO_OFFICE_HOUR=21.
+        if let forced = ProcessInfo.processInfo.environment["STORMO_OFFICE_HOUR"].flatMap(Int.init) { hour = forced }
+        #endif
         if hour != washHour {
             studioWash.texture = StudioArt.daylightTexture(plan: plan, hour: hour)
             washHour = hour
+            if let grade = studioGrade {
+                // Multiply colours: deep blue night, amber at the ends of the day, nothing by day.
+                let tint: String? = switch hour {
+                case 20..<24, 0..<5: "#7d86a8"
+                case 19, 5: "#a39aa8"
+                case 6, 18: "#efd8bd"
+                default: nil
+                }
+                grade.isHidden = tint == nil
+                if let tint { grade.color = Art.nsColor(tint) }
+            }
         }
     }
 

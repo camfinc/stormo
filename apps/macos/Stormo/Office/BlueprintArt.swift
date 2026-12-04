@@ -284,8 +284,13 @@ enum BlueprintArt {
                     }
                     line(27, -8, 27, 6)
                 case "moodboard":
-                    studio()
-                    label("CONSOLE", -21, 12)
+                    // A pin board on the wall (the studio console belongs to the room's studio zone).
+                    box(-36, -11, 62, 3)
+                    for (i, x) in [-30, -14, 2, 16].enumerated() {
+                        box(CGFloat(x), -6 + CGFloat(i % 2) * 2, 11, 9)
+                        circle(CGFloat(x) + 5.5, -6 + CGFloat(i % 2) * 2, 1.2)
+                    }
+                    label("PIN BOARD", -24, 8)
                 case "board":
                     box(-36, -11, 62, 3)
                     sofa(CGRect(x: -26, y: -4, width: 52, height: 12))

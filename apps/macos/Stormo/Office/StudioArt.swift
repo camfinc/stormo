@@ -45,11 +45,24 @@ enum StudioArt {
         ctx.fillPath()
     }
 
+    /// One height for every office's back wall: the depth the floor plan reserved for it
+    /// (OfficeStyle.wallReserve), so neighbouring rooms of one building match.
     static func wallHeight(for office: FloorPlan.Office, plan: FloorPlan) -> CGFloat {
-        let desk = plan.workstations.filter { $0.office == office.unit.id }.map { $0.rect.minY - 8 }.min()
-        let zone = plan.zones.filter { $0.unit == office.unit.id }.map { $0.rect.minY - 4 }.min()
-        let earliest = min(desk ?? .infinity, zone ?? .infinity)
-        return min(wallFaceHeight, max(44, earliest - office.rect.minY))
+        min(wallFaceHeight, max(44, plan.wallReserve))
+    }
+
+    /// The tall windows set into an outer side wall, below the back wall: at most three, with
+    /// solid wall between them (not a strip of small panes down the whole room). Shared with the
+    /// daylight layer so its beams fall from the same bays.
+    static func sideBays(_ slot: CGRect, top: CGFloat) -> [CGRect] {
+        let span = slot.maxY - top
+        guard span > 30 else { return [] }
+        let count = max(1, min(3, Int(span / 110)))
+        let pitch = span / CGFloat(count)
+        let height = min(pitch - 18, 96)
+        return (0..<count).map { i in
+            CGRect(x: 0, y: top + CGFloat(i) * pitch + (pitch - height) / 2, width: 15, height: height)
+        }
     }
 
     private static func sideWall(_ ctx: CGContext, _ r: CGRect, height: CGFloat, left: Bool,
@@ -237,13 +250,11 @@ enum StudioArt {
         for slot in o.windows where slot.height > slot.width {
             let left = o.side == .left
             let top = max(slot.minY, r.minY + h + 8)
-            let count = max(1, Int((slot.maxY - top) / 52))
-            let pitch = (slot.maxY - top) / CGFloat(count)
             ctx.saveGState()
             ctx.translateBy(x: left ? r.minX + 3 : r.maxX - 3, y: top)
             ctx.concatenate(CGAffineTransform(a: left ? 1 : -1, b: -0.48, c: 0, d: 1, tx: 0, ty: 0))
-            for i in 0..<count {
-                casement(ctx, CGRect(x: 0, y: CGFloat(i) * pitch, width: 15, height: pitch - 4))
+            for bay in sideBays(slot, top: top) {
+                casement(ctx, bay.offsetBy(dx: 0, dy: -top))
             }
             ctx.restoreGState()
         }
@@ -420,8 +431,17 @@ enum StudioArt {
         }
     }
 
+    /// Where the server room's glass front is drawn, in floor points: its sprite covers only this.
+    static func glassRect(plan: FloorPlan) -> CGRect {
+        let r = plan.server
+        return CGRect(x: r.minX, y: r.maxY - 46 - 34, width: r.width, height: 46 + 34 + 2).insetBy(dx: -3, dy: -3)
+    }
+
+    /// The glass front alone, the size of `glassRect` (not the whole floor).
     static func glassOverlayTexture(plan: FloorPlan) -> SKTexture {
-        Art.texture(plan.size) { ctx in
+        let bounds = glassRect(plan: plan)
+        return Art.texture(bounds.size) { ctx in
+            ctx.translateBy(x: -bounds.minX, y: -bounds.minY)
             let r = plan.server, y = r.maxY - 46
             for left in [true, false] {
                 let x = left ? r.minX + 12 : r.maxX - 12
@@ -547,7 +567,8 @@ enum StudioArt {
 
     static func daylightTexture(plan: FloorPlan, hour: Int) -> SKTexture {
         let day = (6..<19).contains(hour), amber = hour < 8 || hour >= 16
-        return Art.texture(plan.size) { ctx in
+        // Soft gradients only: one pixel per point is enough, and a ninth of the full-floor memory.
+        return Art.texture(plan.size, scale: 1) { ctx in
             for office in plan.offices {
                 let r = office.rect
                 let h = wallHeight(for: office, plan: plan)
@@ -564,11 +585,9 @@ enum StudioArt {
                 for slot in office.windows {
                     if slot.height > slot.width {
                         let top = max(slot.minY, floor.minY + 8)
-                        let count = max(1, Int((slot.maxY - top) / 52))
-                        let pitch = (slot.maxY - top) / CGFloat(count)
-                        for i in 0..<count {
-                            beam(ctx, from: CGPoint(x: left ? floor.minX : floor.maxX, y: top + CGFloat(i) * pitch),
-                                 span: CGVector(dx: 0, dy: pitch - 4), reach: CGVector(dx: left ? depth : -depth, dy: 50),
+                        for bay in sideBays(slot, top: top) {
+                            beam(ctx, from: CGPoint(x: left ? floor.minX : floor.maxX, y: bay.minY),
+                                 span: CGVector(dx: 0, dy: bay.height), reach: CGVector(dx: left ? depth : -depth, dy: 50),
                                  day: day, amber: amber)
                         }
                     } else if slot.minY >= r.maxY {
