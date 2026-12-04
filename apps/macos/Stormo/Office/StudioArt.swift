@@ -64,9 +64,14 @@ enum StudioArt {
         let (wall, floor) = r.divided(atDistance: height, from: .minYEdge)
         Art.vgradient(ctx, wall, Art.color(server ? "#21262f" : "#ede4d2"), Art.color(server ? "#181c22" : "#d3c4a8"))
         if !server {
-            scatter(ctx, wall, step: 8, seed: 31) { p, t in
-                Art.glow(ctx, center: p, radius: 2 + t * 5, Art.color("#867355", 0.035))
+            let plaster = CGMutablePath()
+            scatter(ctx, wall, step: 14, seed: 31) { p, t in
+                let radius = 2.5 + t * 4.5
+                plaster.addEllipse(in: CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2))
             }
+            ctx.setFillColor(Art.color("#867355", 0.035))
+            ctx.addPath(plaster)
+            ctx.fillPath()
         }
         let trim = wall.divided(atDistance: 5, from: .maxYEdge).slice
         Art.fill(ctx, trim, Art.color(server ? "#353b42" : "#8f6a47"))
@@ -102,25 +107,51 @@ enum StudioArt {
         case "concrete":
             let light = seed % 2 == 1
             Art.vgradient(ctx, r, Art.color(light ? "#c9baa0" : "#524a42"), Art.color(light ? "#ae9e84" : "#413a34"))
-            scatter(ctx, r, step: 28, seed: seed) { p, t in
+            scatter(ctx, r, step: 64, seed: seed) { p, t in
                 wash(ctx, center: p, width: 23 + t * 16, height: 6 + t * 8, color: Art.color("#eee3d1", 0.022))
             }
             if light {
+                let speckles = CGMutablePath()
                 scatter(ctx, r, step: 9, seed: seed) { p, t in
-                    Art.circle(ctx, p, 0.25 + t * 0.6, Art.color("#796e60", 0.24))
+                    let radius = 0.25 + t * 0.6
+                    speckles.addEllipse(in: CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2))
                 }
+                ctx.setFillColor(Art.color("#796e60", 0.24))
+                ctx.addPath(speckles)
+                ctx.fillPath()
+                let seams = CGMutablePath()
                 for y in stride(from: r.minY + 90, to: r.maxY, by: 90) {
-                    Art.line(ctx, CGPoint(x: r.minX, y: y), CGPoint(x: r.maxX, y: y), Art.color("#81715e", 0.45), width: 0.7)
+                    seams.move(to: CGPoint(x: r.minX, y: y))
+                    seams.addLine(to: CGPoint(x: r.maxX, y: y))
                 }
+                ctx.setStrokeColor(Art.color("#81715e", 0.45))
+                ctx.setLineWidth(0.7)
+                ctx.addPath(seams)
+                ctx.strokePath()
             }
         case "carpet":
             Art.fill(ctx, r, Art.color("#3f4246"))
+            let vertical = CGMutablePath()
             for x in stride(from: r.minX, to: r.maxX, by: 3) {
-                Art.line(ctx, CGPoint(x: x, y: r.minY), CGPoint(x: x, y: r.maxY), Art.color("#b4a397", 0.15), width: 0.6)
+                vertical.move(to: CGPoint(x: x, y: r.minY))
+                vertical.addLine(to: CGPoint(x: x, y: r.maxY))
             }
+            ctx.setStrokeColor(Art.color("#b4a397", 0.15))
+            ctx.setLineWidth(0.6)
+            ctx.addPath(vertical)
+            ctx.strokePath()
+            let horizontal = CGMutablePath()
             for y in stride(from: r.minY, to: r.maxY, by: 2.5) {
-                Art.line(ctx, CGPoint(x: r.minX, y: y), CGPoint(x: r.maxX, y: y), Art.color("#241d1b", 0.26), width: 0.8, dash: [2, 1])
+                horizontal.move(to: CGPoint(x: r.minX, y: y))
+                horizontal.addLine(to: CGPoint(x: r.maxX, y: y))
             }
+            ctx.saveGState()
+            ctx.setStrokeColor(Art.color("#241d1b", 0.26))
+            ctx.setLineWidth(0.8)
+            ctx.setLineDash(phase: 0, lengths: [2, 1])
+            ctx.addPath(horizontal)
+            ctx.strokePath()
+            ctx.restoreGState()
         default: oak(ctx, r, seed)
         }
         ctx.restoreGState()
@@ -171,6 +202,7 @@ enum StudioArt {
         ctx.rotate(by: .pi / 4)
         let extent = (r.width + r.height) / sqrt(8.0) + 48
         let tones = ["#955c34", "#7d4a28", "#a5673c"].map { Art.color($0) }
+        let tonePaths = [CGMutablePath(), CGMutablePath(), CGMutablePath()]
         // Each staircase pairs a horizontal stave with an upright at its end.
         // The next parallel staircase begins two stave lengths away.
         for row in -Int(ceil(extent / 9))...Int(ceil(extent / 9)) {
@@ -180,9 +212,15 @@ enum StudioArt {
                 let key = seed &+ UInt32(truncatingIfNeeded: row * 7919 + col * 3)
                 for (i, stave) in [CGRect(x: x, y: y, width: 36, height: 9),
                                    CGRect(x: x + 36, y: y, width: 9, height: 36)].enumerated() {
-                    Art.fill(ctx, stave.insetBy(dx: 0.3, dy: 0.3), tones[min(2, Int(Art.hashUnit(key &+ UInt32(i)) * 3))])
+                    let index = min(2, Int(Art.hashUnit(key &+ UInt32(i)) * 3))
+                    tonePaths[index].addRect(stave.insetBy(dx: 0.3, dy: 0.3))
                 }
             }
+        }
+        for (color, path) in zip(tones, tonePaths) {
+            ctx.setFillColor(color)
+            ctx.addPath(path)
+            ctx.fillPath()
         }
         ctx.restoreGState()
         wash(ctx, center: CGPoint(x: r.midX, y: r.midY), width: r.width * 0.6, height: r.height * 0.45, color: Art.color("#ffe1b0", 0.13))
@@ -219,11 +257,17 @@ enum StudioArt {
         let r = plan.lobby
         Art.fill(ctx, r, Art.color("#e5dbc6"))
         let chips = ["#a7865c", "#80634a", "#5b554f", "#fff6e1"].map { Art.color($0, 0.44) }
+        let chipPaths = (0..<chips.count).map { _ in CGMutablePath() }
         scatter(ctx, r, step: 5.5, seed: 197) { p, t in
-            ctx.setFillColor(chips[min(3, Int(t * 4))])
-            ctx.move(to: p)
-            ctx.addLine(to: CGPoint(x: p.x + 0.6 + t, y: p.y - 0.4))
-            ctx.addLine(to: CGPoint(x: p.x + t, y: p.y + 0.45 + t))
+            let path = chipPaths[min(3, Int(t * 4))]
+            path.move(to: p)
+            path.addLine(to: CGPoint(x: p.x + 0.6 + t, y: p.y - 0.4))
+            path.addLine(to: CGPoint(x: p.x + t, y: p.y + 0.45 + t))
+            path.closeSubpath()
+        }
+        for (color, path) in zip(chips, chipPaths) {
+            ctx.setFillColor(color)
+            ctx.addPath(path)
             ctx.fillPath()
         }
         let lobbyWallH = max(wallFaceHeight, (plan.clocks.map(\.maxY).max() ?? r.minY) - r.minY + 8)

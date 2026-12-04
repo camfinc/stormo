@@ -621,7 +621,11 @@ final class OfficeScene: SKScene {
             // Off shift there is nobody to name; a container that died keeps its tag and its `!`.
             let down = modes[a.id] == .down
             if let t = tags[a.id] {
-                t.position = sp(CGPoint(x: p.x, y: p.y + 24))
+                let raw = sp(CGPoint(x: p.x, y: p.y + 24))
+                let halfW = t.frame.width / 2
+                let x = min(max(raw.x, min(halfW + 6, plan.size.width / 2)), max(plan.size.width - halfW - 6, plan.size.width / 2))
+                let y = max(raw.y, min(t.frame.height + 6, plan.size.height - 6))
+                t.position = CGPoint(x: x, y: y)
                 // From far away only the one under the pointer, or the selected one, is named.
                 let named = detail != .far || hovered == a.id || selection == .agent(a.id)
                 t.isHidden = (frame.away && !down) || !named
@@ -712,8 +716,15 @@ final class OfficeScene: SKScene {
     private func followMarkers(_ id: String, _ p: CGPoint, time: TimeInterval) {
         let base = sp(CGPoint(x: p.x, y: p.y - 46))
         let bob = reduceMotion ? 0 : 1.5 * (1 - cos(time * 2 * .pi / 1.8))
-        reviewMarkers[id]?.position = CGPoint(x: base.x - 35, y: base.y + bob)
-        alertMarkers[id]?.position = CGPoint(x: base.x + 35, y: base.y + bob)
+        let maxX = max(6, (plan?.size.width ?? .greatestFiniteMagnitude) - 6)
+        if let review = reviewMarkers[id] {
+            let maxLeft = max(6, maxX - review.frame.width)
+            review.position = CGPoint(x: min(max(base.x - 35, 6), maxLeft), y: base.y + bob)
+        }
+        if let alert = alertMarkers[id] {
+            let minRight = min(maxX, 6 + alert.frame.width)
+            alert.position = CGPoint(x: min(max(base.x + 35, minRight), maxX), y: base.y + bob)
+        }
     }
 
     private func moveChair(_ id: String, _ f: PersonFrame) {
