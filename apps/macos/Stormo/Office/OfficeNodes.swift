@@ -305,6 +305,17 @@ final class RobotNode: SKNode {
         case .studio: StudioFurnitureArt.robotTexture
         case .blueprint: BlueprintLabelArt.robotTexture
         }
+        if style == .studio {
+            body.size = CGSize(width: 34, height: 42)
+            body.anchorPoint = CGPoint(x: 0.5, y: 7.0 / 42)
+            note.position = CGPoint(x: 0, y: 38)
+            note.zPosition = 15
+        } else {
+            body.size = CGSize(width: 30, height: 34)
+            body.anchorPoint = CGPoint(x: 0.5, y: 10.0 / 34)
+            note.position = CGPoint(x: 0, y: 28)
+            note.zPosition = 0
+        }
         lastNote = ""
         ledStill = nil
         for led in leds {
@@ -647,24 +658,29 @@ enum LabelArt: OfficeOverlayArt {
         cached("clock|\(studio)|\(city)|\(time)|\(night)|\(size.width)|\(size.height)") {
             Art.texture(size) { ctx in
                 let module = CGRect(origin: .zero, size: size)
-                if studio {
-                    Art.fill(ctx, module, Art.color("#564638"), radius: 4)
-                } else {
+                if !studio {
                     panel(ctx, module, alpha: 1, radius: 5)
                 }
-                let diameter = min(size.height - 8, 20)
-                let center = CGPoint(x: 4 + diameter / 2, y: size.height / 2)
+                let diameter = studio ? min(size.height - 4, 24) : min(size.height - 8, 20)
                 let radius = diameter / 2
-                Art.circle(ctx, center, radius, Art.color(night ? "#151821" : "#f3efe6"))
+                let center = CGPoint(x: (studio ? 3 : 4) + radius, y: size.height / 2)
+                if studio {
+                    // The plaster itself is the backing for the dial and its two labels.
+                    Art.shadowed(ctx, blur: 2, offset: CGSize(width: 0.5, height: 1), alpha: 0.23) {
+                        Art.circle(ctx, center, radius, Art.color("#fbf8f1"))
+                    }
+                } else {
+                    Art.circle(ctx, center, radius, Art.color(night ? "#151821" : "#f3efe6"))
+                }
                 let rim = CGRect(x: center.x - radius + 0.5, y: center.y - radius + 0.5,
                                  width: diameter - 1, height: diameter - 1)
-                ctx.setStrokeColor(Art.color(night ? "#6366f1" : "#454852", night ? 0.55 : 0.95))
-                ctx.setLineWidth(1)
+                ctx.setStrokeColor(studio ? Art.color("#3a3028") : Art.color(night ? "#6366f1" : "#454852", night ? 0.55 : 0.95))
+                ctx.setLineWidth(studio ? 1.3 : 1)
                 ctx.strokeEllipse(in: rim)
                 func point(_ angle: CGFloat, _ length: CGFloat) -> CGPoint {
                     CGPoint(x: center.x + cos(angle) * length, y: center.y + sin(angle) * length)
                 }
-                let tickColor = Art.color(night ? "#a3a9b9" : "#454852", night ? 0.64 : 0.55)
+                let tickColor = studio ? Art.color("#4d4137") : Art.color(night ? "#a3a9b9" : "#454852", night ? 0.64 : 0.55)
                 for i in 0..<12 {
                     let angle = CGFloat(i) / 12 * 2 * .pi - .pi / 2
                     let major = i % 3 == 0
@@ -677,15 +693,17 @@ enum LabelArt: OfficeOverlayArt {
                    (0..<24).contains(hr), (0..<60).contains(min) {
                     let minuteAngle = CGFloat(min) / 60 * 2 * .pi - .pi / 2
                     let hourAngle = (CGFloat(hr % 12) + CGFloat(min) / 60) / 12 * 2 * .pi - .pi / 2
-                    let handColor = Art.color(night ? "#e7eaf4" : "#2c2d35")
+                    let handColor = Art.color(studio ? "#3a3028" : (night ? "#e7eaf4" : "#2c2d35"))
                     Art.line(ctx, center, point(hourAngle, radius * 0.47), handColor, width: 1.35)
                     Art.line(ctx, center, point(minuteAngle, radius * 0.74), handColor, width: 0.85)
-                    Art.circle(ctx, center, 1, Art.color(night ? "#2dd4bf" : "#ad8854"))
+                    Art.circle(ctx, center, 1, Art.color(studio ? "#b7894a" : (night ? "#2dd4bf" : "#ad8854")))
                 }
 
-                let label = Art.attributed(city.uppercased(), Art.font(6.5, weight: .bold, mono: true), Art.nsColor(OfficeTheme.ink2), kern: 0.7)
-                let readout = Art.attributed(time, Art.font(10, weight: .bold, mono: true), Art.nsColor(OfficeTheme.ink))
-                let left = center.x + radius + 3
+                let label = Art.attributed(city.uppercased(), Art.font(studio ? 7.5 : 6.5, weight: .bold, mono: true),
+                                           Art.nsColor(studio ? "#3c3229" : OfficeTheme.ink2), kern: studio ? 0 : 0.7)
+                let readout = Art.attributed(time, Art.font(studio ? 8.5 : 10, weight: studio ? .medium : .bold, mono: true),
+                                             Art.nsColor(studio ? "#5e4f41" : OfficeTheme.ink))
+                let left = center.x + radius + (studio ? 4 : 3)
                 let width = max(0, size.width - left - 3)
                 // Narrow modules can be only 56pt wide. Fit both lines rather than ellipsizing
                 // the city or losing a minute digit; the standard fonts remain tabular.

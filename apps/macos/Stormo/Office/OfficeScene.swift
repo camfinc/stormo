@@ -65,6 +65,7 @@ final class OfficeScene: SKScene {
 
     private var trails: [String: (end: CGPoint, node: SKNode)] = [:]
     private var studioWash: SKSpriteNode?
+    private var studioGlass: SKSpriteNode?
     private var washHour: Int?
     private var people: [String: SKNode] = [:]
     private var chairs: [String: SKSpriteNode] = [:]
@@ -188,6 +189,19 @@ final class OfficeScene: SKScene {
     /// Floor (y down) → scene (y up).
     private func sp(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: (plan?.size.height ?? 0) - p.y) }
 
+    private func studioDepthZ(y: CGFloat, plan: FloorPlan) -> CGFloat {
+        4.0 + min(max(y / max(1, plan.size.height), 0), 1) * 8.0
+    }
+
+    // PersonNode's limbs have relative Z positions. Keep those in a fraction of a floor
+    // point's depth so the whole figure, not just its shadow, sorts against other sprites.
+    private func studioFigureDepth(_ node: SKNode, plan: FloorPlan) {
+        for child in node.children {
+            child.zPosition /= max(1, plan.size.height)
+            studioFigureDepth(child, plan: plan)
+        }
+    }
+
     // MARK: Building the floor
 
     private func rebuild(keeping existingPlan: FloorPlan? = nil) {
@@ -202,6 +216,7 @@ final class OfficeScene: SKScene {
         }
         trails.removeAll()
         studioWash = nil
+        studioGlass = nil
         washHour = nil
         steam = nil
         rackHalo = nil
@@ -243,6 +258,11 @@ final class OfficeScene: SKScene {
                 wash.zPosition = 0.1
                 studioWash = wash
                 world.addChild(wash)
+                let glass = SKSpriteNode(texture: StudioArt.glassOverlayTexture(plan: plan), size: plan.size)
+                glass.anchorPoint = .zero
+                glass.zPosition = studioDepthZ(y: plan.server.maxY, plan: plan)
+                studioGlass = glass
+                world.addChild(glass)
             }
         }
 
@@ -254,9 +274,9 @@ final class OfficeScene: SKScene {
             world.addChild(hit)
             if style != .blueprint {
                 let texture = style == .studio ? StudioFurnitureArt.chairTexture : FurnitureArt.chairTexture
-                let chair = SKSpriteNode(texture: texture, size: CGSize(width: 48, height: 46))
+                let chair = SKSpriteNode(texture: texture, size: CGSize(width: 48, height: style == .studio ? 50 : 46))
                 chair.position = sp(ws.seat)
-                chair.zPosition = 1
+                chair.zPosition = style == .studio ? studioDepthZ(y: ws.seat.y - 1, plan: plan) : 1
                 if let id = ws.agent {
                     chairs[id] = chair
                 } else {
@@ -309,7 +329,8 @@ final class OfficeScene: SKScene {
             }
 
             let person: SKNode = style == .blueprint ? BlueprintTokenNode(agentID: id) : PersonNode(agentID: id, sprite: look.sprite(for: agent))
-            person.zPosition = 10
+            if style == .studio { studioFigureDepth(person, plan: plan) }
+            person.zPosition = style == .studio ? studioDepthZ(y: ws.seat.y, plan: plan) : 10
             person.position = sp(ws.seat)
             person.isAccessibilityElement = true
             person.accessibilityRole = NSAccessibility.Role.button.rawValue
@@ -342,7 +363,8 @@ final class OfficeScene: SKScene {
         if fleet.robot != nil {
             let r = RobotNode()
             r.setStyle(style)
-            r.zPosition = 23  // over name tags and bubbles: its note is read while it writes
+            // In Studio the body sorts with the other figures; its note has its own Z offset.
+            r.zPosition = style == .studio ? studioDepthZ(y: plan.dock.y, plan: plan) : 23
             r.position = sp(plan.dock)
             world.addChild(r)
             robot = r
@@ -559,7 +581,7 @@ final class OfficeScene: SKScene {
                 let aisleY = sp(CGPoint(x: 0, y: plan.coreRack.maxY + 12)).y
                 let points = [start, CGPoint(x: start.x, y: aisleY), CGPoint(x: lane.midX, y: aisleY), entry,
                               CGPoint(x: end.x, y: entry.y), end]
-                let conduit = ConduitNode(points: points, hue: look.hue(unit: a.unit))
+                let conduit = ConduitNode(points: points, hue: look.hue(unit: a.unit), studio: style == .studio)
                 world.addChild(conduit)
                 conduits[a.id] = conduit
             }
@@ -616,7 +638,7 @@ final class OfficeScene: SKScene {
                 person.isHidden = frame.away
                 updateTrail(id: a.id, frame: frame, plan: plan)
             }
-            person.zPosition = frame.walking || !frame.pose.seated ? 11 : 10
+            person.zPosition = style == .studio ? studioDepthZ(y: frame.point.y, plan: plan) : (frame.walking || !frame.pose.seated ? 11 : 10)
             let p = frame.point
             // Off shift there is nobody to name; a container that died keeps its tag and its `!`.
             let down = modes[a.id] == .down
@@ -639,10 +661,15 @@ final class OfficeScene: SKScene {
             if frame.away { bubbles[a.id]?.isHidden = true }
             stickies[a.id]?.isHidden = !frame.away || down
             moveChair(a.id, frame)
+            if style == .studio, let chair = chairs[a.id], let ws = plan.workstation(of: a.id) {
+                let y = frame.pose.seated && !frame.away ? ws.seat.y : plan.size.height - chair.position.y
+                chair.zPosition = studioDepthZ(y: y - 1, plan: plan)
+            }
         }
         if let robot, let r = fleet.robot {
             let f = playback.robotFrame(r, plan: plan, now: now)
             robot.position = sp(f.point)
+            if style == .studio { robot.zPosition = studioDepthZ(y: f.point.y, plan: plan) }
             robot.apply(f, note: noteText(r.note), still: reduceMotion)
         }
         let second = Int(Date().timeIntervalSince1970)
@@ -695,7 +722,8 @@ final class OfficeScene: SKScene {
         }
         let width = bubble.frame.width, height = bubble.frame.height
         let x = min(max(point.x + 9, room.minX + 8), room.maxX - 8 - width)
-        let top = sp(CGPoint(x: x, y: room.minY + (style == .studio ? StudioArt.wallFaceHeight : FloorPlan.wallFaceHeight) + 4)).y
+        let wallHeight = style == .studio ? (office.map { StudioArt.wallHeight(for: $0, plan: plan) } ?? StudioArt.wallFaceHeight) : FloorPlan.wallFaceHeight
+        let top = sp(CGPoint(x: x, y: room.minY + wallHeight + 4)).y
         let bottom = sp(CGPoint(x: x, y: room.maxY)).y + height
         let preferred = min(top, max(bottom, sp(point).y + 50))
         let monitors = monitorRects[office?.unit.id ?? "group"] ?? []

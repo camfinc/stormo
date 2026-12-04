@@ -200,7 +200,7 @@ final class ConduitNode: SKNode {
     private let duration: TimeInterval
     private var still: Bool?
 
-    init(points: [CGPoint], hue: String) {
+    init(points: [CGPoint], hue: String, studio: Bool = false) {
         var turns = [CGPoint]()
         for point in points where point != turns.last {
             if turns.count >= 2 {
@@ -223,12 +223,28 @@ final class ConduitNode: SKNode {
             hypot(lhs.0.x - lhs.1.x, lhs.0.y - lhs.1.y) > hypot(rhs.0.x - rhs.1.x, rhs.0.y - rhs.1.y)
         }
         stops = segments.prefix(2).map { CGPoint(x: ($0.x + $1.x) / 2, y: ($0.y + $1.y) / 2) }
-        packets = (0..<2).map { _ in AtmosphereArt.glow(hue, width: 12, height: 12) }
+        packets = (0..<2).map { _ in
+            studio ? AtmosphereArt.glow("#67e8f9", width: 14, height: 14) : AtmosphereArt.glow(hue, width: 12, height: 12)
+        }
         super.init()
-        zPosition = 8.5
+        zPosition = studio ? 1.4 : 8.5
         let trace = SKShapeNode(path: route)
-        trace.lineWidth = 2
-        trace.strokeColor = Art.nsColor(hue, 0.36)
+        if studio {
+            let bloom = SKShapeNode(path: route)
+            bloom.lineWidth = 6.5
+            bloom.strokeColor = Art.nsColor("#38bdf8", 0.24)
+            bloom.lineCap = .round
+            bloom.lineJoin = .round
+            bloom.zPosition = -0.1
+            addChild(bloom)
+            trace.lineWidth = 2.2
+            trace.strokeColor = (NSColor(cgColor: Art.mix("#2dd4bf", "#818cf8", 0.45)) ?? Art.nsColor("#2dd4bf")).withAlphaComponent(0.90)
+            trace.lineCap = .round
+            trace.lineJoin = .round
+        } else {
+            trace.lineWidth = 2
+            trace.strokeColor = Art.nsColor(hue, 0.36)
+        }
         addChild(trace)
         for packet in packets {
             packet.zPosition = 0.2
