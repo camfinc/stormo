@@ -84,32 +84,22 @@ enum StudioFurnitureArt {
         s.local(origin.x + 4, origin.y) {
             ctx.saveGState()
             if agent == nil {
-                ctx.setAlpha(0.60)
-                ctx.beginTransparencyLayer(in: CGRect(x: -10, y: -8, width: 168, height: 82), auxiliaryInfo: nil)
+                ctx.setAlpha(0.68)
+                ctx.beginTransparencyLayer(in: CGRect(x: -10, y: -8, width: 168, height: 102), auxiliaryInfo: nil)
             }
-            for x: CGFloat in [4, 138] {
-                s.polygon([(x, 57), (x + 6, 57), (x + 4, 66), (x + 1, 66)], "#996538")
-            }
-            s.slab(0, 0, 148, 62, "#d5a36a", "#9c6d3e", 7, 3)
-            Art.vgradient(ctx, CGRect(x: 1, y: 1, width: 146, height: 53), Art.color("#d5a36a"), Art.color("#bf8b52"), radius: 2)
-            s.line(3, 1.5, 144, 1.5, "#fff7e64d")
-            s.line(74, 55, 74, 61, "#71502f")
-            for x: CGFloat in [36, 108] { s.line(x, 58, x + 6, 58, brass, 1.3) }
-            for i in 0..<12 {
-                let x = 5 + CGFloat((i * 31) % 87)
-                let y = CGFloat(i * 4 + 4)
-                s.curve(.init(x: x, y: y), .init(x: x + 10, y: y - 1.2), .init(x: x + CGFloat(18 + i % 5 * 6), y: y + 0.3), "#875d393b", 0.6)
-            }
-            s.fill(37, 34, 74, 22, "#363330", 3)
-            s.stitch(CGRect(x: 37, y: 34, width: 74, height: 22), "#8f8276")
+            table(s, CGRect(x: 0, y: 26, width: 148, height: 32), legHeight: 22, apron: 6)
+            s.line(74, 59, 74, 63, "#71502f")
+            for x: CGFloat in [36, 108] { s.line(x, 61, x + 6, 61, brass, 1.3) }
+            s.fill(37, 38, 74, 17, "#363330", 3)
+            s.stitch(CGRect(x: 37, y: 38, width: 74, height: 17), "#8f8276")
             if let agent {
                 let desk = look.desk(for: agent)
                 for monitor in OfficeGeometry.monitors(ws, count: desk.apps.count) {
                     let r = monitor.rect
                     s.local(r.midX - ws.rect.minX - 4, r.midY - ws.rect.minY, angle: monitor.angle) {
                         let bottom = r.height / 2
-                        s.slab(-8, bottom + 1, 16, 3, "#737778", "#30363b", 1)
-                        s.line(-4, bottom + 2, 3, bottom - 4, "#a1a39d", 3)
+                        s.slab(-8, bottom + 4, 16, 3, "#737778", "#30363b", 1)
+                        s.line(0, bottom + 5, 0, bottom - 2, "#a1a39d", 3)
                         s.slab(-r.width / 2, -bottom, r.width, r.height, "#b3aea3", "#5a5854", 2, 3)
                         s.fill(-r.width / 2 + 3, -bottom + 3, r.width - 6, r.height - 6, "#14161a", 1)
                     }
@@ -122,11 +112,22 @@ enum StudioFurnitureArt {
                 }
                 s.slab(96, 43, 6, 10, "#9d9f9b", "#595c5c", 2, 3)
                 s.line(99, 45, 99, 47, "#4e5053")
-                let slots: [(CGFloat, CGFloat)] = [(13, 10), (135, 10), (13, 28), (135, 28), (16, 46), (132, 46)]
-                for (name, slot) in zip(desk.props, slots) {
-                    s.local(slot.0, slot.1, scale: 0.87) { prop(s, name, hue: look.hue(unit: ws.unit)) }
+                let spread: CGFloat = desk.apps.count < 2 ? 36 : 52
+                for x in [74 - spread, 74 + spread] {
+                    s.slab(x - 3, 31, 6, 9, "#5d5a52", ink, 2, 1)
+                    s.oval(x - 1.8, 34, 3.6, 3.6, "#302e2a")
+                }
+                s.local(12, 32) { drawProp(s, "lamp", hue: brass) }
+                let slots: [(CGFloat, CGFloat)] = [(17, 47), (128, 45), (137, 32), (31, 48)]
+                let props = desk.props.filter { $0 != "lamp" }
+                let basics = ["mug", "notebook", "pen-cup", "folders"].filter { !props.contains($0) }
+                for (name, slot) in zip(props + basics, slots) {
+                    s.local(slot.0, slot.1, scale: 0.72, angle: -0.08) {
+                        prop(s, name, hue: look.hue(unit: ws.unit))
+                    }
                 }
             } else {
+                s.local(118, 44, angle: 0.12) { drawProp(s, "notebook", hue: brass) }
                 s.slab(58, 35, 32, 18, "#969b9a", "#595f61", 2, 2)
                 s.line(61, 50, 87, 50, "#d3d4c9", 0.7)
             }
@@ -206,6 +207,9 @@ enum StudioFurnitureArt {
                 s.line(2, 3, 9, 3, "#968356", 0.7)
                 s.polygon([(8, 9), (12, 7), (9, 11)], "#fff1b3")
             }
+        case "pen-cup":
+            for x: CGFloat in [-3, 0, 3] { s.line(x, 0, x * 1.4, -9 + abs(x), walnut, 1.2) }
+            s.slab(-5, -3, 10, 10, brass, walnut, 2, 2)
         case "mug":
             s.oval(-6, -4, 13, 11, "#a67448")
             s.oval(2, -3, 6, 6, paper)
@@ -280,13 +284,14 @@ enum StudioFurnitureArt {
     }
 
     private static func side(_ s: Surface, _ name: String, ws: CGRect, hue: String) {
-        let right = ws.maxX + 2
+        let right = ws.maxX - 4
         s.local(right - 14, ws.minY + 84) {
             switch name {
             case "plant":
                 plant(s.ctx, CGRect(x: -14, y: -14, width: 28, height: 30), variant: Int(ws.minX / 10))
             case "suitcase":
-                s.slab(-4, -15, 8, 7, "#adb0a7", ink)
+                for x: CGFloat in [-3, 3] { s.line(x, -23, x, -9, "#889295", 1.5) }
+                s.slab(-5, -25, 10, 3, "#424749", ink, 1)
                 s.fill(-2, -13, 4, 4, ink)
                 s.slab(-9, -10, 18, 25, "#e2cfaa", "#846345", 4, 4)
                 for x: CGFloat in [-5, 5] {
@@ -310,13 +315,17 @@ enum StudioFurnitureArt {
                 s.ctx.setLineWidth(2.4)
                 s.ctx.strokeEllipse(in: CGRect(x: -10, y: -15, width: 20, height: 20))
                 s.ctx.restoreGState()
-            case "shelf":
+            case "shelf", "cupboard":
+                s.polygon([(-7,-17),(-4,-21),(14,-21),(11,-17)], "#a47a50")
+                s.polygon([(11,-17),(14,-21),(14,17),(11,21)], "#4f3220")
+                s.local(2, -20, scale: 0.57) { drawProp(s, "plant", hue: hue) }
+                s.curve(.init(x: 4, y: -21), .init(x: 13, y: -24), .init(x: 12, y: -12), "#648158", 1.7)
                 s.slab(-7, -17, 18, 38, walnut, "#473427", 4)
                 for y: CGFloat in [-14, 1] {
                     s.fill(-5, y, 14, 12, "#382f2a")
                     spines(s, x: -4, baseline: y + 11, count: 4, scale: 0.68)
                 }
-            case "whiteboard":
+            case "board", "whiteboard":
                 // Rolling feet and brushed aluminum uprights ground the narrow glass easel.
                 Art.shadowed(s.ctx, blur: 3, offset: .init(width: 1, height: 2), alpha: 0.42) {
                     s.oval(-12, 17, 25, 8, "#14181c80")
@@ -391,9 +400,9 @@ enum StudioFurnitureArt {
                 }
             } else {
                 for (i, angle) in [-0.35, 0.35, -1.15, 1.12, -0.72, 0.72].enumerated() {
-                    let stem = CGFloat(i < 2 ? 10 : 4)
+                    let stem = CGFloat(i < 2 ? 15 : 7)
                     s.local(0, -14, angle: angle) {
-                        s.line(0, 1, 0, -stem - 3, "#748460", 1)
+                        s.line(0, 1, 0, -stem - 3, "#756344", 1.45)
                         s.local(0, -stem, scale: i < 2 ? 0.82 : 1) {
                             leaf(s, fig: species == 1, color: ["#2d6e41", "#439157", "#63b572"][i % 3])
                         }
@@ -445,10 +454,27 @@ enum StudioFurnitureArt {
 
     static func wallArt(_ ctx: CGContext, _ kind: String, wallRect: CGRect, hue: String) {
         let s = Surface(ctx: ctx)
-        let scale = min(1, wallRect.width / 112, wallRect.height / 32)
-        guard scale > 0 else { return }
-        s.local(wallRect.midX - 56 * scale, wallRect.midY - 16 * scale, scale: scale) {
-            ctx.scaleBy(x: 1, y: 32.0 / 21)
+        guard wallRect.width > 0, wallRect.height > 0 else { return }
+        s.local(wallRect.minX, wallRect.minY) {
+            if kind == "bookshelf" || kind == "shelves" {
+                ctx.scaleBy(x: wallRect.width / 112, y: wallRect.height / 74)
+                for x: CGFloat in [0, 56] {
+                    s.slab(x + 1, 2, 54, 72, walnut, "#4f3220", 4, 1)
+                    for row in 0..<4 {
+                        let y = CGFloat(5 + row * 16)
+                        s.fill(x + 4, y, 48, 14, "#422e24")
+                        spines(s, x: x + 6, baseline: y + 14, count: row == 1 ? 7 : 10)
+                        if row == 1 {
+                            s.oval(x + 41, y + 6, 8, 8, "#b9bca4")
+                            s.oval(x + 43, y + 5, 4, 2, "#8f9888")
+                        }
+                        s.line(x + 3, y + 15, x + 51, y + 15, "#b48754", 1)
+                    }
+                    s.slab(x, 0, 56, 5, "#b6824e", walnut, 2, 1)
+                }
+                return
+            }
+            ctx.scaleBy(x: wallRect.width / 112, y: wallRect.height / 21)
             switch kind {
             case "map", "board", "moodboard":
                 let frame = kind == "board" ? "#a5aaa7" : (kind == "moodboard" ? "#aa7848" : walnut)
@@ -457,6 +483,7 @@ enum StudioFurnitureArt {
                 s.fill(2, 2, 108, 17, backing, 1)
                 if kind == "map" {
                     for x in stride(from: 12, to: 108, by: 12) { s.line(CGFloat(x), 3, CGFloat(x), 18, "#c4cdb026", 0.5) }
+                    for y: CGFloat in [6, 10, 14] { s.line(3, y, 109, y, "#97a78d55", 0.35) }
                     // Coastlines are filled without heavy outlines so the narrow parchment reads at room scale.
                     @MainActor func coast(_ points: [(CGFloat, CGFloat)], _ tint: String) {
                         s.polygon(points, tint, outlined: false)
@@ -478,7 +505,11 @@ enum StudioFurnitureArt {
                         Art.stroke(
                             ctx, CGRect(x: CGFloat(x), y: y, width: 14, height: 6), Art.color([ink, brass, "#438378"][i]),
                             width: 1)
-                        if i < 2 { s.line(CGFloat(x + 14), y + 3, CGFloat(x + 29), 11, ink, 0.6) }
+                        if i < 2 {
+                            let from = CGFloat(x + 14), to = CGFloat(x + 27)
+                            s.line(from, y + 3, to, y + 3, "#586d65", 0.55)
+                            s.polygon([(to-2,y+2),(to,y+3),(to-2,y+4)], "#586d65", outlined: false)
+                        }
                     }
                     s.fill(68, 18, 36, 3, "#919a98", 1)
                     s.fill(74, 17, 7, 2, hue, 1)
@@ -487,22 +518,26 @@ enum StudioFurnitureArt {
                     for (i, x) in [11, 27, 42, 66, 84].enumerated() {
                         s.local(CGFloat(x), 4, angle: i.isMultiple(of: 2) ? 0.10 : -0.09) {
                             s.slab(0, 0, 18, 12, paper, "#736151", 1, 0.5)
-                            s.fill(2, 2, 11, 6, ["#a86d55", "#637e76", hue][i % 3])
+                            switch i {
+                            case 0, 3:
+                                s.fill(2, 1, 14, 7, i == 0 ? "#a76d53" : hue)
+                                s.polygon([(2,8),(8,3),(10,6),(13,4),(16,8)], "#638175", outlined: false)
+                            case 1:
+                                s.fill(0, 0, 18, 12, "#e8ce7d")
+                                s.line(3, 4, 14, 4, walnut, 0.6)
+                            case 2:
+                                Art.stroke(ctx, CGRect(x: 2, y: 2, width: 12, height: 5), Art.color("#687f85"), width: 0.6)
+                                s.line(8, 2, 8, 6, "#687f85", 0.6)
+                                s.fill(4, -1, 8, 2, "#d6c797")
+                            default:
+                                for (j, color) in [hue, "#768e83", "#ae765c"].enumerated() {
+                                    s.fill(2 + CGFloat(j * 5), 2, 4, 6, color)
+                                }
+                            }
                             s.line(2, 9, 10, 9, walnut, 0.6)
                             s.oval(7, -0.5, 2, 2, brass)
                         }
                     }
-                }
-            case "shelves":
-                s.slab(0, 0, 112, 21, walnut, "#493529", 3, 1)
-                s.fill(2, 2, 108, 15, "#493629")
-                s.slab(0, 17, 112, 4, walnut, "#493529", 3, 1)
-                spines(s, x: 6, baseline: 17, count: 8)
-                spines(s, x: 53, baseline: 17, count: 5, scale: 0.85)
-                s.local(96, 11, scale: 0.75) { prop(s, "plant", hue: hue) }
-                s.curve(.init(x: 99, y: 10), .init(x: 107, y: 10), .init(x: 104, y: 20), "#628268", 1.4)
-                for i in 0..<4 {
-                    s.oval(102 + CGFloat(i % 2) * 2, 12 + CGFloat(i) * 1.7, 3.2, 2.2, "#72935c")
                 }
             default: break
             }
@@ -549,9 +584,41 @@ enum StudioFurnitureArt {
         }
         for x in stride(from: r.minX + 5, to: r.maxX - 4, by: 4) {
             s.line(x, r.minY + 2, x, r.maxY - 2, "#201e2419", 0.55)
-            for y in [r.minY - 2, r.maxY] { s.line(x, y, x + 0.5, y + 2, paper, 0.8) }
+        }
+        for y in stride(from: r.minY + 2, to: r.maxY - 1, by: 2.4) {
+            for x in [r.minX - 2, r.maxX] { s.line(x, y + 0.4, x + 2, y, paper, 0.8) }
         }
         s.stitch(r, "#302c2b42")
+    }
+
+    // The top and its four supports share parallel depth edges in floor space.
+    private static func table(_ s: Surface, _ r: CGRect, legHeight: CGFloat, apron: CGFloat) {
+        s.local(r.minX, r.minY) {
+            let w = r.width, h = r.height, d = min(5, h / 5)
+            let bottom = h + apron + legHeight
+            s.shadow(blur: 3, drop: 2) {
+                s.polygon([(7, bottom - h * 0.6), (w, bottom - h * 0.6),
+                           (w - 3, bottom + 2), (5, bottom + 2)], "#48342624", outlined: false)
+            }
+            for rear in [true, false] {
+                let y = rear ? h * 0.42 : h
+                let foot = rear ? bottom - h * 0.58 : bottom
+                for x in [d + (rear ? d : 0), w - d - 9 + (rear ? d : 0)] {
+                    s.polygon([(x,y),(x+5,y),(x+3.6,foot),(x+1,foot)], rear ? "#87603e" : "#bf8b52")
+                    s.line(x+1.4, foot-1, x+3.3, foot-1, walnut, 2)
+                }
+            }
+            s.polygon([(0,h),(w-d,h),(w-d,h+apron),(0,h+apron)], "#a87747")
+            s.polygon([(w-d,h),(w,0),(w,apron),(w-d,h+apron)], walnut)
+            s.polygon([(d,0),(w,0),(w-d,h),(0,h)], "#d5a36a")
+            for i in 1...5 {
+                let y = h * CGFloat(i) / 6
+                let x = d + CGFloat(i % 3) * w * 0.14
+                s.curve(.init(x: x, y: y), .init(x: x+w*0.2, y: y-1.5),
+                        .init(x: x+w*0.52, y: y+0.4), "#986a4159", 0.65)
+            }
+            s.line(2,h-0.8,w-d-1,h-0.8,"#f9d49b",1)
+        }
     }
 
     private static func roundTable(_ s: Surface, _ w: CGFloat, _ h: CGFloat, top: String) {
@@ -566,15 +633,26 @@ enum StudioFurnitureArt {
     }
 
     private static func bentwood(_ s: Surface, x: CGFloat, y: CGFloat, angle: CGFloat, scale: CGFloat = 1) {
-        s.local(x, y, scale: scale, angle: angle) {
-            for x: CGFloat in [-7, 7] {
-                s.line(x, 3, x * 1.18, 9, walnut, 1.8)
-                s.line(x, -2, x * 1.10, -12, walnut, 1.7)
+        s.local(x, y, scale: scale) {
+            let side = sin(angle)
+            for x: CGFloat in [-6, 6] {
+                s.line(x, -2, x * 1.2, 7, "#765237", 1.6)
+                s.line(x, 2, x * 1.2, 13, walnut, 1.8)
             }
-            s.slab(-9, -5, 18, 13, "#bb9165", "#614736", 2, 5)
-            s.oval(-7, -6, 14, 9, "#bc986e")
-            s.curve(.init(x: -8, y: -10), .init(x: 0, y: -15), .init(x: 8, y: -10), ink, 3.4)
-            s.curve(.init(x: -8, y: -10), .init(x: 0, y: -15), .init(x: 8, y: -10), "#a8764b", 2)
+            s.oval(-9, -4, 18, 10, walnut)
+            s.oval(-9, -6, 18, 9, "#c49c6e")
+            let spread = 7 - abs(side) * 3
+            let center = 5 * side
+            let tilt = 3 * side
+            for sign: CGFloat in [-1, 1] {
+                let x = center + sign * spread
+                s.line(x, -2 + sign * tilt, x, -12 + sign * tilt, walnut, 1.6)
+            }
+            let left = CGPoint(x: center - spread, y: -12 - tilt)
+            let right = CGPoint(x: center + spread, y: -12 + tilt)
+            let crest = CGPoint(x: center, y: -17)
+            s.curve(left, crest, right, ink, 3.4)
+            s.curve(left, crest, right, "#a8764b", 2)
         }
     }
 
@@ -582,11 +660,15 @@ enum StudioFurnitureArt {
         let w = r.width
         let h = r.height
         s.local(r.minX, r.minY) {
+            for x in [CGFloat(3), w - 7] {
+                s.slab(x, h - 4, 4, 9, walnut, ink, 2, 1)
+            }
             s.slab(0, 0, w, h, walnut, "#4e3526", 4, 5)
             s.slab(3, 0, w - 6, h * 0.34, leather ? "#b86535" : "#cfb192", leather ? "#884927" : "#927459", 2.4, 4)
             let width = (w - 12) / CGFloat(seats)
             for i in 0..<seats {
                 let x = 6 + CGFloat(i) * width
+                s.slab(x, -4, width - 0.8, h * 0.53, leather ? "#b87c54" : "#d5bfa3", leather ? "#8b5639" : "#a2886e", 3, 4)
                 s.slab(x, h * 0.34, width - 0.8, h * 0.52, leather ? "#bb7847" : "#c2a889", leather ? "#965932" : "#987d65", 2, 3)
                 for dx: CGFloat in [0.32, 0.68] {
                     s.oval(x + width * dx, h * 0.56, 1.8, 1.4, "#805f46")
@@ -604,7 +686,7 @@ enum StudioFurnitureArt {
     }
 
     private static func coffeeTable(_ s: Surface, _ r: CGRect) {
-        s.slab(r.minX, r.minY, r.width, r.height, walnut, "#483627", 3, 4)
+        table(s, r, legHeight: 6, apron: 2)
         s.local(r.midX - 5, r.midY - 1, scale: 0.72, angle: -0.14) { drawProp(s, "notebook", hue: brass) }
         s.local(r.maxX - 6, r.midY - 1, scale: 0.58) { drawProp(s, "mug", hue: brass) }
     }
@@ -628,7 +710,9 @@ enum StudioFurnitureArt {
                 let w: CGFloat = wide ? 84 : 62
                 bentwood(s, x: 0, y: -24, angle: 0)
                 for x in [-w * 0.45, w * 0.45] { bentwood(s, x: x, y: 18, angle: x > 0 ? 2.4 : -2.4) }
-                roundTable(s, w, 41, top: "#cf9f69")
+                table(s, CGRect(x: -w/2, y: -16, width: w, height: 28), legHeight: 15, apron: 4)
+                s.local(w/2 - 9, -10, scale: 0.8) { drawProp(s, "lamp", hue: brass) }
+                s.local(-21, -8, angle: -0.18) { s.slab(-9, -2, 18, 4, "#9db3ba", "#5b7376", 1) }
                 s.local(-4, -2, angle: -0.18) {
                     s.slab(-11, -6, 22, 13, paper, "#a6987b", 1, 1)
                     Art.stroke(ctx, CGRect(x: -8, y: -4, width: 12, height: 7), Art.color("#647a77"), width: 0.7)
@@ -642,53 +726,60 @@ enum StudioFurnitureArt {
                 plant(ctx, CGRect(x: 32, y: wide ? -16 : 1, width: 30, height: 38), variant: 1)
             case .studio:
                 Art.glow(ctx, center: .init(x: -15, y: 12), radius: 34, Art.color("#fff5d8", 0.48))
-                for x: CGFloat in [-55, 12] {
-                    tripod(s, x: x, y: 2)
-                    s.line(x, -30, x, -3, ink, 1.6)
+                for x: CGFloat in [-53, 21] {
+                    tripod(s, x: x, y: 28)
+                    s.line(x, -42, x, 22, "#384043", 2)
                 }
-                s.line(-57, -31, 14, -31, ink, 2.5)
-                s.shadow(blur: 2.5, drop: 2) {
-                    s.polygon([(-51, -30), (8, -30), (8, -5), (17, 24), (-44, 24), (-51, 0)], "#f3efe6")
+                s.line(-55, -42, 23, -42, ink, 3)
+                let sweep = CGMutablePath()
+                sweep.move(to: .init(x: -50, y: -40))
+                sweep.addLine(to: .init(x: 18, y: -40))
+                sweep.addLine(to: .init(x: 18, y: 4))
+                sweep.addQuadCurve(to: .init(x: 21, y: 22), control: .init(x: 18, y: 16))
+                sweep.addLine(to: .init(x: 27, y: 36))
+                sweep.addLine(to: .init(x: -41, y: 36))
+                sweep.addLine(to: .init(x: -47, y: 22))
+                sweep.addQuadCurve(to: .init(x: -50, y: 4), control: .init(x: -50, y: 16))
+                sweep.closeSubpath()
+                s.shadow(blur: 3, drop: 2) {
+                    ctx.addPath(sweep)
+                    ctx.setFillColor(Art.color(paper))
+                    ctx.fillPath()
                 }
-                Art.vgradient(ctx, CGRect(x: -50, y: -29, width: 57, height: 26),
-                              Art.color("#fffdf5"), Art.color("#dfdace"))
-                Art.vgradient(ctx, CGRect(x: -49, y: -4, width: 57, height: 11),
-                              Art.color("#dfdace"), Art.color("#f3efe6"))
-                s.line(-50, -29, 7, -29, paper, 2.4)
-                tripod(s, x: -42, y: 28)
-                s.local(-43, 6, angle: -0.28) {
-                    s.polygon([(-8, -11), (5, -13), (11, -6), (8, 4), (-4, 7), (-11, 0)], ink)
-                    s.polygon([(-6, -10), (5, -11), (8, -5), (6, 2), (-4, 4), (-8, -1)], "#e5dec9")
+                ctx.saveGState()
+                ctx.addPath(sweep)
+                ctx.clip()
+                Art.vgradient(ctx, CGRect(x: -50, y: -40, width: 78, height: 50), Art.color("#fffdf5"), Art.color("#d6d1c6"))
+                Art.vgradient(ctx, CGRect(x: -50, y: 10, width: 78, height: 27), Art.color("#d6d1c6"), Art.color("#faf7ef"))
+                ctx.restoreGState()
+                s.line(-50, -40, 18, -40, paper, 3)
+                tripod(s, x: 46, y: 39)
+                s.line(46, 32, 46, -8, "#454a4c", 2.4)
+                s.local(45, -11, angle: -0.25) {
+                    s.polygon([(-9,-12),(0,-16),(12,-5),(12,4),(0,12),(-11,7)], "#373b3b")
+                    s.polygon([(-9,-12),(0,-16),(1,7),(-10,10)], "#fff3d8")
                 }
-                let x: CGFloat = wide ? 50 : 39
-                bentwood(s, x: x, y: 19, angle: .pi, scale: 0.7)
-                s.slab(x - 18, -7, 36, 21, "#a68a6e", "#575953", 3)
-                s.local(x, -1, scale: 0.64) { drawProp(s, "tablet", hue: hue) }
+                s.local(-29, 21) {
+                    for x: CGFloat in [-6, 0, 6] { s.line(x, -1, x * 1.4, x == 0 ? 8 : 11, walnut, 2) }
+                    s.oval(-9,-6,18,8,"#c49662")
+                }
             case .library:
-                let shelfX: CGFloat = wide ? -82 : -60
-                s.local(shelfX, -38) {
-                    s.slab(0, 0, 67, 44, "#805433", "#573823", 3, 1)
-                    for x: CGFloat in [2, 34] {
-                        for y: CGFloat in [4, 18] {
-                            s.fill(x, y, 30, 12, "#473126")
-                            spines(s, x: x + 2, baseline: y + 11.8, count: 7, scale: 0.81)
-                        }
-                        s.slab(x, 32, 30, 9, walnut, "#4e3223", 1, 1)
-                        s.oval(x + 23, 35, 2, 2, brass)
-                    }
-                }
-                s.local(wide ? 62 : 39, 9, angle: 0.35) {
+                Art.glow(ctx, center: .init(x: 7, y: 5), radius: 25, Art.color("#ffd691", 0.28))
+                s.local(wide ? 62 : 39, -1) {
+                    ctx.concatenate(.init(a: 0.94, b: 0.22, c: -0.16, d: 1, tx: 0, ty: 0))
+                    for x: CGFloat in [-15, 12] { s.slab(x, 17, 4, 10, walnut, ink, 2, 1) }
                     s.slab(-17, -13, 34, 35, "#98592f", walnut, 5, 5)
                     s.slab(-14, -5, 28, 22, "#bb7843", "#8a4b2c", 3, 5)
-                    s.slab(-15, -18, 30, 14, "#b86535", "#92512e", 3, 4)
+                    s.slab(-15, -26, 30, 22, "#b86535", "#92512e", 3, 4)
+                    for x: CGFloat in [-7, 0, 7] { s.oval(x, -18, 2, 2, "#915632") }
                     s.stitch(CGRect(x: -14, y: -18, width: 28, height: 11), "#da9f6d")
                     s.curve(.init(x: -11, y: 12), .init(x: 0, y: 15), .init(x: 11, y: 12), "#e4a16b88", 0.7)
                     for x: CGFloat in [-19, 13] { s.slab(x, -8, 6, 26, "#b47340", "#83492d", 3, 3) }
                 }
-                s.local(wide ? 31 : 18, -10) {
+                s.local(wide ? 29 : 9, -2) {
                     s.oval(-5, 4, 10, 5, walnut)
-                    s.line(0, 5, 0, -14, brass, 2)
-                    s.curve(.init(x: 0, y: -14), .init(x: 1, y: -31), .init(x: 13, y: -22), brass, 2)
+                    s.line(0, 5, 0, -20, brass, 2)
+                    s.curve(.init(x: 0, y: -20), .init(x: 1, y: -34), .init(x: 13, y: -22), brass, 2)
                     Art.glow(ctx, center: .init(x: 14, y: -13), radius: 13, Art.color("#ffe2a3", 0.32))
                     s.polygon([(10, -23), (15, -23), (20, -16), (6, -16)], brass)
                     s.oval(6, -18, 14, 4, "#ffe2a3")
@@ -697,19 +788,27 @@ enum StudioFurnitureArt {
         }
     }
 
+    private static func flutedCounter(_ s: Surface, top: CGRect, face: CGFloat) {
+        let front = top.maxY - 2
+        s.slab(top.minX + 2, front - 1, top.width - 4, face + 2, walnut, "#4f3220", 3)
+        for x in stride(from: top.minX + 4, to: top.maxX - 4, by: 3) {
+            s.line(x, front + 1, x, front + face - 3, "#9e7451", 1.2)
+        }
+        s.slab(top.minX, top.minY, top.width, top.height, "#efe4ce", "#ad9980", 3, 2)
+    }
+
     static func lobbyKitchen(_ ctx: CGContext, _ plan: FloorPlan) {
         let s = Surface(ctx: ctx)
         let bar = plan.counter
-        s.slab(bar.minX, bar.minY, bar.width, bar.height, walnut, "#6b4528", 8, 3)
-        for x in stride(from: bar.minX + 4, to: bar.maxX - 2, by: 4) {
-            s.line(x, bar.maxY - 8, x, bar.maxY - 1, "#4f3d31", 1)
-        }
-        s.slab(bar.minX - 1, bar.minY, bar.width + 2, bar.height - 6, "#3b2d24", "#29221d", 2, 2)
-        s.local(plan.fridge.minX, plan.fridge.minY) {
-            s.slab(0, 0, 26, 34, "#aeb4b1", "#525c60", 4, 3)
-            Art.hgradient(ctx, CGRect(x: 1, y: 1, width: 24, height: 28), Art.color("#d0d1c5"), Art.color("#818b8c"), radius: 2)
-            s.line(1, 11, 25, 11, "#596569")
-            s.slab(20, 14, 2, 11, "#e0e3d8", "#595e5e", 1, 1)
+        flutedCounter(s, top: bar.insetBy(dx: 0, dy: 2), face: 26)
+        s.local(plan.fridge.minX, plan.fridge.minY - 16) {
+            for x: CGFloat in [3, 20] { s.fill(x, 52, 4, 3, ink, 1) }
+            s.polygon([(22,5),(26,0),(26,48),(22,53)], "#748184")
+            s.polygon([(0,5),(4,0),(26,0),(22,5)], "#d3d6cb")
+            s.slab(0, 5, 22, 48, "#b5bcba", "#687477", 2, 2)
+            Art.hgradient(ctx, CGRect(x: 1, y: 6, width: 20, height: 44), Art.color("#e1e2d7"), Art.color("#939d9d"), radius: 1)
+            s.line(1, 22, 21, 22, "#616d70")
+            s.slab(17, 25, 2, 15, "#e8ebe0", "#595e5e", 1, 1)
         }
         s.local(plan.sink.minX, plan.sink.minY) {
             s.slab(0, 0, 18, 13, "#b3b8b2", "#56666a", 1)
@@ -718,7 +817,11 @@ enum StudioFurnitureArt {
             s.curve(.init(x: 5, y: 1), .init(x: 9, y: -6), .init(x: 10, y: 4), "#d1d6ce", 1.7)
         }
         s.local(plan.espresso.minX, plan.espresso.minY) {
-            s.slab(0, 0, 14, 18, ink, "#181b1e", 3, 2)
+            s.slab(-2, -8, 18, 26, "#bcc3be", "#647072", 3, 2)
+            s.fill(0, 6, 14, 9, "#464d4c", 1)
+            s.slab(-3, -9, 20, 4, "#c5ccc6", "#627074", 1, 1)
+            s.oval(11, -2, 2, 2, "#8ddd9e")
+            s.line(6, 8, 14, 10, ink, 1.8)
             s.fill(1, 11, 12, 4, "#969f9e", 1)
             for x: CGFloat in [3, 9] {
                 s.line(x, 6, x + 2, 10, "#ced2c8", 1.5)
@@ -739,11 +842,13 @@ enum StudioFurnitureArt {
             }
         }
         s.local(plan.cooler.midX, plan.cooler.midY) {
-            s.slab(-8, -2, 16, 13, "#c0c3ba", "#79827f", 3)
-            s.slab(-6, -9, 12, 12, "#a3c6c6bd", "#67969bbf", 3, 4)
-            s.oval(-5, -10, 10, 4, "#c0d8d6d9")
-            s.line(-3, -6, -3, -2, "#e3f3e8", 1.3)
-            s.fill(-1, 4, 3, 2, ink, 1)
+            s.slab(-8, -10, 16, 34, "#e6e6dd", "#89928e", 3)
+            s.fill(-5, 0, 10, 12, "#6b777a", 1)
+            s.line(-3, 1, -3, 4, "#d08873", 1.8)
+            s.line(2, 1, 2, 4, "#83aec0", 1.8)
+            s.slab(-6, -24, 12, 16, "#9bc8d5", "#6097ac", 3, 4)
+            s.oval(-5, -25, 10, 4, "#c2e1e5")
+            s.line(-3, -21, -3, -14, "#dfedef", 1.3)
         }
     }
 
@@ -761,16 +866,18 @@ enum StudioFurnitureArt {
                     bentwood(s, x: direction * table.width * 0.58, y: table.height * 0.35,
                              angle: direction * 2.12, scale: 0.85)
                 }
-                roundTable(s, table.width, table.height, top: "#cc9963")
+                for x: CGFloat in [-8, 8] {
+                    for y: CGFloat in [8, 16] { s.line(0, 11, x, y, ink, 2.2) }
+                }
+                s.line(0, -3, 0, 12, "#4b4943", 3.8)
+                roundTable(s, table.width, table.height * 0.63, top: "#cc9963")
                 s.local(2, 0, scale: 0.48) { drawProp(s, "mug", hue: brass) }
             }
         }
         let desk = plan.reception
         s.local(desk.minX, desk.minY) {
-            s.slab(0, 0, desk.width, desk.height, "#afa89b", walnut, 6, 3)
-            for x in stride(from: 3, to: desk.width - 2, by: 3) {
-                s.line(x, desk.height - 6, x, desk.height - 1, "#ae8360")
-            }
+            flutedCounter(s, top: CGRect(x: 0, y: -7, width: desk.width, height: 14), face: 17)
+            s.oval(28, 4, 11, 3, "#7a807b")
             s.slab(25, -3, 16, 8, ink, "#42494b", 1.5, 1)
             s.fill(27, -2, 12, 4, "#536869", 1)
             s.line(33, 5, 33, 7, ink, 2)
@@ -778,40 +885,52 @@ enum StudioFurnitureArt {
         }
     }
 
-    static let chairTexture: SKTexture = Art.texture(CGSize(width: 48, height: 46)) { ctx in
+    static let chairTexture: SKTexture = Art.texture(CGSize(width: 48, height: 50)) { ctx in
         let s = Surface(ctx: ctx)
-        s.shadow(blur: 2, drop: 2) { s.oval(9, 26, 31, 9, "#26180c42") }
-        for (x, y) in [(7, 28), (14, 39), (34, 39), (41, 28), (24, 9)] {
-            s.line(24, 26, CGFloat(x), CGFloat(y), "#61696b", 2.4)
-            s.oval(CGFloat(x) - 2, CGFloat(y) - 1, 4, 3, ink)
+        s.shadow(blur: 2, drop: 1) { s.oval(8, 39, 33, 6, "#26180c30") }
+        for (x, y): (CGFloat, CGFloat) in [(8,38),(14,45),(34,45),(40,38),(25,32)] {
+            s.line(24, 38, x, y, "#343c3c", 2.6)
+            s.oval(x-2, y-1, 4, 3, ink)
         }
-        s.slab(9, 8, 30, 26, "#484440", "#302b28", 4, 9)
-        s.stitch(CGRect(x: 10, y: 9, width: 28, height: 20), "#929e98")
-        for x: CGFloat in [4.5, 38.5] { s.slab(x, 13, 5, 16, "#72665b", "#3a4143", 3, 2.5) }
-        s.curve(.init(x: 9, y: 29), .init(x: 24, y: 38), .init(x: 39, y: 29), walnut, 8)
-        s.curve(.init(x: 9, y: 27), .init(x: 24, y: 35), .init(x: 39, y: 27), "#48433d", 5)
-        s.curve(.init(x: 10, y: 25), .init(x: 23, y: 32), .init(x: 37, y: 26), "#af8664", 1.1)
+        s.slab(22, 30, 5, 10, "#b1b9b4", "#657175", 2)
+        s.slab(10, 23, 28, 13, "#555452", "#292e2e", 4, 5)
+        for x: CGFloat in [6, 37] {
+            s.line(x+2, 25, x+2, 32, "#626967", 2)
+            s.slab(x, 21, 5, 10, "#585652", "#2f3130", 2, 2)
+        }
+        s.slab(11, 5, 26, 23, walnut, "#392b22", 3, 6)
+        s.slab(13, 6, 22, 19, "#575956", "#353b3c", 2, 5)
+        for y: CGFloat in [9,12,15,18,21] {
+            s.curve(.init(x: 16,y: y), .init(x: 24,y: y+2), .init(x: 32,y: y), "#858680", 0.65)
+        }
     }
 
-    static let robotTexture: SKTexture = Art.texture(CGSize(width: 30, height: 34)) { ctx in
+    static let robotTexture: SKTexture = Art.texture(CGSize(width: 34, height: 42)) { ctx in
         let s = Surface(ctx: ctx)
-        s.shadow(blur: 1, drop: 1) { s.oval(4, 27, 22, 4, "#26180c42") }
-        for x: CGFloat in [4, 18] {
-            s.slab(x, 24, 8, 7, "#50565a", "#323437", 2, 3)
-            for dx: CGFloat in [2, 4, 6] { s.line(x + dx, 27, x + dx - 0.5, 29, "#9b9c93", 0.7) }
+        s.shadow(blur: 1.4, drop: 1) { s.oval(4, 35, 25, 4, "#26180c42") }
+        for x: CGFloat in [5, 19] {
+            s.slab(x, 31, 9, 8, "#4c575a", "#2a3033", 2, 3)
+            for dx: CGFloat in [2,4,6] { s.line(x+dx, 35, x+dx-0.6, 37, "#858e88", 0.8) }
         }
-        s.slab(7, 14, 16, 13, "#eeeae1", "#a6a6a1", 3, 5)
-        s.oval(3, 17, 6, 7, "#d3d3cd")
-        s.slab(4, 2, 22, 15, "#fcfaf0", "#babbb6", 2.5, 6)
-        s.slab(6.5, 6, 17, 8, "#36444b", "#20282d", 1, 3)
-        for x: CGFloat in [10, 17] { s.fill(x, 8, 2.5, 3.3, "#2dd4bf", 1.2) }
-        s.line(8, 7, 12, 6.8, "#fff7e64a", 0.7)
-        s.local(18, 19, angle: -0.18) {
+        s.slab(7, 18, 20, 17, "#f4f3eb", "#a7b6b3", 3, 7)
+        s.curve(.init(x: 9,y: 25), .init(x: 16,y: 28), .init(x: 25,y: 24), "#71b6ac", 1.6)
+        s.oval(3, 22, 6, 9, "#dadcd4")
+        s.line(12, 6, 11, 1.5, "#8d9a98", 1)
+        s.oval(10, 0.5, 2.2, 2.2, "#73c6be")
+        for x: CGFloat in [2, 26] { s.slab(x, 10, 5, 8, "#c7cfcd", "#929e9e", 1.5, 2) }
+        s.slab(4, 3, 25, 19, "#fffdf4", "#afbbb8", 3, 8)
+        s.slab(7, 8, 20, 10, "#34464c", "#17272d", 2, 4)
+        for x: CGFloat in [12, 20] {
+            Art.glow(ctx, center: .init(x: x+1.5,y: 13), radius: 3.5, Art.color("#2dd4bf",0.45))
+            s.oval(x, 11, 3, 4, "#2dd4bf")
+        }
+        s.line(9, 10, 14, 9, "#c6ece582", 0.8)
+        s.local(21, 24, angle: -0.18) {
             s.slab(0, 0, 9, 11, "#cc9b64", walnut, 1, 1)
             s.fill(2, 1, 5, 8, paper)
             s.fill(3, -0.5, 3, 2, "#8b918c", 0.5)
             for y: CGFloat in [4, 6] { s.line(3, y, 6, y, walnut, 0.55) }
         }
-        s.oval(24, 20, 4.5, 5, "#e7e5db")
+        s.oval(28, 25, 4.5, 5, "#e7e5db")
     }
 }
