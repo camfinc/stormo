@@ -905,6 +905,34 @@ enum StudioFurnitureArt {
         }
     }
 
+    /// The office chair seen from behind with someone in it, in two parts so the sitter sorts
+    /// between them: the seat, base and arms under the person…
+    static let chairSeatBehind: SKTexture = Art.texture(CGSize(width: 48, height: 50)) { ctx in
+        let s = Surface(ctx: ctx)
+        s.shadow(blur: 2, drop: 1) { s.oval(8, 39, 33, 6, "#26180c30") }
+        for (x, y): (CGFloat, CGFloat) in [(8,38),(14,45),(34,45),(40,38),(25,32)] {
+            s.line(24, 38, x, y, "#343c3c", 2.6)
+            s.oval(x-2, y-1, 4, 3, ink)
+        }
+        s.slab(22, 29, 5, 11, "#b1b9b4", "#657175", 2)
+        s.slab(10, 24, 28, 9, "#4a4a47", "#292e2e", 3, 4)
+        for x: CGFloat in [7, 36] {
+            s.line(x+2.5, 22, x+2.5, 30, "#626967", 2)
+            s.slab(x, 18, 5, 7, "#585652", "#2f3130", 2, 2)
+        }
+    }
+
+    /// …and the back of the backrest over them (seat height up to mid-back).
+    static let chairBackrestBehind: SKTexture = Art.texture(CGSize(width: 48, height: 50)) { ctx in
+        let s = Surface(ctx: ctx)
+        s.slab(22.5, 29, 3, 6, "#7c8480", "#4b5250", 1, 1)
+        s.slab(12, 13, 24, 19, walnut, "#392b22", 3, 6)
+        s.slab(14, 15, 20, 14, "#3d3f3c", "#262928", 1.5, 5)
+        for y: CGFloat in [18, 21, 24, 27] {
+            s.curve(.init(x: 16.5, y: y), .init(x: 24, y: y + 1.6), .init(x: 31.5, y: y), "#5d605b", 0.6)
+        }
+    }
+
     static let robotTexture: SKTexture = Art.texture(CGSize(width: 34, height: 42)) { ctx in
         let s = Surface(ctx: ctx)
         s.shadow(blur: 1.4, drop: 1) { s.oval(4, 35, 25, 4, "#26180c42") }

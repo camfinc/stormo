@@ -39,6 +39,9 @@ enum OfficeStyle: String, CaseIterable, Identifiable {
         self == .studio ? StudioArt.wallFaceHeight : FloorPlan.wallFaceHeight
     }
 
+    /// Whether the server racks stand at the back wall (drawn in elevation) or mid-room.
+    var racksAtBackWall: Bool { self == .studio }
+
     private static let key = "office.style"
 
     static var saved: OfficeStyle {

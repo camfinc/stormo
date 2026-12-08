@@ -248,6 +248,13 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         // The default keeps the old shape and wall.
         let plain = FloorPlan(units: fleet.units, agents: fleet.agents, look: look)
         #expect(plain.wallReserve == FloorPlan.wallFaceHeight)
+        // Racks at the back wall: all below the wall, on one floor line, the dock in front of them.
+        let back = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, wallReserve: 92, racksAtBackWall: true)
+        #expect(back.racks.allSatisfy { $0.rect.minY >= back.server.minY + 92 && back.server.contains($0.rect) })
+        #expect(Set(back.racks.map(\.rect.maxY)).count == 1)
+        #expect(abs(back.racks.map(\.rect.minY).min()! - (back.server.minY + 92 + 12)) < 0.01,
+                "\(back.racks.map(\.rect)) \(back.server) / \(plain.racks.map(\.rect)) \(plain.server)")
+        #expect(back.server.contains(back.dock) && back.dock.y > back.coreRack.maxY)
     }
 
     @Test func lobbyAgentsAndOddUnits() throws {
@@ -302,6 +309,29 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         #expect(back.walking && abs(back.point.x - out.point.x) < 1 && abs(back.point.y - out.point.y) < 1)
         let home = try #require(playback.frame(for: atlas, plan: plan, now: 27_001))
         #expect(home.point == seat && home.pose == .sitType && !home.away)
+        #expect(playback.trail(for: "atlas", now: 27_001) == nil)
+    }
+
+    @Test func trailFollowsTheRouteFromTheSeat() throws {
+        let (fleet, look) = try demo()
+        let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look)
+        let seat = plan.workstation(of: "atlas")!.seat
+        let spot = plan.spot("coffee", for: "atlas")!
+        let route = try #require(plan.path(for: "atlas", to: spot))
+        let playback = OfficePlayback()
+        var atlas = fleet.agents.first { $0.id == "atlas" }!
+        atlas.office = office("coffee", "going", start: 0, end: 10_000, seq: 1)
+        let mid = try #require(playback.frame(for: atlas, plan: plan, now: 5_000))
+        let out = try #require(playback.trail(for: "atlas", now: 5_000))
+        #expect(out.first == seat && out.last == mid.point && out.count >= 2)
+        // Every corner it passes is one of the route's own (it never cuts across).
+        #expect(out.dropLast().allSatisfy { route.contains($0) })
+        _ = playback.frame(for: atlas, plan: plan, now: 10_001)
+        #expect(playback.trail(for: "atlas", now: 10_001) == route)
+        atlas.office = office("coffee", "returning", start: 20_000, end: 30_000, seq: 2)
+        let back = try #require(playback.frame(for: atlas, plan: plan, now: 25_000))
+        let left = try #require(playback.trail(for: "atlas", now: 25_000))
+        #expect(left.first == back.point && left.last == seat)
     }
 
     @Test func awayAndReduceMotion() throws {

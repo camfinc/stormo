@@ -51,6 +51,8 @@ public final class OfficePlayback {
         var seq = -1
         var walk: Walk?
         var hold: Hold = .seated
+        /// The way out to the spot being held (for `trail`).
+        var route: [CGPoint]?
     }
 
     private var people: [String: Person] = [:]
@@ -159,6 +161,7 @@ public final class OfficePlayback {
             p.hold = .seated
             return
         }
+        p.route = path
         switch o.phase {
         case "going":
             p.walk = Walk(path: path, start: o.start, end: end, then: .spot(spot))
@@ -172,6 +175,24 @@ public final class OfficePlayback {
                 p.walk = Walk(path: path.reversed(), start: first ? o.start : now, end: end, then: .seated)
             }
         }
+    }
+
+    /// The way between this person's seat and where they are now, along the walk's own route (through
+    /// doors and halls): the part walked so far going out, the part left coming back, the whole way
+    /// while at a spot. nil at the desk, or on a walk to or from the entrance. Read after `frame`.
+    public func trail(for agent: String, now: Int64) -> [CGPoint]? {
+        guard let p = people[agent] else { return nil }
+        if let w = p.walk, now < w.end, w.path.count > 1, !reduceMotion {
+            let f = Double(now - w.start) / Double(max(1, w.end - w.start))
+            let (pt, seg) = Polyline.point(w.path, at: f)
+            switch w.then {
+            case .spot: return Array(w.path.prefix(seg)) + [pt]
+            case .seated where seg < w.path.count: return [pt] + Array(w.path[seg...])
+            default: return nil
+            }
+        }
+        if case .spot = p.hold, let route = p.route { return route }
+        return nil
     }
 
     // MARK: The sync robot

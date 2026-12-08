@@ -565,49 +565,66 @@ enum StudioArt {
         ctx.restoreGState()
     }
 
-    static func daylightTexture(plan: FloorPlan, hour: Int) -> SKTexture {
+    /// One piece of the hour's light: a small texture and where it sits (floor points).
+    struct LightPatch {
+        var texture: SKTexture
+        var rect: CGRect
+    }
+
+    /// The hour's light as small patches, one per window beam (and, at night, a lamp pool per
+    /// desk), not a bitmap the size of the floor. Soft gradients: one pixel per point.
+    static func daylight(plan: FloorPlan, hour: Int) -> [LightPatch] {
         let day = (6..<19).contains(hour), amber = hour < 8 || hour >= 16
-        // Soft gradients only: one pixel per point is enough, and a ninth of the full-floor memory.
-        return Art.texture(plan.size, scale: 1) { ctx in
-            for office in plan.offices {
-                let r = office.rect
-                let h = wallHeight(for: office, plan: plan)
-                var floor = r.divided(atDistance: h, from: .minYEdge).remainder
-                let left = office.side == .left
-                floor = floor.divided(atDistance: 20, from: left ? .minXEdge : .maxXEdge).remainder
-                ctx.saveGState()
-                ctx.clip(to: floor)
-                let depth: CGFloat = day ? 155 : 82
-                for bay in northWindows(office, height: h) {
-                    beam(ctx, from: CGPoint(x: bay.minX, y: floor.minY), span: CGVector(dx: bay.width, dy: 0),
-                         reach: CGVector(dx: 52, dy: depth), day: day, amber: amber)
-                }
-                for slot in office.windows {
-                    if slot.height > slot.width {
-                        let top = max(slot.minY, floor.minY + 8)
-                        for bay in sideBays(slot, top: top) {
-                            beam(ctx, from: CGPoint(x: left ? floor.minX : floor.maxX, y: bay.minY),
-                                 span: CGVector(dx: 0, dy: bay.height), reach: CGVector(dx: left ? depth : -depth, dy: 50),
-                                 day: day, amber: amber)
-                        }
-                    } else if slot.minY >= r.maxY {
-                        beam(ctx, from: CGPoint(x: slot.minX, y: floor.maxY), span: CGVector(dx: slot.width, dy: 0),
-                             reach: CGVector(dx: 52, dy: -depth), day: day, amber: amber)
-                    }
-                }
-                ctx.restoreGState()
+        var patches: [LightPatch] = []
+        func patch(clip: CGRect, from origin: CGPoint, span: CGVector, reach: CGVector) {
+            let corners = [origin, CGPoint(x: origin.x + span.dx, y: origin.y + span.dy),
+                           CGPoint(x: origin.x + reach.dx, y: origin.y + reach.dy),
+                           CGPoint(x: origin.x + span.dx + reach.dx, y: origin.y + span.dy + reach.dy)]
+            let xs = corners.map(\.x), ys = corners.map(\.y)
+            let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+                .intersection(clip).integral
+            guard !box.isNull, box.width >= 2, box.height >= 2 else { return }
+            let texture = Art.texture(box.size, scale: 1) { ctx in
+                ctx.translateBy(x: -box.minX, y: -box.minY)
+                ctx.clip(to: clip)
+                beam(ctx, from: origin, span: span, reach: reach, day: day, amber: amber)
             }
-            ctx.saveGState()
-            ctx.clip(to: plan.lobby.insetBy(dx: 12, dy: 2))
-            beam(ctx, from: CGPoint(x: plan.entrance.minX, y: plan.lobby.maxY), span: CGVector(dx: plan.entrance.width, dy: 0),
-                 reach: CGVector(dx: 40, dy: -96), day: day, amber: amber)
-            ctx.restoreGState()
-            if !day {
-                for ws in plan.workstations {
-                    wash(ctx, center: CGPoint(x: ws.rect.minX + 18, y: ws.rect.minY + 24),
-                         width: 34, height: 23, color: Art.color("#ffd18d", 0.18))
+            patches.append(LightPatch(texture: texture, rect: box))
+        }
+        for office in plan.offices {
+            let r = office.rect
+            let h = wallHeight(for: office, plan: plan)
+            var floor = r.divided(atDistance: h, from: .minYEdge).remainder
+            let left = office.side == .left
+            floor = floor.divided(atDistance: 20, from: left ? .minXEdge : .maxXEdge).remainder
+            let depth: CGFloat = day ? 155 : 82
+            for bay in northWindows(office, height: h) {
+                patch(clip: floor, from: CGPoint(x: bay.minX, y: floor.minY), span: CGVector(dx: bay.width, dy: 0),
+                      reach: CGVector(dx: 52, dy: depth))
+            }
+            for slot in office.windows {
+                if slot.height > slot.width {
+                    let top = max(slot.minY, floor.minY + 8)
+                    for bay in sideBays(slot, top: top) {
+                        patch(clip: floor, from: CGPoint(x: left ? floor.minX : floor.maxX, y: bay.minY),
+                              span: CGVector(dx: 0, dy: bay.height), reach: CGVector(dx: left ? depth : -depth, dy: 50))
+                    }
+                } else if slot.minY >= r.maxY {
+                    patch(clip: floor, from: CGPoint(x: slot.minX, y: floor.maxY), span: CGVector(dx: slot.width, dy: 0),
+                          reach: CGVector(dx: 52, dy: -depth))
                 }
             }
         }
+        patch(clip: plan.lobby.insetBy(dx: 12, dy: 2), from: CGPoint(x: plan.entrance.minX, y: plan.lobby.maxY),
+              span: CGVector(dx: plan.entrance.width, dy: 0), reach: CGVector(dx: 40, dy: -96))
+        if !day {
+            let pool = Art.texture(CGSize(width: 68, height: 46), scale: 1) { ctx in
+                wash(ctx, center: CGPoint(x: 34, y: 23), width: 34, height: 23, color: Art.color("#ffd18d", 0.18))
+            }
+            for ws in plan.workstations {
+                patches.append(LightPatch(texture: pool, rect: CGRect(x: ws.rect.minX + 18 - 34, y: ws.rect.minY + 24 - 23, width: 68, height: 46)))
+            }
+        }
+        return patches
     }
 }

@@ -66,6 +66,11 @@ bridge:
 office:
   clocks:                         # lobby wall of the office UI
     - { city: Lisbon, tz: Europe/Lisbon }
+  units:                          # each unit's room; set wall and floor for every unit: one left out
+    sales:                        # gets a look picked from its id's hash (moodboard puts a photo studio in it)
+      hue: "#2dd4bf"
+      wall: map                   # map | board | moodboard | shelves: the back wall, and the zone that goes with it
+      floor: wood                 # wood | carpet | concrete | library
 
 capabilities:                     # heavy or shared calls the core runs for agents (docs/capabilities.md): granted in agent.yaml capabilities:
   # audio.transcribe: {template: transcribe}   # a bundled template (transcribe, browser, video): a service booted on demand, asleep when idle

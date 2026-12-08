@@ -465,6 +465,37 @@ enum BlueprintConduit {
         return root
     }
 
+    /// The dashed way a person has walked, along its own corners (floor points), with an arrow at
+    /// the person's end, stopping short of the portrait.
+    static func makeTrail(along route: [CGPoint], floorHeight: CGFloat) -> SKShapeNode {
+        var pts = rounded(route.map { spritePoint($0, floorHeight: floorHeight) })
+        guard pts.count > 1 else { return SKShapeNode() }
+        // Stop 24 pt before the end so the arrow meets the portrait's edge.
+        var cut: CGFloat = 24
+        while pts.count > 1, cut > 0 {
+            let a = pts[pts.count - 2], b = pts[pts.count - 1]
+            let d = distance(a, b)
+            if d > cut {
+                pts[pts.count - 1] = CGPoint(x: b.x - (b.x - a.x) * cut / d, y: b.y - (b.y - a.y) * cut / d)
+                cut = 0
+            } else {
+                pts.removeLast()
+                cut -= d
+            }
+        }
+        guard pts.count > 1 else { return SKShapeNode() }
+        let ink = Art.nsColor(BlueprintInk.graphite, 0.55)
+        let trail = trace(path(pts).copy(dashingWithPhase: 0, lengths: [3, 4]), color: ink, width: 1.2)
+        let tip = pts[pts.count - 1], from = pts[pts.count - 2]
+        let angle = atan2(tip.y - from.y, tip.x - from.x)
+        let arrow = CGMutablePath()
+        arrow.move(to: CGPoint(x: tip.x - 5 * cos(angle - .pi / 6), y: tip.y - 5 * sin(angle - .pi / 6)))
+        arrow.addLine(to: tip)
+        arrow.addLine(to: CGPoint(x: tip.x - 5 * cos(angle + .pi / 6), y: tip.y - 5 * sin(angle + .pi / 6)))
+        trail.addChild(trace(arrow, color: ink, width: 1.2))
+        return trail
+    }
+
     static func makeTrail(from deskSeat: CGPoint, to current: CGPoint, floorHeight: CGFloat) -> SKShapeNode {
         let a = spritePoint(deskSeat, floorHeight: floorHeight), b = spritePoint(current, floorHeight: floorHeight)
         let length = distance(a, b)

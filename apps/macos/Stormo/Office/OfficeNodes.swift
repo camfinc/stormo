@@ -563,21 +563,27 @@ enum LabelArt: OfficeOverlayArt {
 
     /// A room from far away: its name and its people by what they are doing.
     static func room(name: String, hue: String, summary s: RoomSummary) -> SKTexture {
-        cached("room|\(name)|\(hue)|\(s.working)|\(s.idle)|\(s.attention)|\(s.offShift)|\(s.toReview)") {
-            let title = Art.attributed(name.uppercased(), Art.font(13, weight: .heavy, mono: true), Art.nsColor(OfficeTheme.ink), kern: 1.2)
+        room(name: name, hue: hue, summary: s, light: false)
+    }
+
+    /// `light`: the warm paper plate of a sunlit floor (Studio), like its name tags.
+    static func room(name: String, hue: String, summary s: RoomSummary, light: Bool) -> SKTexture {
+        cached("room|\(name)|\(hue)|\(s.working)|\(s.idle)|\(s.attention)|\(s.offShift)|\(s.toReview)|\(light)") {
+            let ink = light ? "#2a211b" : OfficeTheme.ink
+            let title = Art.attributed(name.uppercased(), Art.font(13, weight: .heavy, mono: true), Art.nsColor(ink), kern: 1.2)
             let counts: [(Int, String)] = [(s.working, OfficePalette.busy), (s.idle, OfficePalette.ok), (s.attention, OfficePalette.bad),
                                            (s.offShift, OfficePalette.off), (s.toReview, OfficePalette.gold)].filter { $0.0 > 0 }
-            let numbers = counts.map { Art.attributed("\($0.0)", Art.font(15, weight: .heavy, mono: true), Art.nsColor(OfficeTheme.ink)) }
-            let empty = Art.attributed("nobody here", Art.font(11, weight: .semibold), Art.nsColor(OfficeTheme.ink2))
+            let numbers = counts.map { Art.attributed("\($0.0)", Art.font(15, weight: .heavy, mono: true), Art.nsColor(ink)) }
+            let empty = Art.attributed("nobody here", Art.font(11, weight: .semibold), Art.nsColor(light ? "#6b5d50" : OfficeTheme.ink2))
             let row = counts.isEmpty ? empty.size().width : numbers.reduce(CGFloat(0)) { $0 + 13 + $1.size().width } + 12 * CGFloat(counts.count - 1)
             let ts = title.size()
             let size = CGSize(width: max(ts.width, row) + 32 + 4, height: 62 + 4)
             return Art.texture(size) { ctx in
                 let panel = CGRect(x: 2, y: 2, width: size.width - 4, height: 62)
-                Art.shadowed(ctx, blur: 6, offset: CGSize(width: 0, height: 3), alpha: 0.45) {
-                    Art.fill(ctx, panel, Art.color(OfficeTheme.pillBg, 0.92), radius: 10)
+                Art.shadowed(ctx, blur: 6, offset: CGSize(width: 0, height: 3), alpha: light ? 0.25 : 0.45) {
+                    Art.fill(ctx, panel, Art.color(light ? "#fbf6ec" : OfficeTheme.pillBg, light ? 0.96 : 0.92), radius: 10)
                 }
-                Art.stroke(ctx, panel, Art.color(OfficeTheme.wallBevel), width: 1, radius: 10)
+                Art.stroke(ctx, panel, Art.color(light ? "#c9b79c" : OfficeTheme.wallBevel), width: 1, radius: 10)
                 let barWidth = min(36, panel.width - 20)
                 Art.fill(ctx, CGRect(x: panel.midX - barWidth / 2, y: panel.minY + 4, width: barWidth, height: 1.5), Art.color(hue, 0.72), radius: 0.75)
                 Art.text(title, at: CGPoint(x: panel.midX - ts.width / 2, y: panel.minY + 10))

@@ -108,10 +108,13 @@ public struct FloorPlan: Sendable {
     /// `fitting` is the width/height of the view it fills: the floor takes that shape (taller rows,
     /// or wider offices and middle) so it fills the view edge to edge, within `shapes` (beyond them
     /// it is shown with a margin). `wallReserve` is the back wall's depth (see `wallReserve`).
+    /// `racksAtBackWall` stands the server racks just in front of the server room's back wall (a
+    /// view that draws them in elevation) instead of in the middle of the room.
     public init(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks: [String] = [], fitting aspect: CGFloat? = nil,
-                shapes: ClosedRange<CGFloat> = FloorPlan.aspectRange, wallReserve: CGFloat = FloorPlan.wallFaceHeight) {
+                shapes: ClosedRange<CGFloat> = FloorPlan.aspectRange, wallReserve: CGFloat = FloorPlan.wallFaceHeight,
+                racksAtBackWall: Bool = false) {
         self.wallReserve = max(FloorPlan.wallFaceHeight, wallReserve)
-        layout(units: units, agents: agents, look: look, clocks: clocks, aspect: aspect, shapes: shapes)
+        layout(units: units, agents: agents, look: look, clocks: clocks, aspect: aspect, shapes: shapes, racksAtBackWall: racksAtBackWall)
     }
 
     /// The shapes a floor can stretch to; beyond them it is shown with a margin.
@@ -133,7 +136,7 @@ public struct FloorPlan: Sendable {
     }
 
     private mutating func layout(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks cities: [String], aspect: CGFloat?,
-                                 shapes: ClosedRange<CGFloat>) {
+                                 shapes: ClosedRange<CGFloat>, racksAtBackWall: Bool) {
         let rooms = units.filter { $0.id != "group" }
         let roomIDs = Set(rooms.map(\.id))
         let left = rooms.enumerated().filter { $0.offset % 2 == 0 }.map(\.element)
@@ -241,7 +244,10 @@ public struct FloorPlan: Sendable {
         let kinds: [Rack.Kind] = [.net, .core, .fleet, .ups]
         let widths: [Rack.Kind: CGFloat] = [.net: 46, .core: 132, .fleet: 74, .ups: 46]
         let totalW = kinds.reduce(CGFloat(0)) { $0 + widths[$1]! } + 9 * CGFloat(kinds.count - 1)
-        let bottom = server.minY + 70 + (server.height - 110 + rackBlock) / 2
+        // Racks stand on one line: centred in the room, or with the tallest just below the back wall.
+        let bottom = racksAtBackWall
+            ? server.minY + wallReserve + 12 + rackBlock
+            : server.minY + 70 + (server.height - 110 + rackBlock) / 2
         var rx = server.midX - totalW / 2
         for k in kinds {
             let h = Self.rackHeight(k, agents: agents.count)
