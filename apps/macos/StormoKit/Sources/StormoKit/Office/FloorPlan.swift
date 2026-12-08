@@ -60,6 +60,17 @@ public struct FloorPlan: Sendable {
         public var inLobby: Bool
     }
 
+    /// A straight run of wall, as the band of floor it stands on, with the doorways cut through it.
+    /// Together they enclose every room, hall and the building (a plan view draws them as walls).
+    public struct Wall: Sendable, Equatable {
+        public var rect: CGRect
+        /// Doorways through it (each inside `rect`, across its full thickness).
+        public var openings: [CGRect]
+        /// Part of the building's outside shell (windows sit in these).
+        public var outer: Bool
+        public var vertical: Bool { rect.height > rect.width }
+    }
+
     public struct Rack: Sendable {
         public enum Kind: String, Sendable { case net, core, fleet, ups }
         public var kind: Kind
@@ -88,6 +99,7 @@ public struct FloorPlan: Sendable {
     public private(set) var lobbyDoors: [Side: CGRect] = [:]
     public private(set) var serverDoor: CGRect = .zero
     public private(set) var entrance: CGRect = .zero
+    public private(set) var walls: [Wall] = []
     // Lobby furniture.
     public private(set) var fridge: CGRect = .zero
     public private(set) var counter: CGRect = .zero
@@ -301,6 +313,41 @@ public struct FloorPlan: Sendable {
         let doorY = lobby.maxY - lobby.height * 0.3 - 60
         lobbyDoors = [.left: CGRect(x: lobby.minX - Self.gap, y: doorY, width: Self.gap, height: 60),
                       .right: CGRect(x: lobby.maxX, y: doorY, width: Self.gap, height: 60)]
+        buildWalls(xHallL: xHallL, xHallR: xHallR, xMid: xMid, middleWidth: middleWidth, inner: inner)
+    }
+
+    /// The walls: the shell, the two office columns' hall walls, the middle column's, and the
+    /// partitions between stacked rooms, each with its doors.
+    private mutating func buildWalls(xHallL: CGFloat, xHallR: CGFloat, xMid: CGFloat, middleWidth: CGFloat, inner: CGFloat) {
+        let w = Self.wall, g = Self.gap
+        let top = w, bottom = w + inner
+        func doors(_ rects: [CGRect], in band: CGRect) -> [CGRect] {
+            rects.filter { band.intersects($0) }.map { $0.intersection(band) }.sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+        }
+        var list: [Wall] = []
+        // The shell: top and bottom run the whole width, the sides between them.
+        list.append(Wall(rect: CGRect(x: 0, y: 0, width: size.width, height: w), openings: [], outer: true))
+        let base = CGRect(x: 0, y: bottom, width: size.width, height: w)
+        list.append(Wall(rect: base, openings: doors([entrance], in: base), outer: true))
+        list.append(Wall(rect: CGRect(x: 0, y: top, width: w, height: inner), openings: [], outer: true))
+        list.append(Wall(rect: CGRect(x: size.width - w, y: top, width: w, height: inner), openings: [], outer: true))
+        // Office columns to their halls, the halls to the middle column.
+        let officeDoors = offices.map(\.door), middleDoors = Array(lobbyDoors.values)
+        for x in [xHallL - g, xHallR + Self.hall] {
+            let band = CGRect(x: x, y: top, width: g, height: inner)
+            list.append(Wall(rect: band, openings: doors(officeDoors, in: band), outer: false))
+        }
+        for x in [xMid - g, xMid + middleWidth] {
+            let band = CGRect(x: x, y: top, width: g, height: inner)
+            list.append(Wall(rect: band, openings: doors(middleDoors, in: band), outer: false))
+        }
+        // Between stacked rooms.
+        for o in offices where o.rect.maxY < bottom - 1 {
+            list.append(Wall(rect: CGRect(x: o.rect.minX, y: o.rect.maxY, width: o.rect.width, height: g), openings: [], outer: false))
+        }
+        let split = CGRect(x: server.minX, y: server.maxY, width: server.width, height: g)
+        list.append(Wall(rect: split, openings: doors([serverDoor], in: split), outer: false))
+        walls = list
     }
 
     private mutating func placeDesks(_ ids: [String?], unit: String, office: String?, centerX: CGFloat, top: CGFloat) {

@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import SpriteKit
 import StormoKit
 
@@ -46,6 +47,34 @@ private enum BlueprintInk {
         case OfficePalette.gold: "#ca8a04"
         default: color
         }
+    }
+}
+
+/// Avatars as ink: monochrome and a little harder, as a drawing would show a person.
+@MainActor enum InkPortrait {
+    private static var cache: [ObjectIdentifier: NSImage] = [:]
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+
+    static func of(_ image: NSImage) -> NSImage {
+        let key = ObjectIdentifier(image)
+        if let done = cache[key] { return done }
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return image }
+        var ci = CIImage(cgImage: cg)
+        if let noir = CIFilter(name: "CIPhotoEffectNoir") {
+            noir.setValue(ci, forKey: kCIInputImageKey)
+            ci = noir.outputImage ?? ci
+        }
+        if let controls = CIFilter(name: "CIColorControls") {
+            controls.setValue(ci, forKey: kCIInputImageKey)
+            controls.setValue(1.35, forKey: kCIInputContrastKey)
+            controls.setValue(0.04, forKey: kCIInputBrightnessKey)
+            ci = controls.outputImage ?? ci
+        }
+        guard let out = context.createCGImage(ci, from: ci.extent) else { return image }
+        let ink = NSImage(cgImage: out, size: image.size)
+        if cache.count > 64 { cache.removeAll() }
+        cache[key] = ink
+        return ink
     }
 }
 
@@ -101,7 +130,7 @@ final class BlueprintTokenNode: SKNode {
             ctx.addEllipse(in: face)
             ctx.clip()
             Art.circle(ctx, center, 17, Art.color(BlueprintInk.portrait))
-            if let avatar, avatar.size.width > 0, avatar.size.height > 0 {
+            if let avatar = avatar.map(InkPortrait.of), avatar.size.width > 0, avatar.size.height > 0 {
                 let scale = max(face.width / avatar.size.width, face.height / avatar.size.height) * 1.04
                 let frame = CGRect(center: center, size: CGSize(width: avatar.size.width * scale, height: avatar.size.height * scale))
                 avatar.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -147,6 +176,36 @@ enum BlueprintLabelArt: OfficeOverlayArt {
     private static func label(_ value: String, size: CGFloat, weight: NSFont.Weight = .semibold,
                               color: String = BlueprintInk.graphite, mono: Bool = false, kern: CGFloat = 0) -> NSAttributedString {
         Art.attributed(value, Art.font(size, weight: weight, mono: mono), Art.nsColor(color), kern: kern)
+    }
+
+    /// A drawing's caption under a token: the name in small mono capitals with a dot in the mode's
+    /// colour, on a scrap of vellum so it reads over lines. The full tag is for hover and selection.
+    static func caption(name: String, ring: String) -> SKTexture {
+        cached("caption|\(name)|\(ring)") {
+            let n = label(name.uppercased(), size: 9.5, weight: .semibold, mono: true, kern: 0.8)
+            let size = CGSize(width: min(n.size().width, 120) + 22, height: n.size().height + 6)
+            return Art.texture(size) { ctx in
+                Art.fill(ctx, CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1), Art.color(BlueprintInk.vellum, 0.9), radius: 2)
+                Art.circle(ctx, CGPoint(x: 7, y: size.height / 2), 2.6, Art.color(ring))
+                Art.text(n, at: CGPoint(x: 13, y: (size.height - n.size().height) / 2), maxWidth: 120)
+            }
+        }
+    }
+
+    /// The SWARM CORE callout's text: what the live links are doing.
+    static func callout(_ lines: [String]) -> SKTexture {
+        cached("callout|\(lines.joined(separator: "|"))") {
+            let texts = lines.enumerated().map { i, t in label(t, size: i == 0 ? 9 : 8.5, weight: i == 0 ? .semibold : .medium, mono: true, kern: 0.6) }
+            let width = (texts.map { $0.size().width }.max() ?? 0) + 4
+            let height = texts.reduce(CGFloat(0)) { $0 + $1.size().height + 1 } + 2
+            return Art.texture(CGSize(width: width, height: height)) { ctx in
+                var y: CGFloat = 1
+                for t in texts {
+                    Art.text(t, at: CGPoint(x: 2, y: y))
+                    y += t.size().height + 1
+                }
+            }
+        }
     }
 
     static func tag(name: String, status: String, ring: String, stacked: Bool) -> SKTexture {
@@ -416,14 +475,15 @@ enum BlueprintConduit {
         }
     }
 
-    static func makeNode(plan: FloorPlan, from coreRect: CGRect, to target: CGPoint, floorHeight: CGFloat, still: Bool) -> SKNode {
+    /// The live link to a desk: the bus's middle strand from the rack row into the room, then to the
+    /// person's chair.
+    static func makeNode(plan: FloorPlan, to ws: FloorPlan.Workstation, floorHeight: CGFloat, still: Bool) -> SKNode {
         let root = SKNode()
-        let side: FloorPlan.Side = target.x < coreRect.midX ? .left : .right
-        let origin = CGPoint(x: side == .left ? coreRect.minX : coreRect.maxX, y: coreRect.midY)
-        let hallX = plan.halls[side]?.midX ?? (origin.x + target.x) / 2
-        let vertices = abs(origin.y - target.y) < 0.01
-            ? [origin, target]
-            : [origin, CGPoint(x: hallX, y: origin.y), CGPoint(x: hallX, y: target.y), target]
+        let room = plan.office(ws.office)
+        let side: FloorPlan.Side = room?.side ?? (ws.seat.x < plan.coreRack.midX ? .left : .right)
+        guard var vertices = BlueprintArt.busRoute(plan, office: room, side: side, lane: 0), let last = vertices.last else { return root }
+        let target = ws.seat
+        vertices += [CGPoint(x: last.x, y: target.y), target]
         let points = rounded(vertices.map { spritePoint($0, floorHeight: floorHeight) })
         let length = Polyline.length(points)
         guard points.count > 1, length > 0 else { return root }

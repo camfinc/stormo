@@ -6,6 +6,27 @@ enum BlueprintArt {
     static let paperColor = "#f3efe6"
     static let inkColor = "#1c1f26"
 
+    /// One strand of the bus from the rack row to a room (nil: the lobby's people), in floor points:
+    /// out the side of the rack row, along the hall, in at the room's door. `lane` offsets the
+    /// strand (−4, 0, 4) without the three ever crossing. The live link runs on lane 0.
+    static func busRoute(_ p: FloorPlan, office: FloorPlan.Office?, side: FloorPlan.Side, lane: CGFloat) -> [CGPoint]? {
+        guard let hall = p.halls[side], !p.racks.isEmpty, let door = office?.door ?? p.lobbyDoors[side] else { return nil }
+        let left = side == .left
+        let x0 = left ? p.racks.map(\.rect.minX).min()! - 6 : p.racks.map(\.rect.maxX).max()! + 6
+        let y0 = p.coreRack.midY + lane
+        let hx = hall.midX + (left ? lane : -lane)
+        let dy = door.midY + lane
+        let room = office?.rect ?? p.lobby
+        // Into an office it turns away from the middle; into the lobby, towards it.
+        let inside = (office != nil) == left ? room.maxX - 30 : room.minX + 30
+        return [CGPoint(x: x0, y: y0), CGPoint(x: hx, y: y0), CGPoint(x: hx, y: dy), CGPoint(x: inside, y: dy)]
+    }
+
+    /// Where the SWARM CORE telemetry callout's text starts (its leader is drawn in the floor).
+    static func calloutPoint(_ p: FloorPlan) -> CGPoint {
+        CGPoint(x: p.coreRack.maxX + 26, y: p.coreRack.maxY + 30)
+    }
+
     static func texture(_ input: BuildingArt.Input) -> SKTexture {
         Art.texture(input.plan.size) { Draft(ctx: $0).draw(input) }
     }
@@ -60,19 +81,12 @@ enum BlueprintArt {
         func draw(_ input: BuildingArt.Input) {
             let plan = input.plan
             let bounds = CGRect(origin: .zero, size: plan.size)
+            // Clean vellum: no grid. The drawing's weight is in its walls.
             Art.fill(ctx, bounds, paper)
-            let grid = Art.color("#dfd8c9", 0.7)
-            for x in stride(from: CGFloat(28), to: bounds.width, by: 28) {
-                Art.line(ctx, CGPoint(x: x, y: 12), CGPoint(x: x, y: bounds.height - 12), grid, width: 0.5)
-            }
-            for y in stride(from: CGFloat(28), to: bounds.height, by: 28) {
-                Art.line(ctx, CGPoint(x: 12, y: y), CGPoint(x: bounds.width - 12, y: y), grid, width: 0.5)
-            }
-            walls(plan, bounds)
+            buses(plan, occupied: Set(input.agents.values.map(\.unit)))
             for room in plan.offices {
                 let r = room.rect
-                label(input.look.shortName(room.unit.name).uppercased(), r.minX + 18, r.minY + 14,
-                      title: true, width: r.width - 130)
+                roomName(input.look.shortName(room.unit.name).uppercased(), centerX: r.midX, y: r.minY + 22, width: r.width - 200)
                 wallSymbol(room.wall, in: r)
             }
             for zone in plan.zones { zoneFurniture(zone) }
@@ -82,7 +96,51 @@ enum BlueprintArt {
                 let count = ws.agent.flatMap { input.agents[$0] }.map { input.look.desk(for: $0).apps.count } ?? 1
                 workstation(ws, monitors: count)
             }
+            walls(plan, bounds)
             indices(bounds)
+        }
+
+        /// A room's name, centred, in light spaced capitals (the plan's own lettering, not a UI label).
+        func roomName(_ text: String, centerX: CGFloat, y: CGFloat, width: CGFloat) {
+            let s = Art.attributed(text, Art.font(16, weight: .regular), Art.nsColor(BlueprintArt.inkColor), kern: 2.6)
+            let scale = min(1, max(60, width) / max(1, s.size().width))
+            local(centerX - s.size().width * scale / 2, y) {
+                ctx.scaleBy(x: scale, y: scale)
+                s.draw(at: .zero)
+            }
+        }
+
+        /// The quiet data buses: three strands from the rack row, out through the hall, into every
+        /// room with people in it (the live link over one of them brightens while a call runs).
+        func buses(_ p: FloorPlan, occupied: Set<String>) {
+            var targets: [(FloorPlan.Office?, FloorPlan.Side)] = p.offices.filter { occupied.contains($0.unit.id) }.map { ($0, $0.side) }
+            if p.workstations.contains(where: { $0.office == nil && $0.agent != nil }) {
+                targets += [(nil, .left)]
+            }
+            for (office, side) in targets {
+                let mix: CGFloat = side == .left ? 0.20 : 0.74
+                let color = Art.mix("#2dd4bf", "#6366f1", mix).copy(alpha: 0.5) ?? Art.color("#2dd4bf", 0.5)
+                for lane in [-4, 0, 4] as [CGFloat] {
+                    guard let route = BlueprintArt.busRoute(p, office: office, side: side, lane: lane) else { continue }
+                    ctx.saveGState()
+                    ctx.setStrokeColor(color)
+                    ctx.setLineWidth(lane == 0 ? 1.3 : 0.9)
+                    ctx.setLineJoin(.round)
+                    ctx.addLines(between: route)
+                    ctx.strokePath()
+                    ctx.restoreGState()
+                    if lane == 0 {
+                        for corner in route.dropFirst().dropLast() + [route[0], route[route.count - 1]] {
+                            let r = CGRect(x: corner.x - 2.4, y: corner.y - 2.4, width: 4.8, height: 4.8)
+                            ctx.setFillColor(paper)
+                            ctx.fillEllipse(in: r)
+                            ctx.setStrokeColor(color.copy(alpha: 0.8) ?? color)
+                            ctx.setLineWidth(1)
+                            ctx.strokeEllipse(in: r)
+                        }
+                    }
+                }
+            }
         }
 
         func indices(_ r: CGRect) {
@@ -119,47 +177,86 @@ enum BlueprintArt {
             Art.stroke(ctx, r, ink, width: 1.2)
         }
 
-        func walls(_ p: FloorPlan, _ bounds: CGRect) {
-            let frame = bounds.insetBy(dx: 13, dy: 13)
-            for hall in p.halls.values {
-                for x in [hall.minX - 6, hall.maxX] {
-                    section(CGRect(x: x, y: frame.minY, width: 6, height: frame.height))
+        /// One run of poché wall: two ink faces, a 45° hatch between them, open at its doorways
+        /// (with jambs). Ends that meet another wall run on a little, so a T-junction has no line across it.
+        func poche(_ band: CGRect, openings: [CGRect], vertical: Bool) {
+            let lo = vertical ? band.minY : band.minX, hi = vertical ? band.maxY : band.maxX
+            var cuts: [ClosedRange<CGFloat>] = openings.map { vertical ? $0.minY...$0.maxY : $0.minX...$0.maxX }
+                .filter { $0.upperBound > lo && $0.lowerBound < hi }.sorted { $0.lowerBound < $1.lowerBound }
+            cuts.append(hi...hi)
+            var from = lo, fromDoor = false
+            for cut in cuts {
+                let to = max(from, cut.lowerBound), toDoor = cut.lowerBound < hi
+                if to - from > 0.5 {
+                    let a = from - (fromDoor ? 0 : 1.6), b = to + (toDoor ? 0 : 1.6)
+                    let piece = vertical ? CGRect(x: band.minX, y: a, width: band.width, height: b - a)
+                                         : CGRect(x: a, y: band.minY, width: b - a, height: band.height)
+                    Art.fill(ctx, piece, paper)
+                    ctx.saveGState()
+                    ctx.clip(to: piece)
+                    ctx.setStrokeColor(Art.color(BlueprintArt.inkColor, 0.62))
+                    ctx.setLineWidth(0.6)
+                    let span = piece.width + piece.height
+                    for t in stride(from: -span, through: span, by: 3.4) {
+                        ctx.move(to: CGPoint(x: piece.minX + t, y: piece.maxY))
+                        ctx.addLine(to: CGPoint(x: piece.minX + t + piece.height, y: piece.minY))
+                    }
+                    ctx.strokePath()
+                    ctx.restoreGState()
+                    let faces: [(CGPoint, CGPoint)] = vertical
+                        ? [(CGPoint(x: band.minX, y: a), CGPoint(x: band.minX, y: b)), (CGPoint(x: band.maxX, y: a), CGPoint(x: band.maxX, y: b))]
+                        : [(CGPoint(x: a, y: band.minY), CGPoint(x: b, y: band.minY)), (CGPoint(x: a, y: band.maxY), CGPoint(x: b, y: band.maxY))]
+                    for (u, v) in faces { Art.line(ctx, u, v, ink, width: 1.5) }
+                    for (edge, door) in [(a, fromDoor), (b, toDoor)] where door {
+                        if vertical { Art.line(ctx, CGPoint(x: band.minX, y: edge), CGPoint(x: band.maxX, y: edge), ink, width: 1.2) }
+                        else { Art.line(ctx, CGPoint(x: edge, y: band.minY), CGPoint(x: edge, y: band.maxY), ink, width: 1.2) }
+                    }
                 }
+                from = cut.upperBound
+                fromDoor = true
             }
-            for r in p.offices.map(\.rect) + [p.server] where r.maxY < p.lobby.maxY - 1 {
-                section(CGRect(x: max(r.minX, frame.minX), y: r.maxY,
-                               width: min(r.maxX, frame.maxX) - max(r.minX, frame.minX), height: 6))
+        }
+
+        /// The plan's walls (FloorPlan.walls), heavier than the floor's thin gaps: the shell drawn
+        /// on the sheet's frame (inside the index margin), the inner walls where they stand.
+        func walls(_ p: FloorPlan, _ bounds: CGRect) {
+            let frame = bounds.insetBy(dx: 13, dy: 13), t: CGFloat = 8
+            for wall in p.walls where !wall.outer {
+                var band = wall.rect.intersection(frame)
+                guard !band.isNull else { continue }
+                band = wall.vertical ? band.insetBy(dx: -1.5, dy: 0) : band.insetBy(dx: 0, dy: -1.5)
+                poche(band, openings: wall.openings, vertical: wall.vertical)
             }
-            for x in [frame.minX, frame.maxX - 6] {
-                section(CGRect(x: x, y: frame.minY, width: 6, height: frame.height))
-            }
-            for y in [frame.minY, frame.maxY - 6] {
-                section(CGRect(x: frame.minX, y: y, width: frame.width, height: 6))
+            let e = p.entrance
+            poche(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: t), openings: [], vertical: false)
+            poche(CGRect(x: frame.minX, y: frame.maxY - t, width: frame.width, height: t),
+                  openings: [CGRect(x: e.minX, y: frame.maxY - t, width: e.width, height: t)], vertical: false)
+            for x in [frame.minX, frame.maxX - t] {
+                poche(CGRect(x: x, y: frame.minY, width: t, height: frame.height), openings: [], vertical: true)
             }
             for room in p.offices {
                 for w in room.windows {
                     if w.height > w.width {
-                        local(room.side == .left ? frame.minX + 6 : frame.maxX, w.minY, angle: .pi / 2) {
-                            glazing(w.height)
+                        local(room.side == .left ? frame.minX + t : frame.maxX, w.minY, angle: .pi / 2) {
+                            glazing(w.height, thickness: t)
                         }
                     } else {
-                        local(w.minX, w.midY < p.server.minY ? frame.minY : frame.maxY - 6) { glazing(w.width) }
+                        local(w.minX, w.midY < p.server.minY ? frame.minY : frame.maxY - t) { glazing(w.width, thickness: t) }
                     }
                 }
-                verticalDoor(room.door, opensLeft: room.side == .left)
+                verticalDoor(room.door.insetBy(dx: -1.5, dy: 0), opensLeft: room.side == .left)
             }
-            for (side, r) in p.lobbyDoors { verticalDoor(r, opensLeft: side == .right) }
-            let d = p.serverDoor
+            for (side, r) in p.lobbyDoors { verticalDoor(r.insetBy(dx: -1.5, dy: 0), opensLeft: side == .right) }
+            let d = p.serverDoor.insetBy(dx: 0, dy: -1.5)
             local(d.minX, d.minY) { pairedDoor(d.width, thickness: d.height) }
-            let e = p.entrance
-            local(e.minX, frame.maxY - 6) { pairedDoor(e.width, thickness: 6) }
+            local(e.minX, frame.maxY - t) { pairedDoor(e.width, thickness: t) }
         }
 
-        func glazing(_ length: CGFloat) {
-            Art.fill(ctx, CGRect(x: 0, y: -0.4, width: length, height: 6.8), paper)
-            for y in [CGFloat(0), 3, 6] { line(0, y, length, y, width: 0.7) }
-            line(0, 0, 0, 6)
-            line(length, 0, length, 6)
+        func glazing(_ length: CGFloat, thickness t: CGFloat = 6) {
+            Art.fill(ctx, CGRect(x: 0, y: -0.4, width: length, height: t + 0.8), paper)
+            for y in [CGFloat(0), t / 2, t] { line(0, y, length, y, width: y == t / 2 ? 0.7 : 1.2) }
+            line(0, 0, 0, t, width: 1.2)
+            line(length, 0, length, t, width: 1.2)
         }
 
         func verticalDoor(_ r: CGRect, opensLeft: Bool) {
@@ -292,9 +389,10 @@ enum BlueprintArt {
                     }
                     label("PIN BOARD", -24, 8)
                 case "board":
+                    // A whiteboard on the wall with its marker tray (the lounge belongs to the zone).
                     box(-36, -11, 62, 3)
-                    sofa(CGRect(x: -26, y: -4, width: 52, height: 12))
-                    box(14, 8, 12, 12)
+                    box(-30, -6, 50, 2)
+                    label("BOARD", -14, 0)
                 default: break
                 }
             }
@@ -309,29 +407,44 @@ enum BlueprintArt {
             }
         }
 
+        /// A rug as a dashed outline, the furniture standing on it.
+        func rug(_ r: CGRect) {
+            ctx.saveGState()
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            Art.stroke(ctx, r, Art.color(BlueprintArt.inkColor, 0.55), width: 0.8, radius: 2)
+            ctx.restoreGState()
+        }
+
         func zoneFurniture(_ zone: FloorPlan.Zone) {
+            let scale = min(1.25, zone.rect.width / 120, zone.rect.height / 88)
             local(zone.rect.midX, zone.rect.midY) {
+                ctx.scaleBy(x: scale, y: scale)
                 switch zone.kind {
                 case .library:
-                    shelves(-44, -33, width: 88)
-                    chair(-10, 12, angle: .pi / 4)
-                    circle(19, 6, 9)
-                case .huddle: table(0, 0, radius: 19)
+                    rug(CGRect(x: -48, y: -20, width: 96, height: 52))
+                    shelves(-44, -36, width: 88)
+                    chair(-14, 10, angle: .pi / 5)
+                    chair(18, 10, angle: -.pi / 5)
+                    circle(2, 18, 6)
+                case .huddle:
+                    rug(CGRect(x: -36, y: -34, width: 72, height: 68))
+                    table(0, 0, radius: 19)
                 case .studio:
                     studio()
                     box(-23, 22, 46, 12)
                     label("CONSOLE", -19, 22)
                 case .lounge:
-                    sofa(CGRect(x: -46, y: -24, width: 90, height: 23))
-                    box(21, -1, 23, 22)
-                    box(-23, 13, 32, 16, radius: 1)
+                    rug(CGRect(x: -54, y: -30, width: 108, height: 62))
+                    sofa(CGRect(x: -40, y: -26, width: 80, height: 22))
+                    for x in [-46, 46] as [CGFloat] { chair(x, 4, angle: x < 0 ? .pi / 2 : -.pi / 2, scale: 0.55) }
+                    box(-18, 6, 36, 16, radius: 1)
                 }
             }
         }
 
         func server(_ p: FloorPlan, count: Int) {
             let r = p.server
-            label("SWARM CORE", r.minX + 18, r.minY + 14, title: true)
+            roomName("SWARM CORE", centerX: r.midX, y: r.minY + 22, width: r.width - 60)
             let rackTop = p.racks.map { $0.rect.minY }.min() ?? r.midY
             let center = CGPoint(x: r.midX, y: (r.minY + 13 + rackTop) / 2)
             OfficeTheme.drawStormoSpiral(ctx, in: CGRect(center: center, size: CGSize(width: 78, height: 78)))
@@ -350,10 +463,16 @@ enum BlueprintArt {
                 line(-22, -12, -54, -12, width: 0.8)
                 label("DOCK", -52, -23)
             }
+            // The telemetry callout's leader: from the core rack's foot out to its text (a live node).
+            let c = BlueprintArt.calloutPoint(p)
+            line(p.coreRack.maxX - 8, p.coreRack.maxY + 2, c.x - 10, c.y, width: 0.8)
+            line(c.x - 10, c.y, c.x - 3, c.y, width: 0.8)
+            circle(p.coreRack.maxX - 8, p.coreRack.maxY + 2, 1.6)
         }
 
         func lobby(_ p: FloorPlan) {
-            label("COMMONS / LOBBY", p.lobby.minX + 18, p.lobby.minY + 14, title: true)
+            let open = (p.counter.maxY + (p.sofa.isEmpty ? p.lobby.maxY - 60 : p.sofa.minY)) / 2
+            roomName("COMMONS / LOBBY", centerX: p.lobby.midX, y: open - 10, width: p.lobby.width - 60)
             for r in [p.counter, p.fridge, p.sink, p.espresso, p.cooler, p.coffeeTable] { box(r, radius: 1) }
             line(p.fridge.minX + 3, p.fridge.midY, p.fridge.maxX - 3, p.fridge.midY)
             circle(p.sink.midX, p.sink.midY, 1.5)

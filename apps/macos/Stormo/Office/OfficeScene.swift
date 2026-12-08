@@ -17,7 +17,16 @@ final class OfficeScene: SKScene {
     /// A double-click (or Return) on a person: show what it has been doing.
     var onOpen: (String) -> Void = { _ in }
     var menuForAgent: (String) -> NSMenu? = { _ in nil }
-    var selection: OfficeSelection? { didSet { showSelection() } }
+    var selection: OfficeSelection? {
+        didSet {
+            showSelection()
+            // Blueprint shows a person's full tag only while selected or hovered.
+            if style == .blueprint, let fleet {
+                let now = serverNow
+                for a in fleet.agents { updateTag(a, mode: modes[a.id] ?? .unknown, now: now, force: false) }
+            }
+        }
+    }
     var style: OfficeStyle = .studio {
         didSet {
             guard style != oldValue else { return }
@@ -98,6 +107,8 @@ final class OfficeScene: SKScene {
     private var slots: [SKSpriteNode] = []
     private var blades: [SKSpriteNode] = []
     private var rackSub = SKSpriteNode()
+    /// Blueprint: the SWARM CORE telemetry callout's text (its leader is in the floor).
+    private var callout: SKSpriteNode?
     private var rackHighlight = SKShapeNode()
     private var clocks: [(node: SKSpriteNode, clock: InstanceLook.Clock, rect: CGRect)] = []
     private var lastSecond = 0
@@ -223,6 +234,7 @@ final class OfficeScene: SKScene {
         washHour = nil
         steam = nil
         rackHalo = nil
+        callout = nil
 
         let clockList = look.instance?.clocks ?? []
         let aspect = size.width > 0 && size.height > 0 ? size.width / size.height : nil
@@ -371,6 +383,14 @@ final class OfficeScene: SKScene {
         }
 
         buildRacks(plan, agents: fleet.agents.count)
+        if style == .blueprint {
+            let c = SKSpriteNode()
+            c.anchorPoint = CGPoint(x: 0, y: 0.5)
+            c.position = sp(BlueprintArt.calloutPoint(plan))
+            c.zPosition = OfficeZ.fixture
+            world.addChild(c)
+            callout = c
+        }
         for (i, rect) in plan.clocks.enumerated() where i < clockList.count {
             let n = SKSpriteNode()
             n.size = rect.size
@@ -577,6 +597,11 @@ final class OfficeScene: SKScene {
                 blades[i].texture = labels.blade(a.id, color: (modes[a.id] ?? .unknown).color, size: rects[i].size)
             }
         }
+        if let callout {
+            let linked = fleet.agents.filter { (gw.active?[$0.id] ?? 0) > 0 }.count
+            setTexture(callout, BlueprintLabelArt.callout(["SWARM CORE", "ACTIVE LINKS \(gw.inflight)/\(gw.concurrency)",
+                                                           linked == 1 ? "1 AGENT ON THE LINE" : "\(linked) AGENTS ON THE LINE"]))
+        }
         rackHalo?.update(active: gw.inflight > 0, still: reduceMotion)
         steam?.update(still: reduceMotion)
         updateDaylight(now: now, plan: plan)
@@ -587,8 +612,7 @@ final class OfficeScene: SKScene {
             }
             if style == .blueprint {
                 if conduits[a.id] == nil {
-                    let link = BlueprintConduit.makeNode(plan: plan, from: plan.coreRack, to: ws.seat,
-                                                         floorHeight: plan.size.height, still: reduceMotion)
+                    let link = BlueprintConduit.makeNode(plan: plan, to: ws, floorHeight: plan.size.height, still: reduceMotion)
                     link.zPosition = OfficeZ.link
                     world.addChild(link)
                     conduits[a.id] = link
@@ -644,11 +668,13 @@ final class OfficeScene: SKScene {
         let status = OfficeLook.statusText(a, serverNow: now)
         // Close up, or under the pointer: one line. Further out it stacks, so it can grow.
         let stacked = detail != .near && hovered != a.id
-        let key = "\(status)|\(mode.color)|\(avatars[a.id] != nil)|\(stacked)"
+        let focused = hovered == a.id || selection == .agent(a.id)
+        let key = "\(status)|\(mode.color)|\(avatars[a.id] != nil)|\(stacked)|\(focused)"
         guard force || tagKeys[a.id] != key else { return }
         tagKeys[a.id] = key
         setTexture(node, style == .blueprint
-                   ? BlueprintLabelArt.tag(name: a.name, status: status, ring: mode.color, stacked: stacked)
+                   ? (focused ? BlueprintLabelArt.tag(name: a.name, status: status, ring: mode.color, stacked: stacked)
+                              : BlueprintLabelArt.caption(name: a.name, ring: mode.color))
                    : LabelArt.tag(name: a.name, status: status, ring: mode.color, hue: look.hue(unit: a.unit), avatar: avatars[a.id],
                                   stacked: stacked, light: style == .studio))
         node.isHidden = false

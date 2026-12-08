@@ -230,6 +230,37 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         }
     }
 
+    @Test func wallsEncloseEveryRoomAndCutEveryDoor() throws {
+        let (fleet, look) = try demo()
+        for aspect in [nil, 1.2, 1.8, 2.6] as [CGFloat?] {
+            let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: ["Lisbon"], fitting: aspect)
+            let spaces = plan.offices.map(\.rect) + [plan.server, plan.lobby] + plan.halls.values
+            // No wall stands in a room or hall.
+            for wall in plan.walls {
+                for r in spaces { #expect(wall.rect.intersection(r).isEmpty || wall.rect.intersection(r).width * wall.rect.intersection(r).height < 0.01) }
+                for o in wall.openings { #expect(wall.rect.insetBy(dx: -0.01, dy: -0.01).contains(o)) }
+            }
+            // Every door is a doorway in exactly one wall.
+            let doors = plan.offices.map(\.door) + Array(plan.lobbyDoors.values) + [plan.serverDoor, plan.entrance]
+            for d in doors {
+                #expect(plan.walls.filter { $0.openings.contains { $0.intersects(d.insetBy(dx: 0.5, dy: 0.5)) } }.count == 1, "\(d)")
+            }
+            // Just outside every edge of every room and hall there is wall or a doorway, every 8 pt.
+            func covered(_ p: CGPoint) -> Bool {
+                plan.walls.contains { $0.rect.insetBy(dx: -0.5, dy: -0.5).contains(p) }
+            }
+            for r in spaces {
+                for x in stride(from: r.minX + 1, to: r.maxX - 1, by: 8) {
+                    #expect(covered(CGPoint(x: x, y: r.minY - 2)) && covered(CGPoint(x: x, y: r.maxY + 2)), "\(r) x \(x)")
+                }
+                for y in stride(from: r.minY + 1, to: r.maxY - 1, by: 8) {
+                    #expect(covered(CGPoint(x: r.minX - 2, y: y)) && covered(CGPoint(x: r.maxX + 2, y: y)), "\(r) y \(y)")
+                }
+            }
+            #expect(plan.walls.filter(\.outer).count == 4)
+        }
+    }
+
     @Test func styleShapesAndWallReserve() throws {
         let (fleet, look) = try demo()
         let shapes: ClosedRange<CGFloat> = 1.6...2.4
