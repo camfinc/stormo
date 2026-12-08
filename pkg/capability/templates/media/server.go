@@ -42,6 +42,15 @@ type job struct {
 		LUFS     *float64        `json:"lufs"`
 		TruePeak *float64        `json:"true_peak"`
 		Name     string          `json:"name"`
+		Image    string          `json:"image"`
+		Corner   string          `json:"corner"`
+		Width    float64         `json:"width"`
+		Margin   *float64        `json:"margin"`
+		X        *float64        `json:"x"`
+		Y        *float64        `json:"y"`
+		Opacity  *float64        `json:"opacity"`
+		Radius   float64         `json:"radius"`
+		Source   string          `json:"source"`
 	} `json:"input"`
 }
 
@@ -89,8 +98,21 @@ func run(ctx context.Context, j job) (map[string]any, error) {
 		return nil, bad("give the video or audio file (files)")
 	}
 	src := j.Files[0]
+	var other string // overlay: the image; compare: the source the edit came from
+	switch j.Input.Op {
+	case "overlay":
+		var err error
+		if other, src, err = named(j.Files, j.Input.Image, "image", "the image to put on the video"); err != nil {
+			return nil, err
+		}
+	case "compare":
+		var err error
+		if other, src, err = named(j.Files, j.Input.Source, "source", "the original the edit was made from"); err != nil {
+			return nil, err
+		}
+	}
 	name := safeName(j.Input.Name, strings.TrimSuffix(filepath.Base(src), filepath.Ext(src)))
-	writes := j.Input.Op != "probe" && j.Input.Op != "loudness"
+	writes := j.Input.Op != "probe" && j.Input.Op != "loudness" && j.Input.Op != "compare"
 	if writes && j.Out == "" {
 		return nil, bad("no out folder for the files this writes")
 	}
@@ -162,8 +184,18 @@ func run(ctx context.Context, j job) (map[string]any, error) {
 			return nil, bad("%s has no video", filepath.Base(src))
 		}
 		return cover(ctx, src, p.duration, j, name)
+	case "overlay":
+		if !p.video {
+			return nil, bad("%s has no video", filepath.Base(src))
+		}
+		return overlay(ctx, src, other, p, j, name)
+	case "compare":
+		if !p.video {
+			return nil, bad("%s has no video", filepath.Base(src))
+		}
+		return compare(ctx, src, other, p)
 	}
-	return nil, bad("op is probe, qa, stills, loudness, master, cover_candidates or cover")
+	return nil, bad("op is probe, qa, stills, loudness, master, cover_candidates, cover, overlay or compare")
 }
 
 func orInt(v, d int) int {
@@ -712,4 +744,343 @@ func cover(ctx context.Context, src string, dur float64, j job, name string) (ma
 		files = append(files, dst)
 	}
 	return map[string]any{"at": round(at), "picked": picked, "covers": covers, "files": files}, nil
+}
+
+// ---- overlay and compare: two files, one of them named by the input
+
+// named picks the file the input names (its file name, or its path) and the first other file.
+func named(files []string, want, field, what string) (string, string, error) {
+	if want == "" {
+		return "", "", bad("%s: name %s (one of the files you hand over, by its file name)", field, what)
+	}
+	pick := -1
+	for i, f := range files {
+		if f == want || filepath.Base(f) == want {
+			pick = i
+			break
+		}
+	}
+	if pick < 0 {
+		return "", "", bad("%s: %q is not one of the files handed over", field, want)
+	}
+	for i, f := range files {
+		if i != pick {
+			return files[pick], f, nil
+		}
+	}
+	return "", "", bad("give two files: the video and %s", what)
+}
+
+// frameSize is the size of a decoded first frame: what a filter sees (a phone video's rotation
+// applied), not the stream's coded size.
+func frameSize(ctx context.Context, src string) (int, int, error) {
+	tmp, err := os.MkdirTemp("", "size-")
+	if err != nil {
+		return 0, 0, err
+	}
+	defer os.RemoveAll(tmp)
+	frame := filepath.Join(tmp, "frame.png")
+	if _, err := ff(ctx, "-v", "error", "-y", "-i", src, "-frames:v", "1", frame); err != nil {
+		return 0, 0, err
+	}
+	b, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", frame).Output()
+	if err != nil {
+		return 0, 0, jobError{422, "could not read a frame of " + filepath.Base(src)}
+	}
+	var w, h int
+	fmt.Sscanf(strings.TrimSpace(string(b)), "%d,%d", &w, &h)
+	if w == 0 || h == 0 {
+		return 0, 0, jobError{422, filepath.Base(src) + ": a frame with no size"}
+	}
+	return w, h, nil
+}
+
+// packets counts a file's video frames (its packets: no decoding).
+func packets(ctx context.Context, src string) int {
+	b, _ := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", src).Output()
+	n, _ := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(b)), ",")))
+	return n
+}
+
+// overlay puts an image (a logo, a watermark) on every frame of a video. Every frame of the video
+// goes through once, timestamps as they are; the audio is copied as it is.
+func overlay(ctx context.Context, src, img string, p probed, j job, name string) (map[string]any, error) {
+	in := j.Input
+	vw, vh, err := frameSize(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	iw, ih, err := frameSize(ctx, img)
+	if err != nil {
+		return nil, bad("image: %s is not an image ffmpeg can read", filepath.Base(img))
+	}
+	w := in.Width
+	switch {
+	case w == 0:
+		w = 0.22 * float64(vw)
+	case w > 0 && w <= 1:
+		w *= float64(vw)
+	}
+	lw := int(math.Round(w))
+	lh := int(math.Round(w * float64(ih) / float64(iw)))
+	if lw < 8 || lw > vw || lh < 1 || lh > vh {
+		return nil, bad("width: the image would be %dx%d on a %dx%d video", lw, lh, vw, vh)
+	}
+	m := 0.04 * float64(vw)
+	if in.Margin != nil {
+		m = math.Max(0, *in.Margin)
+	}
+	var x, y float64
+	corner := in.Corner
+	if corner == "" {
+		corner = "top-left"
+	}
+	right, bottom := float64(vw-lw)-m, float64(vh-lh)-m
+	midX, midY := float64(vw-lw)/2, float64(vh-lh)/2
+	switch corner {
+	case "top-left":
+		x, y = m, m
+	case "top-right":
+		x, y = right, m
+	case "bottom-left":
+		x, y = m, bottom
+	case "bottom-right":
+		x, y = right, bottom
+	case "top":
+		x, y = midX, m
+	case "bottom":
+		x, y = midX, bottom
+	case "center":
+		x, y = midX, midY
+	default:
+		return nil, bad("corner is top-left, top-right, bottom-left, bottom-right, top, bottom or center")
+	}
+	if in.X != nil {
+		x = *in.X
+	}
+	if in.Y != nil {
+		y = *in.Y
+	}
+	ox, oy := int(math.Round(x)), int(math.Round(y))
+	if ox < 0 || oy < 0 || ox+lw > vw || oy+lh > vh {
+		return nil, bad("the image (%dx%d at %d,%d) does not fit on the %dx%d video", lw, lh, ox, oy, vw, vh)
+	}
+	logo := fmt.Sprintf("[1:v]format=rgba,scale=%d:%d:flags=lanczos", lw, lh)
+	if r := math.Min(in.Radius, float64(min(lw, lh))/2); r > 0 {
+		logo += fmt.Sprintf(",geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(hypot(max(0,max(%[1]g-X,X-(W-1-%[1]g))),max(0,max(%[1]g-Y,Y-(H-1-%[1]g)))),%[1]g),alpha(X,Y),0)'", r)
+	}
+	if in.Opacity != nil {
+		if *in.Opacity <= 0 || *in.Opacity > 1 {
+			return nil, bad("opacity is from 0 (exclusive) to 1")
+		}
+		if *in.Opacity < 1 {
+			logo += fmt.Sprintf(",colorchannelmixer=aa=%g", *in.Opacity)
+		}
+	}
+	fc := fmt.Sprintf("%s[logo];[0:v][logo]overlay=x=%d:y=%d:format=auto,format=yuv420p[v]", logo, ox, oy)
+	dst := name + ".overlay.mp4"
+	args := []string{"-nostats", "-y", "-i", src, "-i", img, "-filter_complex", fc, "-map", "[v]", "-fps_mode", "passthrough",
+		"-c:v", "libx264", "-crf", "18", "-preset", "medium", "-movflags", "+faststart"}
+	audio := "none"
+	if p.audio {
+		args = append(args, "-map", "0:a:0")
+		switch p.acodec {
+		case "aac", "mp3", "alac", "opus", "ac3":
+			args, audio = append(args, "-c:a", "copy"), "copied"
+		default:
+			args, audio = append(args, "-c:a", "aac", "-b:a", "192k"), "aac"
+		}
+	}
+	if _, err := ff(ctx, append(args, filepath.Join(j.Out, dst))...); err != nil {
+		return nil, err
+	}
+	res := map[string]any{"file": dst, "files": []string{dst}, "width": vw, "height": vh, "audio": audio,
+		"placed": map[string]any{"x": ox, "y": oy, "width": lw, "height": lh}}
+	if a, b := packets(ctx, src), packets(ctx, filepath.Join(j.Out, dst)); a > 0 {
+		res["frames"], res["source_frames"] = b, a
+	}
+	return res, nil
+}
+
+// ---- compare: does each frame of an edit show the source's frame for that moment?
+
+const cmpW, cmpH = 54, 96 // every frame shrunk to this, in gray: enough to tell moments apart
+
+func grayFrames(ctx context.Context, src string) ([][]byte, error) {
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-i", src, "-an", "-vf",
+		fmt.Sprintf("scale=%d:%d:flags=area,format=gray", cmpW, cmpH), "-fps_mode", "passthrough", "-f", "rawvideo", "-")
+	b, err := cmd.Output()
+	if err != nil {
+		return nil, jobError{422, "ffmpeg could not decode " + filepath.Base(src)}
+	}
+	n := cmpW * cmpH
+	out := make([][]byte, 0, len(b)/n)
+	for i := 0; i+n <= len(b); i += n {
+		out = append(out, b[i:i+n])
+	}
+	if len(out) == 0 {
+		return nil, jobError{422, filepath.Base(src) + " has no frames"}
+	}
+	return out, nil
+}
+
+func frameDiff(a, b []byte) float64 {
+	var s int
+	for i := range a {
+		d := int(a[i]) - int(b[i])
+		if d < 0 {
+			d = -d
+		}
+		s += d
+	}
+	return float64(s) / float64(len(a))
+}
+
+func rate(s string) float64 {
+	var a, b float64
+	if n, _ := fmt.Sscanf(s, "%g/%g", &a, &b); n == 2 && b > 0 {
+		return a / b
+	}
+	f, _ := strconv.ParseFloat(s, 64)
+	return f
+}
+
+// jump is a run of edit frames showing another moment of the source than theirs.
+type jump struct {
+	At     float64 `json:"at"`     // seconds into the edit
+	Frames int     `json:"frames"` // how many frames in a row
+	Off    int     `json:"off"`    // source frames from where it should be: negative is back in time
+}
+
+type matched struct {
+	Offset       int
+	Jumps        []jump
+	Mismatched   int
+	ExtraStart   int // edit frames before the source starts
+	ExtraEnd     int // edit frames past the source's end
+	MissingStart int // source frames the edit never reaches, at its start and end
+	MissingEnd   int
+	Likeness     float64 // mean difference of each edit frame to its own source frame (0 is identical)
+}
+
+const window = 45 // frames each way a matching frame is looked for
+
+// matchFrames finds, for each edit frame, the source frame it shows, and reports where that is not
+// the one for its moment. A frame counts as showing another moment only when that one is clearly
+// closer than its own, so still scenes (where neighbours look alike) never count. ratio is source
+// fps over edit fps.
+func matchFrames(edit, src [][]byte, ratio float64, fps float64) matched {
+	exp := func(i int) int { return int(math.Round(float64(i) * ratio)) }
+	best := func(i, e int) (int, float64) {
+		bj, be := -1, math.Inf(1)
+		for k := max(0, e-window); k <= min(len(src)-1, e+window); k++ {
+			if d := frameDiff(edit[i], src[k]); d < be {
+				bj, be = k, d
+			}
+		}
+		return bj, be
+	}
+	// The offset between them (an edit that starts later or earlier): the median of the best matches.
+	offs := []int{}
+	for i := 0; i < len(edit); i += max(1, len(edit)/60) {
+		if e := exp(i); e < len(src) {
+			if j, _ := best(i, e); j >= 0 {
+				offs = append(offs, j-e)
+			}
+		}
+	}
+	r := matched{Jumps: []jump{}}
+	if len(offs) > 0 {
+		sort.Ints(offs)
+		r.Offset = offs[len(offs)/2]
+	}
+	var sum float64
+	var n int
+	last := -2 // the previous mismatched frame, to group runs
+	for i := range edit {
+		e := exp(i) + r.Offset
+		if e < 0 {
+			r.ExtraStart++
+			continue
+		}
+		if e >= len(src) {
+			r.ExtraEnd++
+			continue
+		}
+		own := frameDiff(edit[i], src[e])
+		sum += own
+		n++
+		j, d := best(i, e)
+		if j != e && own-d > math.Max(1.5, 0.3*own) {
+			r.Mismatched++
+			if k := len(r.Jumps) - 1; k >= 0 && last == i-1 && r.Jumps[k].Off == j-e {
+				r.Jumps[k].Frames++
+			} else {
+				r.Jumps = append(r.Jumps, jump{At: round(float64(i) / fps), Frames: 1, Off: j - e})
+			}
+			last = i
+		}
+	}
+	if n > 0 {
+		r.Likeness = math.Round(sum/float64(n)*100) / 100
+		r.MissingStart = max(0, exp(r.ExtraStart)+r.Offset)
+		r.MissingEnd = max(0, len(src)-1-(exp(len(edit)-1-r.ExtraEnd)+r.Offset))
+	}
+	return r
+}
+
+func compare(ctx context.Context, edit, src string, pe probed) (map[string]any, error) {
+	ps, err := probe(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	if !ps.video {
+		return nil, bad("source: %s has no video", filepath.Base(src))
+	}
+	if pe.duration > 900 || ps.duration > 900 {
+		return nil, bad("compare takes videos up to 15 minutes")
+	}
+	fe, fs := rate(pe.fps), rate(ps.fps)
+	if fe <= 0 || fs <= 0 {
+		return nil, jobError{422, "unknown frame rate"}
+	}
+	a, err := grayFrames(ctx, edit)
+	if err != nil {
+		return nil, err
+	}
+	b, err := grayFrames(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	r := matchFrames(a, b, fs/fe, fe)
+	if len(r.Jumps) > 40 {
+		r.Jumps = r.Jumps[:40]
+	}
+	parts := []string{}
+	if r.Mismatched > 0 {
+		parts = append(parts, fmt.Sprintf("%d frames in %d places show another moment of the source than theirs (a jump back or ahead: the edit stutters or flickers there)", r.Mismatched, len(r.Jumps)))
+	}
+	if r.ExtraEnd > 0 {
+		parts = append(parts, fmt.Sprintf("%d frames past the source's end (a frozen or added tail)", r.ExtraEnd))
+	}
+	if r.ExtraStart > 0 {
+		parts = append(parts, fmt.Sprintf("%d frames before the source starts", r.ExtraStart))
+	}
+	if r.MissingStart > 0 || r.MissingEnd > 0 {
+		parts = append(parts, fmt.Sprintf("the edit leaves out %d source frames at the start and %d at the end", r.MissingStart, r.MissingEnd))
+	}
+	verdict := "every frame of the edit shows the source's frame for its moment"
+	if len(parts) > 0 {
+		verdict = strings.Join(parts, "; ")
+	}
+	if r.Likeness > 25 {
+		verdict += "; the frames differ a lot overall (another crop, color or content?): look at stills too"
+	}
+	side := func(p probed, n int) map[string]any {
+		return map[string]any{"frames": n, "fps": p.fps, "duration_seconds": round(p.duration), "width": p.width, "height": p.height, "has_audio": p.audio}
+	}
+	return map[string]any{"ok": len(parts) == 0, "verdict": verdict, "edit": side(pe, len(a)), "source": side(ps, len(b)),
+		"offset_frames": r.Offset, "mismatched_frames": r.Mismatched, "jumps": r.Jumps, "extra_frames_end": r.ExtraEnd,
+		"extra_frames_start": r.ExtraStart, "missing_source_frames_start": r.MissingStart, "missing_source_frames_end": r.MissingEnd,
+		"likeness": r.Likeness}, nil
 }

@@ -18,4 +18,20 @@ sent, attach it to the job). Pick the operation with `op`:
   toward the subject. Clean frames: put words on them with an HTML page (the browser's page
   rendering) if you need them.
 
+Two files, one named by the input (the other is the video):
+
+- `overlay`: put an image (a logo, a watermark) on a video someone sent, unchanged otherwise. Hand
+  over the video and the image and name the image with `image` (its file name). `corner` places it
+  (top-left by default; top-right, bottom-left, bottom-right, top, bottom, center) `margin` pixels in
+  (default 4% of the width), or `x`/`y` in pixels; `width` in pixels or as a fraction of the video's
+  (default 0.22), its proportions kept; `radius` rounds its corners (pixels), `opacity` from 0 to 1.
+  Every frame goes through once with its timestamp, and the audio is copied as it is: use this, not a
+  render project, to brand a clip. Answers `placed` and `frames` against `source_frames`.
+- `compare`: does an edit still show its source? Hand over both and name the original with `source`.
+  Each frame of the edit is matched to the source's frames around its moment: `jumps` are runs of
+  frames showing another moment (`off` frames away; a jump back then forward is a stutter or flicker
+  stills never show), `extra_frames_end` a frozen or added tail, `missing_source_frames_*` what a trim
+  left out, `verdict` it in words and `ok` when none. Run it on every edit of someone's video before
+  you deliver it, and whenever they say it cuts, stutters or flickers.
+
 Answers carry what was measured and `files`, the names written to your output folder.

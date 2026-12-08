@@ -1,4 +1,4 @@
-description: Work on a video or audio file with ffmpeg - probe it, QA it (loudness and stills), grab stills, master its loudness, or find its strongest moments and cut covers for social media from one.
+description: Work on a video or audio file with ffmpeg - probe it, QA it (loudness and stills), grab stills, master its loudness, find its strongest moments and cut covers for social media from one, put a logo or watermark on it, or check frame by frame that an edit still shows its source.
 files: both
 port: 8080
 health: /health
@@ -11,7 +11,7 @@ input_schema:
   type: object
   required: [op]
   properties:
-    op: {type: string, enum: [probe, qa, stills, loudness, master, cover_candidates, cover]}
+    op: {type: string, enum: [probe, qa, stills, loudness, master, cover_candidates, cover, overlay, compare]}
     at: {description: "stills: seconds to grab (a list); cover: the moment, in seconds (omit for the best scored one)"}
     count: {type: integer, description: "stills and qa: how many, spread across the file (default 3)"}
     n: {type: integer, description: "cover_candidates: how many moments to offer (default 9, at most 12)"}
@@ -21,8 +21,19 @@ input_schema:
     lufs: {type: number, description: "master: integrated loudness target (default -16)"}
     true_peak: {type: number, description: "master: true-peak ceiling in dBTP (default -1.5)"}
     name: {type: string, description: "base name of the files written (default the input's)"}
+    image: {type: string, description: "overlay: the image to put on the video, by its file name (one of the files handed over)"}
+    corner: {type: string, enum: [top-left, top-right, bottom-left, bottom-right, top, bottom, center], description: "overlay: where the image goes (default top-left)"}
+    width: {type: number, description: "overlay: the image's width in pixels, or a fraction of the video's width (default 0.22); its proportions are kept"}
+    margin: {type: number, description: "overlay: pixels from the edges (default 4% of the video's width)"}
+    x: {type: number, description: "overlay: the image's left edge in pixels (instead of corner)"}
+    y: {type: number, description: "overlay: the image's top edge in pixels (instead of corner)"}
+    radius: {type: number, description: "overlay: rounds the image's corners, in pixels"}
+    opacity: {type: number, description: "overlay: from 0 to 1 (default 1)"}
+    source: {type: string, description: "compare: the original the edit was made from, by its file name (one of the files handed over)"}
 examples:
   - {op: qa, count: 3}
   - {op: cover_candidates, n: 9}
   - {op: cover, at: 4.2, formats: [story, square]}
   - {op: master, lufs: -16, true_peak: -1.5}
+  - {op: overlay, image: logo.png, corner: top-right, width: 0.2}
+  - {op: compare, source: original.mp4}

@@ -1,5 +1,5 @@
 # The media capability's worker: ffmpeg behind a small adapter that speaks the capability contract
-# (docs/capabilities.md): probe, QA, stills, loudness, mastering, cover frames.
+# (docs/capabilities.md): probe, QA, stills, loudness, mastering, cover frames, overlays, edit-vs-source checks.
 FROM golang:1.26.8-bookworm AS adapter
 WORKDIR /src
 COPY server.go .
