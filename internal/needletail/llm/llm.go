@@ -182,7 +182,6 @@ const (
 	rateLimitRetries      = 2
 	busyRetries           = 3
 	transientRounds       = 2
-	transientWait         = 5 * time.Second
 	maxSSELine            = 16 << 20
 	maxErrorBody          = 64 << 10
 	codeUsageLimitReached = "usage_limit_reached"
@@ -256,15 +255,31 @@ func classify(f *Failure) action {
 	return fatal
 }
 
-// transient is a failure worth the whole chain again after a pause: a connection refused or a 5xx
-// (the core's token refresh failing, a network blip). Not a timeout (504, a stalled stream): that
-// would hold the turn as long again.
+// chainWaits are the pauses before the chain runs again after every endpoint failed. A 5xx (the
+// core's token refresh failing) gets the first transientRounds of them (5 s, then 10 s); an
+// endpoint the network could not reach (DNS, a refused or dropped connection: a spotty internet
+// link) gets them all, about two minutes, bounded by offlineBudget of wall time as a dial can
+// itself hang.
+var chainWaits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second}
+
+const offlineBudget = 3 * time.Minute
+
+// transient is a failure worth the whole chain again after a pause: a 5xx (the core's token
+// refresh failing). Not a timeout (504, a stalled stream): that would hold the turn as long again.
 func transient(err error) bool {
 	var f *Failure
 	if !errors.As(err, &f) {
 		return false
 	}
-	return f.Status == 0 && f.Code == "connection" || f.Status >= 500 && f.Status != 504
+	return f.Status >= 500 && f.Status != 504
+}
+
+// Unreachable: err is a model endpoint the network could not reach (a DNS lookup that failed, a
+// refused or dropped connection), after the chain retried it for a while. Not the agent's fault
+// nor the request's: a gateway tells the person in plain words, without the dial error.
+func Unreachable(err error) bool {
+	var f *Failure
+	return errors.As(err, &f) && f.Status == 0 && f.Code == "connection"
 }
 
 // ContextExceeded: err is a refusal of a request too long for the model's context window
@@ -288,7 +303,9 @@ func (t *Turn) Complete(ctx context.Context, req Request) (*Response, error) {
 		return nil, errors.New("no model endpoint configured")
 	}
 	var last error
+	began := time.Now()
 	for round := 0; ; round++ {
+		var offline error // the round's last failure to reach an endpoint at all
 		for i := t.start; i < len(c.Endpoints); i++ {
 			ep := c.Endpoints[i]
 			limited, busy := 0, 0
@@ -303,6 +320,9 @@ func (t *Turn) Complete(ctx context.Context, req Request) (*Response, error) {
 					return nil, ctx.Err()
 				}
 				last = f
+				if Unreachable(f) {
+					offline = f
+				}
 				c.logf("llm endpoint=%d status=%d code=%s", i, f.Status, f.Code)
 				if c.imageRefusal(i, req, f) {
 					c.logf("llm endpoint=%d refused images: sending without them from now on", i)
@@ -345,11 +365,24 @@ func (t *Turn) Complete(ctx context.Context, req Request) (*Response, error) {
 			}
 		}
 		// Every endpoint failed: a transient failure runs the chain again after a pause (5 s,
-		// then 10 s) before the turn fails.
-		if round == transientRounds || !transient(last) {
+		// then 10 s) before the turn fails; an endpoint out of the network's reach, for about two
+		// minutes (chainWaits), and the turn fails on that (Unreachable), not on what the other
+		// endpoints said meanwhile.
+		rounds := 0
+		switch {
+		case offline != nil:
+			rounds = len(chainWaits)
+			if time.Since(began) > offlineBudget {
+				rounds = 0
+			}
+			last = offline
+		case transient(last):
+			rounds = transientRounds
+		}
+		if round >= rounds {
 			return nil, last
 		}
-		wait := transientWait << round
+		wait := chainWaits[round]
 		c.logf("llm chain failed: again in %s", wait)
 		if err := c.sleep(ctx, wait); err != nil {
 			return nil, err

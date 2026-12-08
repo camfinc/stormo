@@ -14,6 +14,11 @@ import (
 	"strings"
 )
 
+// UnreachableNote is a gateway's word when a turn failed because no model endpoint could be reached
+// (llm.Unreachable: the network, after the chain retried for a couple of minutes). A person gets it
+// in plain words, never the dial error; the log keeps that.
+const UnreachableNote = "Sorry, I could not reach my model: the internet connection looks down. I kept trying for a couple of minutes. Try again in a moment."
+
 // Tool names: send_message (Hermes') posts a message; no_reply lets the agent stay out of a
 // conversation with other people. Neither is ever offered to a scheduled run (its reply is what
 // is delivered).

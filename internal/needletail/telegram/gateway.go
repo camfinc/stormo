@@ -965,7 +965,11 @@ func (g *Gateway) turn(session string, jobs []job, images []llm.Image) {
 	case err != nil:
 		g.logf("telegram: %s: turn failed: %v", session, err)
 		if ctx.Err() == nil {
-			_, _ = g.say(ctx, messaging.KindNotice, session, chat, j.topic, reply, "Sorry, I hit an error and could not answer.\n"+clipRunes(oneLine(g.o.Redact(err.Error()), 300), 300)+"\nTry again in a moment.")
+			note := "Sorry, I hit an error and could not answer.\n" + clipRunes(oneLine(g.o.Redact(err.Error()), 300), 300) + "\nTry again in a moment."
+			if llm.Unreachable(err) {
+				note = messaging.UnreachableNote
+			}
+			_, _ = g.say(ctx, messaging.KindNotice, session, chat, j.topic, reply, note)
 		}
 		return
 	}

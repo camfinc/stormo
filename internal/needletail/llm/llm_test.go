@@ -224,8 +224,16 @@ func TestFatalAndExhausted(t *testing.T) {
 	dead.Close()
 	cl = &Client{Endpoints: []Endpoint{{BaseURL: dead.URL}, {BaseURL: cloud.URL}}, Sleep: func(context.Context, time.Duration) error { return nil }}
 	_, err = cl.NewTurn().Complete(context.Background(), Request{})
-	if err == nil || !strings.Contains(err.Error(), "HTTP 500") || rec.n() != 1+transientRounds {
+	// an endpoint out of reach is the network's trouble: the chain runs again for longer, and
+	// the turn fails on it, not on the other endpoint's 500
+	if err == nil || !Unreachable(err) || rec.n() != 1+len(chainWaits) {
 		t.Errorf("all failed: %v (cloud calls %d)", err, rec.n())
+	}
+	rec = &recorder{}
+	cl = &Client{Endpoints: []Endpoint{{BaseURL: cloud.URL}}, Sleep: func(context.Context, time.Duration) error { return nil }}
+	_, err = cl.NewTurn().Complete(context.Background(), Request{})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 500") || Unreachable(err) || rec.n() != 1+transientRounds {
+		t.Errorf("5xx: %v (calls %d)", err, rec.n())
 	}
 	// a stalled stream is a failed attempt, not a hang
 	stall := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +287,36 @@ func TestTransientRunsTheChainAgain(t *testing.T) {
 				t.Errorf("content %q", resp.Content)
 			}
 		})
+	}
+}
+
+// An endpoint the network cannot reach (a DNS lookup failing on a spotty link) is retried for
+// about two minutes before the turn fails, and a link back in time answers the turn.
+func TestUnreachableRetriesForAWhile(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sse(w, true, text("ok")) }))
+	defer live.Close()
+	var waits []time.Duration
+	back := 3 // the link comes back after this many waits (-1: never)
+	cl := &Client{Endpoints: []Endpoint{{BaseURL: dead.URL, Model: "a"}}}
+	cl.Sleep = func(_ context.Context, d time.Duration) error {
+		if waits = append(waits, d); len(waits) == back {
+			cl.Endpoints[0].BaseURL = live.URL
+		}
+		return nil
+	}
+	resp, err := cl.NewTurn().Complete(context.Background(), Request{Messages: []Message{{Role: "user", Content: "hi"}}})
+	if err != nil || resp.Content != "ok" || fmt.Sprint(waits) != fmt.Sprint(chainWaits[:back]) {
+		t.Fatalf("back: %v, waits %v", err, waits)
+	}
+	waits, back, cl.Endpoints[0].BaseURL = nil, -1, dead.URL
+	_, err = cl.NewTurn().Complete(context.Background(), Request{})
+	if err == nil || !Unreachable(err) || fmt.Sprint(waits) != fmt.Sprint(chainWaits) {
+		t.Fatalf("down: %v, waits %v", err, waits)
+	}
+	if Unreachable(&Failure{Status: 502}) || Unreachable(errors.New("connection")) {
+		t.Error("Unreachable on a 502 or a plain error")
 	}
 }
 

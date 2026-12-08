@@ -1495,8 +1495,12 @@ func (g *Gateway) turn(session string, jobs []job, lines []messaging.ContextLine
 		if r := []rune(detail); len(r) > 300 {
 			detail = string(r[:300])
 		}
+		note := "Sorry, I hit an error and could not answer.\n" + detail + "\nTry again in a moment."
+		if llm.Unreachable(err) {
+			note = messaging.UnreachableNote
+		}
 		if !overheard {
-			g.say(ctx, messaging.KindNotice, session, j.channel, j.thread, "Sorry, I hit an error and could not answer.\n"+detail+"\nTry again in a moment.")
+			g.say(ctx, messaging.KindNotice, session, j.channel, j.thread, note)
 		}
 		finish(false)
 		return

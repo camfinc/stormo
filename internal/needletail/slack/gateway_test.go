@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/camfinc/stormo/internal/needletail/api"
+	"github.com/camfinc/stormo/internal/needletail/llm"
 	"github.com/camfinc/stormo/internal/needletail/loop"
 	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"github.com/camfinc/stormo/internal/needletail/sched"
@@ -119,6 +120,10 @@ func (s *fakeSlot) Turn(ctx context.Context, input string, opts loop.Options) (*
 		return &loop.Result{Text: "[SILENT]\nOn second thought: yes.", Session: s.session}, nil
 	case "PANIC":
 		panic("the turn blew up")
+	case "OFFLINEMSG":
+		return nil, &llm.Failure{Endpoint: 1, Code: "connection", Message: "dial tcp: lookup model.example on 127.0.0.11:53: server misbehaving"}
+	case "ERRMSG":
+		return nil, &llm.Failure{Status: 400, Code: "invalid_request", Message: "bad tool schema"}
 	}
 	return &loop.Result{Text: "re: " + lines[len(lines)-1], Session: s.session}, nil
 }
@@ -885,6 +890,21 @@ func TestPanickingTurnReleasesItsSlot(t *testing.T) {
 	r.fake.Send("p2", slacktest.Event{Channel: dm, ChannelType: "im", User: alice, Text: "again", TS: "1700000130.000200"})
 	if p := r.fake.WaitPosts(1, 5*time.Second); p[0].Text != "re: again" {
 		t.Errorf("after the panic: %+v", p)
+	}
+}
+
+// A turn whose model could not be reached (the network down after the chain's retries) is told in
+// plain words, never the dial error; any other failure keeps its detail.
+func TestUnreachableModelNote(t *testing.T) {
+	r := newRig(t, nil)
+	r.fake.Send("p1", slacktest.Event{Channel: dm, ChannelType: "im", User: alice, Text: "OFFLINEMSG", TS: "1700000135.000100"})
+	p := r.fake.WaitPosts(1, 5*time.Second)
+	if p[0].Text != messaging.UnreachableNote || strings.Contains(p[0].Text, "dial tcp") {
+		t.Errorf("offline: %q", p[0].Text)
+	}
+	r.fake.Send("p2", slacktest.Event{Channel: dm, ChannelType: "im", User: alice, Text: "ERRMSG", TS: "1700000135.000200"})
+	if p := r.fake.WaitPosts(2, 5*time.Second); !strings.Contains(p[1].Text, "hit an error") || !strings.Contains(p[1].Text, "bad tool schema") {
+		t.Errorf("other error: %q", p[1].Text)
 	}
 }
 
