@@ -71,6 +71,31 @@ func TestMatchFramesTrimmedEdit(t *testing.T) {
 	}
 }
 
+// unique is n frames that never repeat: a pattern seeded by each frame's index.
+func unique(n int) [][]byte {
+	out := make([][]byte, n)
+	for i := range out {
+		f := make([]byte, cmpW*cmpH)
+		x := uint32(i)*2654435761 + 1
+		for k := range f {
+			x ^= x << 13
+			x ^= x >> 17
+			x ^= x << 5
+			f[k] = byte(x)
+		}
+		out[i] = f
+	}
+	return out
+}
+
+func TestMatchFramesLongTrim(t *testing.T) {
+	src := unique(400)
+	r := matchFrames(src[150:350], src, 1, 30) // five seconds cut at the start, far past the window
+	if r.Mismatched != 0 || r.Offset != 150 || r.MissingStart != 150 || r.MissingEnd != 50 || r.ExtraEnd != 0 {
+		t.Fatalf("a long trim: %+v", r)
+	}
+}
+
 func TestNamed(t *testing.T) {
 	files := []string{"/shared/group/logo.png", "/job/uploads/video.mp4"}
 	img, vid, err := named(files, "logo.png", "image", "the image")

@@ -980,14 +980,17 @@ func matchFrames(edit, src [][]byte, ratio float64, fps float64) matched {
 		}
 		return bj, be
 	}
-	// The offset between them (an edit that starts later or earlier): the median of the best matches.
+	// The offset between them (an edit that starts later or earlier, by any length): the median of
+	// where a sample of edit frames best matches in the whole source.
 	offs := []int{}
-	for i := 0; i < len(edit); i += max(1, len(edit)/60) {
-		if e := exp(i); e < len(src) {
-			if j, _ := best(i, e); j >= 0 {
-				offs = append(offs, j-e)
+	for i := 0; i < len(edit); i += max(1, len(edit)/24) {
+		bj, be := 0, math.Inf(1)
+		for k := range src {
+			if d := frameDiff(edit[i], src[k]); d < be {
+				bj, be = k, d
 			}
 		}
+		offs = append(offs, bj-exp(i))
 	}
 	r := matched{Jumps: []jump{}}
 	if len(offs) > 0 {
