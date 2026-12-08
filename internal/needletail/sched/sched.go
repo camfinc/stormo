@@ -1097,7 +1097,8 @@ func (s *Scheduler) runTurn(ctx context.Context, j *Job, slot *Slot, session, pr
 		if ctx.Err() != nil || s.isStopping() {
 			return interrupted(session)
 		}
-		return outcome{status: wire.StatusError, err: s.o.Env.Redact(err.Error()), session: session}
+		// a model out of the network's reach is reported in plain words (the turn logged the dial error)
+		return outcome{status: wire.StatusError, err: s.o.Env.Redact(llm.Plain(err)), session: session}
 	}
 	reply := strings.TrimSpace(res.Text)
 	doc := res.Text

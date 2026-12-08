@@ -200,7 +200,7 @@ An OpenAI chat-completions client with streaming SSE.
 - 429: honours `Retry-After` and `resets_in_seconds`.
 - 503 `core_busy`: retried with backoff.
 - Fallback chain: the core gateway first (local with `engine.local`). On a 401, a 429 `usage_limit_reached`, a 404 (the endpoint does not serve the model), a connection error or a 5xx it moves to the cloud provider. The core is tried again on the next turn.
-- A chain that every endpoint failed, the last one with a refused connection or a 5xx other than a 504 (the core's token refresh failing, a network blip), runs again after 5 s, then 10 s, before the call fails. A timeout (504, a stalled stream) is not run again.
+- A chain that every endpoint failed runs again after a pause. When an endpoint could not be reached at all (a DNS lookup failing, a refused connection, a link dropped mid-answer: a spotty internet link), it runs again for about two minutes (5, 10, 20, 30, 30, 30 s, at most 3 minutes of wall time), and the call fails on that connection error (`llm.Unreachable`). Otherwise, the last endpoint's 5xx other than a 504 (the core's token refresh failing) runs it again after 5 s, then 10 s. A timeout (504, a stalled stream) is not run again. A person never gets the dial error: Slack and Telegram say they could not reach the model (network trouble), a scheduled run's failure report and a channel turn's error say the same in plain words (`llm.Plain`); the log keeps the error.
 - On AWS the cloud provider is the only entry.
 
 **Other**

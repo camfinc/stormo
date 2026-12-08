@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/camfinc/stormo/internal/needletail/fsx"
+	"github.com/camfinc/stormo/internal/needletail/llm"
 	"github.com/camfinc/stormo/internal/needletail/loop"
 	"github.com/camfinc/stormo/internal/needletail/mcp"
 	"github.com/camfinc/stormo/internal/needletail/messaging"
@@ -394,7 +395,7 @@ func (s *Server) channelRun(req wire.ChannelTurn, root string) {
 	out := wire.ChannelTurnStatus{Execution: req.Execution, Acted: exec.Acted()}
 	switch {
 	case err != nil:
-		out.State, out.Error = wire.ChannelFailed, s.redact("turn failed: "+err.Error())
+		out.State, out.Error = wire.ChannelFailed, s.redact("turn failed: "+llm.Plain(err))
 	default:
 		out.State, out.Session, out.Text = wire.ChannelOK, res.Session, res.Text
 		out.Marked = s.store.Untrusted(res.Session)

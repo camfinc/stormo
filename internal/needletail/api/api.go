@@ -753,7 +753,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	}()
 	q, voiced := s.voice.Take(root) // taken whatever the turn did: never left for the next
 	if err != nil {
-		writeError(w, http.StatusBadGateway, s.redact("turn failed: "+err.Error()))
+		writeError(w, http.StatusBadGateway, s.redact("turn failed: "+llm.Plain(err)))
 		return
 	}
 	var out wire.ChatResponse

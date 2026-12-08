@@ -276,10 +276,22 @@ func transient(err error) bool {
 
 // Unreachable: err is a model endpoint the network could not reach (a DNS lookup that failed, a
 // refused or dropped connection), after the chain retried it for a while. Not the agent's fault
-// nor the request's: a gateway tells the person in plain words, without the dial error.
+// nor the request's: a person is told in plain words (Plain), never the dial error.
 func Unreachable(err error) bool {
 	var f *Failure
 	return errors.As(err, &f) && f.Status == 0 && f.Code == "connection"
+}
+
+// UnreachableText is Unreachable in plain words.
+const UnreachableText = "the model could not be reached (network trouble that outlasted a couple of minutes of retries)"
+
+// Plain is err's text for a person or a report: UnreachableText for an endpoint out of reach (the
+// dial error stays in the log), err's own text otherwise.
+func Plain(err error) string {
+	if Unreachable(err) {
+		return UnreachableText
+	}
+	return err.Error()
 }
 
 // ContextExceeded: err is a refusal of a request too long for the model's context window
@@ -729,11 +741,12 @@ func readStream(body io.Reader, alive func()) (*Response, *Failure) {
 		}
 	}
 	if !done {
-		msg := "stream ended without [DONE]"
 		if err := sc.Err(); err != nil {
-			msg = "stream read: " + errName(err)
+			// the link dropped mid-answer (a reset, an unexpected EOF): the network's trouble, as
+			// a failed dial is (a stall is a timeout, set by attempt)
+			return nil, &Failure{Code: "connection", Message: "stream read: " + errName(err)}
 		}
-		return nil, &Failure{Code: "incomplete_stream", Message: msg}
+		return nil, &Failure{Code: "incomplete_stream", Message: "stream ended without [DONE]"}
 	}
 	resp.Content, resp.Reasoning = content.String(), reasoning.String()
 	prefix := ""

@@ -320,6 +320,28 @@ func TestUnreachableRetriesForAWhile(t *testing.T) {
 	}
 }
 
+// A link that drops mid-answer is the network's trouble too: Unreachable, so the chain retries it.
+func TestDroppedStreamIsUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hal\"}}]}\n\n"))
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close() // mid-chunk: the client reads an unexpected EOF
+		}
+	}))
+	defer srv.Close()
+	cl := &Client{Endpoints: []Endpoint{{BaseURL: srv.URL}}, Sleep: func(context.Context, time.Duration) error { return nil }}
+	if _, err := cl.NewTurn().Complete(context.Background(), Request{}); !Unreachable(err) || !strings.Contains(err.Error(), "stream read") {
+		t.Errorf("dropped: %v", err)
+	}
+	if Plain(&Failure{Code: "connection", Message: "dial tcp: lookup x"}) != UnreachableText || Plain(errors.New("boom")) != "boom" {
+		t.Error("Plain")
+	}
+}
+
 func TestContextExceeded(t *testing.T) {
 	for err, want := range map[error]bool{
 		&Failure{Status: 400, Code: "context_length_exceeded"}:                                        true,

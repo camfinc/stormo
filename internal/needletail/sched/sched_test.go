@@ -177,6 +177,9 @@ func (s *fakeSlot) Turn(ctx context.Context, input string, opts loop.Options) (*
 	if reply == "!err" {
 		return nil, errors.New("model endpoint 0: HTTP 502")
 	}
+	if reply == "!offline" {
+		return nil, fmt.Errorf("the turn: %w", &llm.Failure{Endpoint: 1, Code: "connection", Message: "dial tcp: lookup model.example on 127.0.0.11:53: server misbehaving"})
+	}
 	return &loop.Result{Text: reply, Session: s.session}, nil
 }
 
@@ -466,6 +469,14 @@ func TestRealJobs(t *testing.T) {
 				r.turns.reply(perf, "Reach recovered.")
 			},
 			status: "ok streak=0 err=\"\"", turn: []string{"SIGNAL ok"}, deliver: "slack:C0000000002|Reach recovered"},
+		{name: "a model out of the network's reach is reported in plain words, never the dial error", at: 0, job: perf,
+			prepare: func() {
+				r.due(perf)
+				r.fixture("perf_monitor.sh", "SIGNAL offline", 0)
+				r.turns.reply(perf, "!offline")
+			},
+			status: "error streak=1 err=\"" + llm.UnreachableText + "\"", turn: []string{"SIGNAL offline"},
+			deliver: "slack:C0000000002|" + llm.UnreachableText},
 	}
 	for _, st := range steps {
 		r.advance(st.at)
