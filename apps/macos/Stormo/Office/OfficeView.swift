@@ -17,7 +17,8 @@ struct OfficeView: View {
     /// Studio 3D: the angle it is seen from, and its camera for the toolbar.
     @State private var angle3D = Studio3DAngle.saved
     @State private var camera3D = Studio3DController()
-    /// Studio 3D: the storey shown (office.floors), remembered.
+    /// The storey shown (stormo.yaml office.floors), remembered: every style shows one at a time
+    /// (Studio 3D's Exploded Floors all of them).
     @State private var floor3D = Studio3DSpike.savedFloor
     private var shows3D: Bool { style == .studio3D && Studio3DSpike.assets != nil }
 
@@ -109,7 +110,7 @@ struct OfficeView: View {
                     scene.style = style.sprites
                 }
             }
-            if shows3D, mode == .floor, let fleet = model.fleet.fleet, storeys(fleet).count > 1 {
+            if mode == .floor, let fleet = model.fleet.fleet, storeys(fleet).count > 1 {
                 ToolbarItem {
                     let floors = storeys(fleet)
                     Menu {
@@ -121,9 +122,12 @@ struct OfficeView: View {
                     } label: {
                         Label(floor3D == 0 ? "Ground Floor" : "Floor \(floor3D + 1)", systemImage: "building.2")
                     }
-                    .disabled(angle3D == .exploded)
+                    .disabled(shows3D && angle3D == .exploded)
                     .help("The floor shown (stormo.yaml office.floors); Exploded Floors shows them all")
-                    .onChange(of: floor3D) { AppModel.defaults.set(floor3D, forKey: "office.studio3d.floor") }
+                    .onChange(of: floor3D) {
+                        AppModel.defaults.set(floor3D, forKey: "office.studio3d.floor")
+                        push()
+                    }
                 }
             }
             if shows3D, mode == .floor {
@@ -164,19 +168,37 @@ struct OfficeView: View {
 
     private func push() {
         guard let fleet = model.fleet.fleet else { return }
-        scene.apply(fleet: fleet, look: OfficeLook(instance: model.fleet.look), clockOffset: model.fleet.clockOffset, avatars: model.avatars)
+        let (shown, look) = onFloor(fleet)
+        scene.apply(fleet: shown, look: look, clockOffset: model.fleet.clockOffset, avatars: model.avatars)
         if case .agent(let id) = selection, !fleet.agents.contains(where: { $0.id == id }) { select(nil) }
     }
 
     private func select(_ s: OfficeSelection?) {
         selection = s
         scene.selection = s
-        // Studio 3D shows one storey: choosing someone on another goes there.
-        if shows3D, angle3D != .exploded, case .agent(let id)? = s, let fleet = model.fleet.fleet,
+        // One storey is shown: choosing someone on another goes there.
+        if !(shows3D && angle3D == .exploded), case .agent(let id)? = s, let fleet = model.fleet.fleet,
            let unit = fleet.agents.first(where: { $0.id == id })?.unit,
            let at = storeys(fleet).firstIndex(where: { $0.contains(unit) }), at != floor3D {
             floor3D = at
         }
+    }
+
+    /// What the 2D floor draws: the storey shown, its units and their people. The robot and the
+    /// lobby's world clocks belong to the ground floor; every storey has its own lobby and server room.
+    private func onFloor(_ fleet: Fleet) -> (Fleet, OfficeLook) {
+        let floors = storeys(fleet)
+        guard floors.count > 1 else { return (fleet, OfficeLook(instance: model.fleet.look)) }
+        let i = min(max(floor3D, 0), floors.count - 1)
+        var shown = fleet
+        shown.units = fleet.units.filter { floors[i].contains($0.id) }
+        shown.agents = fleet.agents.filter { floors[i].contains($0.unit) }
+        var instance = model.fleet.look
+        if i > 0 {
+            shown.robot = nil
+            instance?.clocks = []
+        }
+        return (shown, OfficeLook(instance: instance))
     }
 
     /// The office's storeys (stormo.yaml office.floors), ground floor first.
