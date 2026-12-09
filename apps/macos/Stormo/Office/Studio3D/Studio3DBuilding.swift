@@ -22,11 +22,19 @@ extension Studio3DRenderView {
         var agentFloor: [String: Int] = [:]
         var rooms: [Studio3DMetal.Room] = []
         var live: Studio3DLive!
+        // Each storey planned on its own, then all again to their shared outline: they stack.
+        func planned(_ i: Int, _ footprint: FloorPlan.Footprint?) -> FloorPlan {
+            let ids = floors[i]
+            return FloorPlan(units: fleet.units.filter { ids.contains($0.id) }, agents: fleet.agents.filter { ids.contains($0.unit) }, look: look,
+                             fitting: 1.8, shapes: OfficeStyle.studio.shapes, wallReserve: OfficeStyle.studio.wallReserve, racksAtBackWall: true,
+                             storey: .init(index: i, count: floors.count), footprint: footprint)
+        }
+        let natural = floors.indices.map { planned($0, nil) }
+        let outline = natural.dropFirst().reduce(natural[0].footprint) { $0.union($1.footprint) }
+        var storeys: [Entity] = []
         for (i, ids) in floors.enumerated() {
-            let units = fleet.units.filter { ids.contains($0.id) }
             let agents = fleet.agents.filter { ids.contains($0.unit) }
-            let plan = FloorPlan(units: units, agents: agents, look: look, fitting: 1.8,
-                                 shapes: OfficeStyle.studio.shapes, wallReserve: OfficeStyle.studio.wallReserve, racksAtBackWall: true)
+            let plan = floors.count > 1 ? planned(i, outline) : natural[i]
             plans.append(plan)
             if live == nil { live = Studio3DLive(plan: plan, k: Self.k) }  // the ground floor's: the robot's
             for a in agents {
@@ -37,9 +45,11 @@ extension Studio3DRenderView {
             storey.name = "floor:\(i)"
             storey.position = [0, Float(i) * Self.storey, 0]
             stage.addChild(storey)
+            storeys.append(storey)
             rooms += Self.rooms(of: plan, floor: i)
             await buildStorey(plan, index: i, fleet: fleet, look: look, day: day, into: storey, cache: &cache, plates: &plates, live: live)
         }
+        if let at = plans[0].stairs { stairs(at, storeys: storeys) }
         let plan = plans[0]
         let k = Self.k
         let fullH: Float = 1.6
@@ -92,6 +102,44 @@ extension Studio3DRenderView {
         print("3d-building: \(plans.count) floors, \(plans.map(\.offices.count).reduce(0, +)) offices, \(fleet.agents.count) people, built in \(String(format: "%.2f", Date().timeIntervalSince(started))) s, hour \(hour)")
     }
 
+    /// The spiral stairs between storeys (FloorPlan.stairs, the same place on each): walnut treads
+    /// round a steel newel, a baluster at each. A flight's lower part, up to the walls' height,
+    /// belongs to the storey it leaves; the rest to the one it reaches (greyed with it, and seen
+    /// through its stairwell, which a low rail guards).
+    private func stairs(_ at: CGRect, storeys: [Entity]) {
+        let k = Self.k, wallTop: Float = 1.6
+        let c = world(CGPoint(x: at.midX, y: at.midY))
+        let radius = Float(at.width) * k / 2 - 0.04
+        let rise: Float = 0.125, turn: Float = 2 * .pi / 16
+        let steps = Int((Self.storey / rise).rounded())
+        let tread = flat("#6b4a31", roughness: 0.6), steel = flat("#3a3d40", roughness: 0.35)
+        for i in 0..<(storeys.count - 1) {
+            func parent(_ y: Float) -> (Entity, Float) { y <= wallTop ? (storeys[i], y) : (storeys[i + 1], y - Self.storey) }
+            for j in 0..<steps {
+                let y = Float(j + 1) * rise
+                let a = Float(j) * turn
+                let (into, ly) = parent(y)
+                let dir = SIMD3<Float>(cos(a), 0, sin(a))
+                let step = box([radius - 0.05, 0.035, 0.19], tread, at: c + dir * (0.05 + (radius - 0.05) / 2) + [0, ly - 0.0175, 0])
+                step.orientation = simd_quatf(angle: -a, axis: [0, 1, 0])
+                into.addChild(step)
+                into.addChild(box([0.014, 0.45, 0.014], steel, at: c + dir * (radius - 0.02) + [0, ly + 0.225, 0]))
+            }
+            // The newel, in the two parts.
+            storeys[i].addChild(box([0.06, wallTop, 0.06], steel, at: c + [0, wallTop / 2, 0]))
+            let rest = Self.storey - wallTop
+            storeys[i + 1].addChild(box([0.06, rest, 0.06], steel, at: c + [0, -rest / 2, 0]))
+            // The rail round the stairwell above, open towards the lobby.
+            let w = Float(at.width) * k, h: Float = 0.5
+            let edges: [(SIMD3<Float>, SIMD3<Float>)] = [([w, 0.03, 0.03], [0, h, -w / 2]), ([w, 0.03, 0.03], [0, h, w / 2]),
+                                                         ([0.03, 0.03, w], [-w / 2, h, 0])]
+            for (size, off) in edges { storeys[i + 1].addChild(box(size, steel, at: c + off)) }
+            for off: SIMD3<Float> in [[-w / 2, h / 2, -w / 2], [-w / 2, h / 2, w / 2], [w / 2, h / 2, -w / 2], [w / 2, h / 2, w / 2]] {
+                storeys[i + 1].addChild(box([0.03, h, 0.03], steel, at: c + off))
+            }
+        }
+    }
+
     /// A storey's rooms for the ceiling lights: offices (lit for their unit), the lobby and the
     /// halls (lit while anyone on the floor is in), the server room (always).
     static func rooms(of plan: FloorPlan, floor: Int) -> [Studio3DMetal.Room] {
@@ -108,8 +156,10 @@ extension Studio3DRenderView {
             let (lo, hi) = box(r)
             out.append(.init(min: lo, max: hi, kind: .common, floor: floor))
         }
-        let (lo, hi) = box(plan.server)
-        out.append(.init(min: lo, max: hi, kind: .server, floor: floor))
+        if plan.hasServerRoom {
+            let (lo, hi) = box(plan.server)
+            out.append(.init(min: lo, max: hi, kind: .server, floor: floor))
+        }
         return out
     }
 
@@ -250,6 +300,14 @@ extension Studio3DRenderView {
             f.position = c
             stage.addChild(f)
         }
+        /// A floor with a hole cut through it (the stairwell): the strips around the hole.
+        func floorPlane(_ r: CGRect, _ kind: String, hole: CGRect) {
+            let strips = [CGRect(x: r.minX, y: r.minY, width: r.width, height: hole.minY - r.minY),
+                          CGRect(x: r.minX, y: hole.maxY, width: r.width, height: r.maxY - hole.maxY),
+                          CGRect(x: r.minX, y: hole.minY, width: hole.minX - r.minX, height: hole.height),
+                          CGRect(x: hole.maxX, y: hole.minY, width: r.maxX - hole.maxX, height: hole.height)]
+            for s in strips where s.width > 0.5 && s.height > 0.5 { floorPlane(s, kind) }
+        }
         /// A wall along x at depth z (the run from x0 to x1), with gaps; height h.
         func wallX(_ x0: Float, _ x1: Float, z: Float, h: Float, _ m: RealityKit.Material, gaps: [ClosedRange<Float>] = []) {
             var x = x0
@@ -368,70 +426,79 @@ extension Studio3DRenderView {
             }
         }
 
-        // The server room: dark stone, its racks at the back wall with live lights, a glass front.
-        let s = plan.server
-        let (sc, sw, sd) = rect3(s)
-        floorPlane(s, "server")
-        stage.addChild(box([sw + t, fullH, t], slateWall, at: [sc.x, fullH / 2, sc.z - sd / 2 - t / 2]))
-        for x in [sc.x - sw / 2 - t / 2, sc.x + sw / 2 + t / 2] { wallZ(sc.z - sd / 2, sc.z + sd / 2, x: x, h: fullH, slateWall) }
-        let tallest = plan.racks.map(\.rect.height).max() ?? 1
-        for rack in plan.racks where index == 0 || rack.kind != .core {  // one core: on the ground floor
-            let rw = Float(rack.rect.width) * k, rh = 1.45 * Float(rack.rect.height / tallest), rd: Float = 0.55
-            let p = world(CGPoint(x: rack.rect.midX, y: rack.rect.maxY), y: 0) + [0, rh / 2, -rd / 2]
-            let body = box([rw, rh, rd], flat("#22272e", roughness: 0.4), at: p)
-            body.name = rack.kind == .core ? "core" : ""
-            body.generateCollisionShapes(recursive: false)
-            stage.addChild(body)
-            let rows = max(3, Int(rh / 0.12))
-            for i in 0..<rows {
-                let y = rh - 0.1 - Float(i) * (rh - 0.18) / Float(max(1, rows - 1))
-                for j in 0..<3 {
-                    let colors: [NSColor] = [.systemGreen, .systemTeal, j == 2 && i % 3 == 0 ? .systemOrange : .systemGreen]
-                    let led = ModelEntity(mesh: .generateBox(size: [0.03, 0.02, 0.005]), materials: [UnlitMaterial(color: colors[j])])
-                    led.position = [p.x - rw / 2 + 0.06 + Float(j) * 0.05, y, p.z + rd / 2 + 0.003]
-                    stage.addChild(led)
-                }
-                stage.addChild(box([max(0.05, rw - 0.26), 0.015, 0.005], flat("#3a4450"), at: [p.x + 0.07, y, p.z + rd / 2 + 0.003]))
-            }
-        }
-        // Glass across the server room's front, open at its door.
-        var glass = PhysicallyBasedMaterial()
-        glass.baseColor = .init(tint: NSColor(calibratedRed: 0.62, green: 0.8, blue: 0.86, alpha: 1))
-        glass.roughness = .init(floatLiteral: 0.05)
-        glass.blending = .transparent(opacity: .init(floatLiteral: 0.22))
-        let front = sc.z + sd / 2 - 0.02
+        // The server room (the ground floor's): dark stone, its racks at the back wall with live
+        // lights, a glass front.
         let doorX = Float(plan.serverDoor.minX) * k...Float(plan.serverDoor.maxX) * k
-        for (x0, x1) in [(sc.x - sw / 2, doorX.lowerBound), (doorX.upperBound, sc.x + sw / 2)] where x1 - x0 > 0.05 {
-            let pane = ModelEntity(mesh: .generateBox(size: [x1 - x0, 1.1, 0.02]), materials: [glass])
-            pane.position = [(x0 + x1) / 2, 0.55, front]
-            pane.components.set(DynamicLightShadowComponent(castsShadow: false))
-            stage.addChild(pane)
-            stage.addChild(box([x1 - x0, 0.03, 0.04], flat("#647280", roughness: 0.3), at: [(x0 + x1) / 2, 1.1, front]))
-        }
-        roomLabel("Server room", s, wallHeight: fullH)
-        if index == 0, let robot = await load("people/robot-idle.usdz") {
-            let b = robot.visualBounds(relativeTo: nil)
-            robot.scale = .init(repeating: b.extents.y > 0 ? 0.55 / b.extents.y : 1)
-            robot.position = world(plan.dock)
-            if let a = robot.availableAnimations.first { robot.playAnimation(a.repeat()) }
-            robot.name = "robot"
-            robot.generateCollisionShapes(recursive: true)
-            stage.addChild(robot)
-            live.robot = robot
+        if plan.hasServerRoom {
+            let s = plan.server
+            let (sc, sw, sd) = rect3(s)
+            floorPlane(s, "server")
+            stage.addChild(box([sw + t, fullH, t], slateWall, at: [sc.x, fullH / 2, sc.z - sd / 2 - t / 2]))
+            for x in [sc.x - sw / 2 - t / 2, sc.x + sw / 2 + t / 2] { wallZ(sc.z - sd / 2, sc.z + sd / 2, x: x, h: fullH, slateWall) }
+            let tallest = plan.racks.map(\.rect.height).max() ?? 1
+            for rack in plan.racks {
+                let rw = Float(rack.rect.width) * k, rh = 1.45 * Float(rack.rect.height / tallest), rd: Float = 0.55
+                let p = world(CGPoint(x: rack.rect.midX, y: rack.rect.maxY), y: 0) + [0, rh / 2, -rd / 2]
+                let body = box([rw, rh, rd], flat("#22272e", roughness: 0.4), at: p)
+                body.name = rack.kind == .core ? "core" : ""
+                body.generateCollisionShapes(recursive: false)
+                stage.addChild(body)
+                let rows = max(3, Int(rh / 0.12))
+                for i in 0..<rows {
+                    let y = rh - 0.1 - Float(i) * (rh - 0.18) / Float(max(1, rows - 1))
+                    for j in 0..<3 {
+                        let colors: [NSColor] = [.systemGreen, .systemTeal, j == 2 && i % 3 == 0 ? .systemOrange : .systemGreen]
+                        let led = ModelEntity(mesh: .generateBox(size: [0.03, 0.02, 0.005]), materials: [UnlitMaterial(color: colors[j])])
+                        led.position = [p.x - rw / 2 + 0.06 + Float(j) * 0.05, y, p.z + rd / 2 + 0.003]
+                        stage.addChild(led)
+                    }
+                    stage.addChild(box([max(0.05, rw - 0.26), 0.015, 0.005], flat("#3a4450"), at: [p.x + 0.07, y, p.z + rd / 2 + 0.003]))
+                }
+            }
+            // Glass across the server room's front, open at its door.
+            var glass = PhysicallyBasedMaterial()
+            glass.baseColor = .init(tint: NSColor(calibratedRed: 0.62, green: 0.8, blue: 0.86, alpha: 1))
+            glass.roughness = .init(floatLiteral: 0.05)
+            glass.blending = .transparent(opacity: .init(floatLiteral: 0.22))
+            let front = sc.z + sd / 2 - 0.02
+            for (x0, x1) in [(sc.x - sw / 2, doorX.lowerBound), (doorX.upperBound, sc.x + sw / 2)] where x1 - x0 > 0.05 {
+                let pane = ModelEntity(mesh: .generateBox(size: [x1 - x0, 1.1, 0.02]), materials: [glass])
+                pane.position = [(x0 + x1) / 2, 0.55, front]
+                pane.components.set(DynamicLightShadowComponent(castsShadow: false))
+                stage.addChild(pane)
+                stage.addChild(box([x1 - x0, 0.03, 0.04], flat("#647280", roughness: 0.3), at: [(x0 + x1) / 2, 1.1, front]))
+            }
+            roomLabel("Server room", s, wallHeight: fullH)
+            if index == 0, let robot = await load("people/robot-idle.usdz") {
+                let b = robot.visualBounds(relativeTo: nil)
+                robot.scale = .init(repeating: b.extents.y > 0 ? 0.55 / b.extents.y : 1)
+                robot.position = world(plan.dock)
+                if let a = robot.availableAnimations.first { robot.playAnimation(a.repeat()) }
+                robot.name = "robot"
+                robot.generateCollisionShapes(recursive: true)
+                stage.addChild(robot)
+                live.robot = robot
+            }
         }
 
         // The lobby: terrazzo, a low back wall with the world clocks, the kitchen and the lounge.
         let l = plan.lobby
         let (lc, lw, ld) = rect3(l)
-        floorPlane(l, "terrazzo")
+        // Above the ground floor the stairs come up through it, and its back is the building's.
+        if let hole = plan.stairs, index > 0 { floorPlane(l, "terrazzo", hole: hole) } else { floorPlane(l, "terrazzo") }
         let lobbyBack = lc.z - ld / 2 - t / 2
-        wallX(lc.x - lw / 2, lc.x + lw / 2, z: lobbyBack, h: innerH, plaster, gaps: [doorX])
+        if plan.hasServerRoom {
+            wallX(lc.x - lw / 2, lc.x + lw / 2, z: lobbyBack, h: innerH, plaster, gaps: [doorX])
+        } else {
+            windowWall(l, panes: 3)
+        }
         for side in [FloorPlan.Side.left, .right] {
             let x = side == .left ? lc.x - lw / 2 - t / 2 : lc.x + lw / 2 + t / 2
             let gap = plan.lobbyDoors[side].map { [Float($0.minY) * k...Float($0.maxY) * k] } ?? []
             wallZ(lc.z - ld / 2, lc.z + ld / 2, x: x, h: cap, walnut, gaps: gap)
         }
-        wallX(lc.x - lw / 2, lc.x + lw / 2, z: lc.z + ld / 2 + t / 2, h: cap, walnut, gaps: [Float(plan.entrance.minX) * k...Float(plan.entrance.maxX) * k])
+        wallX(lc.x - lw / 2, lc.x + lw / 2, z: lc.z + ld / 2 + t / 2, h: cap, walnut,
+              gaps: plan.hasServerRoom ? [Float(plan.entrance.minX) * k...Float(plan.entrance.maxX) * k] : [])
         for (i, cr) in plan.clocks.enumerated() where index == 0 {  // the world clocks: the ground floor's lobby
             guard let clock = look.instance?.clocks[safe: i] else { continue }
             var cal = Calendar(identifier: .gregorian)
@@ -447,7 +514,7 @@ extension Studio3DRenderView {
             plane.position = [Float(cr.midX) * k, innerH - 0.3, lobbyBack + t / 2 + 0.004]
             stage.addChild(plane)
         }
-        roomLabel("Lobby", l, wallHeight: innerH)
+        roomLabel("Lobby", l, wallHeight: plan.hasServerRoom ? innerH : fullH)
         let counter = plan.counter
         let segments = max(1, Int((Float(counter.width) * k / 0.6).rounded()))
         for i in 0..<segments {
@@ -467,7 +534,7 @@ extension Studio3DRenderView {
                 if let e = await place("chair", cache: &cache, in: stage, at: p + [sin(a) * 0.45, 0, cos(a) * 0.45], turn: a + .pi, width: 0.4) { tint(e, "#6b4428") }
             }
         }
-        for x in [l.minX + 24, l.maxX - 24] {
+        for x in [plan.stairs.map { $0.maxX + 20 } ?? l.minX + 24, l.maxX - 24] {
             _ = await place("pottedPlant", cache: &cache, in: stage, at: world(CGPoint(x: x, y: l.maxY - 30)))
         }
 

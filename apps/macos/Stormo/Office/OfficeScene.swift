@@ -174,15 +174,19 @@ final class OfficeScene: SKScene {
 
     // MARK: Data
 
-    func apply(fleet: Fleet, look: OfficeLook, clockOffset: Int64, avatars: [String: NSImage]) {
+    /// The storey shown, in a building of several (OfficeView's floor control).
+    private var storey: FloorPlan.Storey?
+
+    func apply(fleet: Fleet, look: OfficeLook, clockOffset: Int64, avatars: [String: NSImage], storey: FloorPlan.Storey? = nil) {
         let avatarsChanged = Set(avatars.keys) != Set(self.avatars.keys)
+        self.storey = storey
         self.fleet = fleet
         self.look = look
         self.clockOffset = clockOffset
         self.avatars = avatars
         agentsByID = Dictionary(fleet.agents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         modes = agentsByID.mapValues(OfficeLook.mode(of:))
-        let key = Self.rosterKey(fleet, look)
+        let key = Self.rosterKey(fleet, look) + "|\(storey.map { "\($0.index)/\($0.count)" } ?? "")"
         if key != rosterKey {
             rosterKey = key
             rebuild()
@@ -240,7 +244,7 @@ final class OfficeScene: SKScene {
         let aspect = size.width > 0 && size.height > 0 ? size.width / size.height : nil
         let plan = existingPlan ?? FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: clockList.map(\.city),
                                              fitting: aspect, shapes: style.shapes, wallReserve: style.wallReserve,
-                                             racksAtBackWall: style.racksAtBackWall)
+                                             racksAtBackWall: style.racksAtBackWall, storey: storey)
         self.plan = plan
         let byID = agentsByID
         let groupName = fleet.units.first { $0.id == "group" }?.name ?? "Commons"
@@ -265,7 +269,7 @@ final class OfficeScene: SKScene {
             steam.position = sp(CGPoint(x: plan.espresso.midX, y: plan.espresso.minY))
             halo.position = sp(CGPoint(x: plan.coreRack.midX, y: plan.coreRack.midY))
             world.addChild(steam)
-            world.addChild(halo)
+            if plan.hasServerRoom { world.addChild(halo) }
         } else {
             daylight = nil
             if style == .studio {
@@ -277,8 +281,10 @@ final class OfficeScene: SKScene {
                 let glass = SKSpriteNode(texture: StudioArt.glassOverlayTexture(plan: plan), size: glassRect.size)
                 glass.position = sp(CGPoint(x: glassRect.midX, y: glassRect.midY))
                 glass.zPosition = studioDepthZ(y: plan.server.maxY, plan: plan)
-                studioGlass = glass
-                world.addChild(glass)
+                if plan.hasServerRoom {
+                    studioGlass = glass
+                    world.addChild(glass)
+                }
                 let grade = SKSpriteNode(color: .white, size: plan.size)
                 grade.anchorPoint = .zero
                 grade.blendMode = .multiply
@@ -625,10 +631,12 @@ final class OfficeScene: SKScene {
                 let room = plan.office(plan.workstation(of: a.id)?.office)
                 let side = room?.side ?? (screen.position.x < plan.lobby.midX ? .left : .right)
                 guard let lane = plan.halls[side], let door = room?.door ?? plan.lobbyDoors[side] else { continue }
-                let start = sp(CGPoint(x: plan.coreRack.midX, y: plan.coreRack.midY))
+                // From the core rack; above the ground floor, up the stairs.
+                let source = plan.hasServerRoom ? plan.coreRack : plan.stairs ?? plan.lobby
+                let start = sp(CGPoint(x: source.midX, y: source.midY))
                 let entry = sp(CGPoint(x: lane.midX, y: door.midY))
                 let end = screen.position
-                let aisleY = sp(CGPoint(x: 0, y: plan.coreRack.maxY + 12)).y
+                let aisleY = sp(CGPoint(x: 0, y: plan.hasServerRoom ? plan.coreRack.maxY + 12 : source.minY - 12)).y
                 let points = [start, CGPoint(x: start.x, y: aisleY), CGPoint(x: lane.midX, y: aisleY), entry,
                               CGPoint(x: end.x, y: entry.y), end]
                 let conduit = ConduitNode(points: points, hue: look.hue(unit: a.unit), studio: style == .studio)

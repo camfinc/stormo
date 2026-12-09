@@ -18,7 +18,8 @@ enum StudioArt {
             }
             for office in plan.offices { room(ctx, office, input.look, plan) }
             lobby(ctx, plan)
-            serverRoom(ctx, plan)
+            if plan.hasServerRoom { serverRoom(ctx, plan) }
+            StairArt.draw(ctx, plan, ink: .init(tread: Art.color("#cdbd9f"), line: Art.color("#6b4f36"), text: Art.nsColor("#4a3424")))
             for zone in plan.zones {
                 StudioFurnitureArt.zone(ctx, zone, hue: input.look.hue(unit: zone.unit), floor: input.look.floor(unit: zone.unit))
             }
@@ -404,6 +405,11 @@ enum StudioArt {
         StudioFurnitureArt.lobbyKitchen(ctx, plan)
         StudioFurnitureArt.lobbyLounge(ctx, plan)
         let entry = plan.entrance
+        // The way in is on the ground floor; above it the stairs stand in the plant's corner.
+        for (variant, x) in [plan.stairs.map { $0.maxX + 8 } ?? r.minX + 10, r.maxX - 40].enumerated() {
+            StudioFurnitureArt.plant(ctx, CGRect(x: x, y: r.maxY - 48, width: 30, height: 30), variant: variant)
+        }
+        guard plan.hasServerRoom else { return }
         Art.vgradient(ctx, entry, Art.color("#b2a590"), Art.color("#8a7d68"))
         for sign: CGFloat in [-1, 1] {
             let hinge = CGPoint(x: entry.midX + sign * (entry.width / 2 - 2), y: entry.minY)
@@ -426,9 +432,6 @@ enum StudioArt {
         Art.stroke(ctx, mat, Art.color("#9d896c"), width: 1, radius: 1)
         let welcome = Art.attributed("WELCOME", Art.font(7), Art.nsColor("#efe4ce"), kern: 1.4)
         Art.text(welcome, at: CGPoint(x: mat.midX - welcome.size().width / 2, y: mat.midY - welcome.size().height / 2))
-        for (variant, x) in [r.minX + 10, r.maxX - 40].enumerated() {
-            StudioFurnitureArt.plant(ctx, CGRect(x: x, y: r.maxY - 48, width: 30, height: 30), variant: variant)
-        }
     }
 
     /// Where the server room's glass front is drawn, in floor points: its sprite covers only this.
@@ -615,8 +618,10 @@ enum StudioArt {
                 }
             }
         }
-        patch(clip: plan.lobby.insetBy(dx: 12, dy: 2), from: CGPoint(x: plan.entrance.minX, y: plan.lobby.maxY),
-              span: CGVector(dx: plan.entrance.width, dy: 0), reach: CGVector(dx: 40, dy: -96))
+        if plan.hasServerRoom {
+            patch(clip: plan.lobby.insetBy(dx: 12, dy: 2), from: CGPoint(x: plan.entrance.minX, y: plan.lobby.maxY),
+                  span: CGVector(dx: plan.entrance.width, dy: 0), reach: CGVector(dx: 40, dy: -96))
+        }
         if !day {
             let pool = Art.texture(CGSize(width: 68, height: 46), scale: 1) { ctx in
                 wash(ctx, center: CGPoint(x: 34, y: 23), width: 34, height: 23, color: Art.color("#ffd18d", 0.18))

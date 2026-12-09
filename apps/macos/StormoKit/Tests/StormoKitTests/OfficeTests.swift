@@ -211,6 +211,47 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         #expect(plain.office("sales~head") == nil)
     }
 
+    @Test func storeysStackWithStairsAndOneServerRoom() throws {
+        let (fleet, look) = try demo()
+        // two storeys: the first two units and the lobby's people below, the rest above
+        let below = Set(["group"] + fleet.units.filter { $0.id != "group" }.prefix(2).map(\.id))
+        let parts = [fleet.units.filter { below.contains($0.id) }, fleet.units.filter { !below.contains($0.id) }]
+        func plans(_ fp: FloorPlan.Footprint?) -> [FloorPlan] {
+            parts.enumerated().map { i, units in
+                let ids = Set(units.map(\.id))
+                return FloorPlan(units: units, agents: fleet.agents.filter { ids.contains($0.unit) }, look: look, clocks: i == 0 ? ["Lisbon"] : [],
+                                 fitting: 1.8, storey: .init(index: i, count: 2), footprint: fp)
+            }
+        }
+        let first = plans(nil)
+        let fp = first.dropFirst().reduce(first[0].footprint) { $0.union($1.footprint) }
+        let stack = plans(fp)
+        // one outline, so the stairs stand over each other
+        #expect(stack[0].size == stack[1].size && stack[0].lobby.minX == stack[1].lobby.minX)
+        let up = try #require(stack[0].stairs), down = try #require(stack[1].stairs)
+        #expect(up == down)
+        // the server room, its racks and the way out only on the ground floor
+        #expect(stack[0].hasServerRoom && !stack[0].racks.isEmpty && stack[0].server.height > 0)
+        #expect(!stack[1].hasServerRoom && stack[1].racks.isEmpty && stack[1].lobby.minY == stack[0].server.minY)
+        #expect(stack[1].walls.allSatisfy { !$0.outer || $0.openings.isEmpty })
+        for plan in stack {
+            let s = try #require(plan.stairs)
+            #expect(plan.lobby.insetBy(dx: 8, dy: 8).contains(s))
+            let furniture = [plan.sofa, plan.coffeeTable, plan.reception, plan.counter, plan.fridge, plan.cooler] + plan.cafeTables
+                + plan.workstations.map(\.rect) + plan.clocks
+            #expect(!furniture.contains { !$0.isEmpty && $0.intersects(s) })
+            #expect(plan.lobbyDoors.values.allSatisfy { $0.maxY < s.minY })
+        }
+        // above the ground floor, leaving is taking the stairs
+        let upstairs = try #require(fleet.agents.first { !below.contains($0.unit) })
+        let out = try #require(stack[1].spot("entrance", for: upstairs.id))
+        #expect(out.point.x > down.maxX && abs(out.point.y - down.midY) < 1)
+        #expect(stack[1].path(for: upstairs.id, to: out) != nil)
+        // a building of one is unchanged
+        let one = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, storey: .init(index: 0, count: 1))
+        #expect(one.stairs == nil && one.storey == nil && one.hasServerRoom)
+    }
+
     @Test func everyDeskIsInItsOfficeAndRoutesConnect() throws {
         let (fleet, look) = try demo()
         let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: ["Lisbon", "New York"])

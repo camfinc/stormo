@@ -21,6 +21,7 @@ enum Studio3DMetalShaders {
         float2 uv;
         float4 color;
         float unlit;
+        float ghost;
         float4 light;
     };
 
@@ -50,6 +51,7 @@ enum Studio3DMetalShaders {
         out.uv = v.uv.xy;
         out.color = v.color;
         out.unlit = v.position.w;
+        out.ghost = float(o.flags.y);
         out.light = f.lightViewProj * w;
         return out;
     }
@@ -73,9 +75,15 @@ enum Studio3DMetalShaders {
                           depth2d<float> shadow [[texture(1)]],
                           sampler s [[sampler(0)]]) {
         float4 base = in.color * tex.sample(s, in.uv);
-        if (in.unlit > 0.5) { return base; }
         float3 n = normalize(in.normal);
         float3 ambient = mix(f.skyGround.rgb, f.skyTop.rgb, n.y * 0.5 + 0.5);
+        // Another storey: greyed, lit only by the sky and the sun, see-through.
+        if (in.ghost > 0.5) {
+            float grey = dot(base.rgb, float3(0.299, 0.587, 0.114));
+            float3 g = float3(grey) * (in.unlit > 0.5 ? float3(0.7) : ambient * 1.4 + f.sunColor.rgb * 0.35 * max(dot(n, -f.sunDirection.xyz), 0.0));
+            return float4(mix(g, float3(0.5, 0.52, 0.56) * (ambient.g * 2.0 + 0.1), 0.35), float(f.counts.z) / 1000.0);
+        }
+        if (in.unlit > 0.5) { return base; }
 
         float3 lp = in.light.xyz / in.light.w;
         float2 suv = float2(lp.x * 0.5 + 0.5, -lp.y * 0.5 + 0.5);

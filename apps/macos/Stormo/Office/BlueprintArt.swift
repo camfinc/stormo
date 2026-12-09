@@ -90,8 +90,9 @@ enum BlueprintArt {
                 wallSymbol(room.wall, in: r)
             }
             for zone in plan.zones { zoneFurniture(zone) }
-            server(plan, count: input.agents.count)
+            if plan.hasServerRoom { server(plan, count: input.agents.count) }
             lobby(plan)
+            StairArt.draw(ctx, plan, ink: .init(tread: nil, line: ink, text: Art.nsColor(inkColor)))
             for ws in plan.workstations {
                 let count = ws.agent.flatMap { input.agents[$0] }.map { input.look.desk(for: $0).apps.count } ?? 1
                 workstation(ws, monitors: count)
@@ -230,7 +231,7 @@ enum BlueprintArt {
             let e = p.entrance
             poche(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: t), openings: [], vertical: false)
             poche(CGRect(x: frame.minX, y: frame.maxY - t, width: frame.width, height: t),
-                  openings: [CGRect(x: e.minX, y: frame.maxY - t, width: e.width, height: t)], vertical: false)
+                  openings: p.hasServerRoom ? [CGRect(x: e.minX, y: frame.maxY - t, width: e.width, height: t)] : [], vertical: false)
             for x in [frame.minX, frame.maxX - t] {
                 poche(CGRect(x: x, y: frame.minY, width: t, height: frame.height), openings: [], vertical: true)
             }
@@ -241,15 +242,17 @@ enum BlueprintArt {
                             glazing(w.height, thickness: t)
                         }
                     } else {
-                        local(w.minX, w.midY < p.server.minY ? frame.minY : frame.maxY - t) { glazing(w.width, thickness: t) }
+                        local(w.minX, w.midY < p.size.height / 2 ? frame.minY : frame.maxY - t) { glazing(w.width, thickness: t) }
                     }
                 }
                 verticalDoor(room.door.insetBy(dx: -1.5, dy: 0), opensLeft: room.side == .left)
             }
             for (side, r) in p.lobbyDoors { verticalDoor(r.insetBy(dx: -1.5, dy: 0), opensLeft: side == .right) }
-            let d = p.serverDoor.insetBy(dx: 0, dy: -1.5)
-            local(d.minX, d.minY) { pairedDoor(d.width, thickness: d.height) }
-            local(e.minX, frame.maxY - t) { pairedDoor(e.width, thickness: t) }
+            if p.hasServerRoom {
+                let d = p.serverDoor.insetBy(dx: 0, dy: -1.5)
+                local(d.minX, d.minY) { pairedDoor(d.width, thickness: d.height) }
+                local(e.minX, frame.maxY - t) { pairedDoor(e.width, thickness: t) }
+            }
         }
 
         func glazing(_ length: CGFloat, thickness t: CGFloat = 6) {

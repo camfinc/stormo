@@ -80,9 +80,9 @@ office:
       frames: [office/sales/team.jpg]  # pictures on its walls: .png/.jpg in the instance, up to 6
                                   # (served at /office/frames/<unit>/<n>; stormo check: the files exist)
   floors:                         # storeys, ground floor first: the unit ids on each. Every floor has a
-    - [sales, support]            # lobby and a server room; the ground floor's keep the clocks, the core's
-    - [research]                  # rack and the robot. Without it: one floor with every unit; a unit on no
-                                  # floor sits on the ground floor; a unit on two is an error
+    - [sales, support]            # lobby with the stairs; the ground floor alone the server room, the way
+    - [research]                  # in, the clocks and the robot. Without it: one floor with every unit; a
+                                  # unit on no floor sits on the ground floor; a unit on two is an error
 
 capabilities:                     # heavy or shared calls the core runs for agents (docs/capabilities.md): granted in agent.yaml capabilities:
   # audio.transcribe: {template: transcribe}   # a bundled template (transcribe, browser, video): a service booted on demand, asleep when idle

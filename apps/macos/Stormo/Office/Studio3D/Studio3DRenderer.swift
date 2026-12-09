@@ -62,15 +62,20 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     var floor = 0
     var floorBounds: [(min: SIMD3<Float>, max: SIMD3<Float>)] = []
     var agentFloor: [String: Int] = [:]
-    var visibleFloors: Set<Int>? { angle == .exploded || floorBounds.count < 2 ? nil : [min(floor, floorBounds.count - 1)] }
+    /// The storey shown in full (nil: a building of one); the others are drawn greyed.
+    var activeFloor: Int? { floorBounds.count < 2 ? nil : min(max(floor, 0), floorBounds.count - 1) }
+    func isActive(_ storey: Int) -> Bool { activeFloor.map { $0 == storey } ?? true }
+    /// The storeys the camera frames: the active one, all of them at Exploded Floors.
+    var visibleFloors: Set<Int>? { angle == .exploded ? nil : activeFloor.map { [$0] } }
 
-    /// Shows the storeys the angle and the floor ask for (labels too) and frames them: a new
-    /// floor keeps the view and moves it up or down to it; `reframe` fits them anew.
+    /// Shows the active storey in full and the others greyed (labels only on the active one) and
+    /// frames them: a new floor keeps the view and moves it up or down to it; `reframe` fits anew.
     func applyFloors(reframe: Bool) {
         guard !floorBounds.isEmpty else { return }
         let visible = visibleFloors
-        engine?.visibleFloors = visible
-        for p in plates { p.label.isHidden = !(visible?.contains(Self.floorIndex(of: p.entity)) ?? true) }
+        engine?.activeFloor = activeFloor
+        engine?.ghostAbove = angle != .top
+        for p in plates { p.label.isHidden = !isActive(Self.floorIndex(of: p.entity)) }
         let shown = visible.map { $0.map { floorBounds[$0] } } ?? floorBounds
         let b = (min: shown.map(\.min).reduce(SIMD3<Float>(repeating: .infinity)) { simd_min($0, $1) },
                  max: shown.map(\.max).reduce(SIMD3<Float>(repeating: -.infinity)) { simd_max($0, $1) })
@@ -440,7 +445,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             }
             return false
         }
-        guard visibleFloors?.contains(0) ?? true else { return nil }  // the robot and the racks: ground floor
+        guard isActive(0) else { return nil }  // the robot and the racks: ground floor
         if near(live.robot, radius: 0.35, height: 0.6) { return .robot }
         if near(root.findEntity(named: "core"), radius: 0.45, height: 1.6) { return .core }
         return nil
@@ -458,8 +463,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             // A person is a 0.3 m upright cylinder 1 m tall at their entity.
             let r = ray(through: point)
             var best: (id: String, t: Float)?
-            let visible = visibleFloors
-            for (id, p) in live.people where p.entity.isEnabled && (visible?.contains(agentFloor[id] ?? 0) ?? true) {
+            for (id, p) in live.people where p.entity.isEnabled && isActive(agentFloor[id] ?? 0) {
                 let base = p.entity.position(relativeTo: nil)
                 for h in stride(from: Float(0.1), through: 1.0, by: 0.1) {
                     let c = base + [0, h, 0]

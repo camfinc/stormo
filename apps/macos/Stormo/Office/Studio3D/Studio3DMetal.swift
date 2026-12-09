@@ -15,8 +15,12 @@ import simd
     private var pipeline: MTLRenderPipelineState!
     private var blendPipeline: MTLRenderPipelineState!
     private var shadowPipeline: MTLRenderPipelineState!
+    /// The greyed storeys: their depth first (colour off), then their nearest surface blended once.
+    private var depthOnlyPipeline: MTLRenderPipelineState!
     private var depthWrite: MTLDepthStencilState!
     private var depthRead: MTLDepthStencilState!
+    private var ghostDepth: MTLDepthStencilState!
+    private var ghostColor: MTLDepthStencilState!
     private var sampler: MTLSamplerState!
     private var white: MTLTexture!
     private var shadowMap: MTLTexture!
@@ -28,10 +32,20 @@ import simd
     private var staticRanges: [Range] = []
     /// Each storey's bounds (floor index → box), for the sun's shadow map.
     private var floorBounds: [Int: (min: SIMD3<Float>, max: SIMD3<Float>)] = [:]
-    /// The storeys drawn; nil: all of them (then without sun shadows: an upper storey would shade
-    /// the one below it).
-    var visibleFloors: Set<Int>?
-    private func shows(_ floor: Int) -> Bool { visibleFloors?.contains(floor) ?? true }
+    /// The storey in full (lit, shaded, its glass); the others are drawn greyed and see-through.
+    /// nil: a building of one.
+    var activeFloor: Int?
+    /// Whether the storeys above the active one are drawn (greyed): not from straight above, where
+    /// they would cover it.
+    var ghostAbove = true
+    /// How opaque a greyed storey is.
+    private let ghostAlpha: Float = 0.28
+    private func solid(_ floor: Int) -> Bool { activeFloor.map { $0 == floor } ?? true }
+    private func ghost(_ floor: Int) -> Bool {
+        guard let a = activeFloor, floor != a else { return false }
+        return floor < a || ghostAbove
+    }
+    private func showsFloor(_ floor: Int) -> Bool { solid(floor) || ghost(floor) }
 
     /// People and the robot: each drawn at its entity's place with its clip's pose.
     private var movers: [Mover] = []
@@ -141,7 +155,8 @@ import simd
             d.vertexFunction = lib.makeFunction(name: "vmain")
             d.fragmentFunction = lib.makeFunction(name: "fmain")
             d.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
-            d.depthAttachmentPixelFormat = .depth32Float
+            d.depthAttachmentPixelFormat = .depth32Float_stencil8
+            d.stencilAttachmentPixelFormat = .depth32Float_stencil8
             d.rasterSampleCount = samples
             pipeline = try device.makeRenderPipelineState(descriptor: d)
             d.colorAttachments[0].isBlendingEnabled = true
@@ -150,6 +165,9 @@ import simd
             d.colorAttachments[0].sourceAlphaBlendFactor = .one
             d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
             blendPipeline = try device.makeRenderPipelineState(descriptor: d)
+            d.colorAttachments[0].isBlendingEnabled = false
+            d.colorAttachments[0].writeMask = []
+            depthOnlyPipeline = try device.makeRenderPipelineState(descriptor: d)
             let s = MTLRenderPipelineDescriptor()
             s.vertexFunction = lib.makeFunction(name: "vshadow")
             s.depthAttachmentPixelFormat = .depth32Float
@@ -158,12 +176,29 @@ import simd
             print("3d-metal: shaders failed: \(error)")
             return nil
         }
+        // The active storey marks the stencil where it draws; the greyed ones draw only where it
+        // did not, so they never cover it.
+        let mark = MTLStencilDescriptor()
+        mark.stencilCompareFunction = .always
+        mark.depthStencilPassOperation = .replace
+        let unmarked = MTLStencilDescriptor()
+        unmarked.stencilCompareFunction = .equal
+        unmarked.writeMask = 0
         let dw = MTLDepthStencilDescriptor()
         dw.depthCompareFunction = .less
         dw.isDepthWriteEnabled = true
+        dw.frontFaceStencil = mark
+        dw.backFaceStencil = mark
         depthWrite = device.makeDepthStencilState(descriptor: dw)
         dw.isDepthWriteEnabled = false
         depthRead = device.makeDepthStencilState(descriptor: dw)
+        dw.frontFaceStencil = unmarked
+        dw.backFaceStencil = unmarked
+        dw.isDepthWriteEnabled = true
+        ghostDepth = device.makeDepthStencilState(descriptor: dw)
+        dw.isDepthWriteEnabled = false
+        dw.depthCompareFunction = .lessEqual
+        ghostColor = device.makeDepthStencilState(descriptor: dw)
         let sd = MTLSamplerDescriptor()
         sd.minFilter = .linear
         sd.magFilter = .linear
@@ -415,7 +450,7 @@ import simd
     func changed(clipState: [String: (clip: String, start: TimeInterval)], now: TimeInterval) -> Bool {
         var moved = false, posed = false
         var next: [String: (place: float4x4, clip: String, frame: Int)] = [:]
-        for m in movers where shows(m.floor) {
+        for m in movers where showsFloor(m.floor) {
             let place = m.entity.isEnabled ? m.entity.transformMatrix(relativeTo: nil) : float4x4()
             let state = clipState[m.id]
             var frame = 0
@@ -444,7 +479,7 @@ import simd
             c.usage = .renderTarget
             c.storageMode = .memoryless
             colorMSAA = device.makeTexture(descriptor: c)
-            c.pixelFormat = .depth32Float
+            c.pixelFormat = .depth32Float_stencil8
             depthMSAA = device.makeTexture(descriptor: c)
         }
         let aspect = Float(target.width) / Float(max(1, target.height))
@@ -457,7 +492,7 @@ import simd
         var frame = Frame(viewProj: proj * view, lightViewProj: lightViewProj,
                           sunDirection: SIMD4(sun.direction, 0), sunColor: SIMD4(sun.color, 0),
                           skyTop: SIMD4(skyTop * ambient, 0), skyGround: SIMD4(skyGround * ambient, 0),
-                          counts: [Int32(min(lights.count, 32)), Int32(min(rooms.count, 64)), 0, 0])
+                          counts: [Int32(min(lights.count, 32)), Int32(min(rooms.count, 64)), Int32(ghostAlpha * 1000), 0])
         var roomData: [RoomLight] = rooms.indices.prefix(64).map { i in
             let r = rooms[i], level = levels.indices.contains(i) ? levels[i] : 0
             let color: SIMD3<Float> = r.kind == .server ? [0.55, 0.7, 0.9] : [1.0, 0.93, 0.82]
@@ -468,8 +503,8 @@ import simd
         if lightData.isEmpty { lightData = [Light(position: .zero, color: .zero)] }
 
         // Who is where, in which pose.
-        var drawn: [(piece: Piece, object: Object, palette: [float4x4])] = []
-        for m in movers where m.entity.isEnabled && shows(m.floor) {
+        var drawn: [(piece: Piece, object: Object, palette: [float4x4], ghost: Bool)] = []
+        for m in movers where m.entity.isEnabled && showsFloor(m.floor) {
             let world = m.entity.transformMatrix(relativeTo: nil)
             let state = clipState[m.id]
             let clip = state.flatMap { clips["\(m.model)/\($0.clip)"] }
@@ -479,7 +514,9 @@ import simd
                 if let s = p.skeleton { palette = Self.palette(s, clip: clip, time: now - (state?.start ?? now)) }
                 let nm = Self.normalMatrix(model)
                 let n4 = float4x4(SIMD4(nm.columns.0, 0), SIMD4(nm.columns.1, 0), SIMD4(nm.columns.2, 0), SIMD4(0, 0, 0, 1))
-                drawn.append((p, Object(model: model, normal: n4, flags: [palette.isEmpty ? 0 : 1, 0, 0, 0]), palette.isEmpty ? [matrix_identity_float4x4] : palette))
+                let g = ghost(m.floor)
+                drawn.append((p, Object(model: model, normal: n4, flags: [palette.isEmpty ? 0 : 1, g ? 1 : 0, 0, 0]),
+                              palette.isEmpty ? [matrix_identity_float4x4] : palette, g))
             }
         }
         var still = Object(model: matrix_identity_float4x4, normal: matrix_identity_float4x4, flags: .zero)
@@ -496,16 +533,15 @@ import simd
             enc.setDepthStencilState(depthWrite)
             enc.setDepthBias(0.002, slopeScale: 2, clamp: 0.01)
             enc.setVertexBytes(&frame, length: MemoryLayout<Frame>.stride, index: 1)
-            let shadows = self.shadows && (visibleFloors.map { $0.count == 1 } ?? (floorBounds.count < 2))
             if shadows, let vb = staticVertices, let ib = staticIndices {
                 enc.setVertexBuffer(vb, offset: 0, index: 0)
                 enc.setVertexBytes(&still, length: MemoryLayout<Object>.stride, index: 2)
                 enc.setVertexBytes(identityPalette, length: 64, index: 3)
-                for r in staticRanges where r.shadows && !r.transparent && shows(r.floor) {
+                for r in staticRanges where r.shadows && !r.transparent && solid(r.floor) {
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: r.start * 4)
                 }
             }
-            for d in drawn where shadows {
+            for d in drawn where shadows && !d.ghost {
                 var o = d.object
                 enc.setVertexBuffer(d.piece.vertices, offset: 0, index: 0)
                 enc.setVertexBytes(&o, length: MemoryLayout<Object>.stride, index: 2)
@@ -533,7 +569,12 @@ import simd
         rp.depthAttachment.loadAction = .clear
         rp.depthAttachment.storeAction = .dontCare
         rp.depthAttachment.clearDepth = 1
+        rp.stencilAttachment.texture = depthMSAA
+        rp.stencilAttachment.loadAction = .clear
+        rp.stencilAttachment.storeAction = .dontCare
+        rp.stencilAttachment.clearStencil = 0
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+        enc.setStencilReferenceValue(1)
         enc.setVertexBytes(&frame, length: MemoryLayout<Frame>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<Frame>.stride, index: 1)
         enc.setFragmentBytes(lightData, length: lightData.count * MemoryLayout<Light>.stride, index: 4)
@@ -547,12 +588,12 @@ import simd
                 enc.setVertexBuffer(vb, offset: 0, index: 0)
                 enc.setVertexBytes(&still, length: MemoryLayout<Object>.stride, index: 2)
                 enc.setVertexBytes(identityPalette, length: 64, index: 3)
-                for r in staticRanges where r.transparent == transparent && shows(r.floor) {
+                for r in staticRanges where r.transparent == transparent && solid(r.floor) {
                     enc.setFragmentTexture(r.texture, index: 0)
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: r.start * 4)
                 }
             }
-            for d in drawn {
+            for d in drawn where !d.ghost {
                 var o = d.object
                 enc.setVertexBuffer(d.piece.vertices, offset: 0, index: 0)
                 enc.setVertexBytes(&o, length: MemoryLayout<Object>.stride, index: 2)
@@ -560,6 +601,36 @@ import simd
                 for r in d.piece.ranges where r.transparent == transparent {
                     enc.setFragmentTexture(r.texture, index: 0)
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: d.piece.indices, indexBufferOffset: r.start * 4)
+                }
+            }
+        }
+
+        // The other storeys, greyed, round the active one (never over it): their depth, then only
+        // their nearest surface blended (alpha over unsorted merged geometry shows walls through walls).
+        if activeFloor != nil {
+            enc.setStencilReferenceValue(0)
+            var ghostStill = Object(model: matrix_identity_float4x4, normal: matrix_identity_float4x4, flags: [0, 1, 0, 0])
+            for pass in 0..<2 {
+                enc.setRenderPipelineState(pass == 0 ? depthOnlyPipeline : blendPipeline)
+                enc.setDepthStencilState(pass == 0 ? ghostDepth : ghostColor)
+                if let vb = staticVertices, let ib = staticIndices {
+                    enc.setVertexBuffer(vb, offset: 0, index: 0)
+                    enc.setVertexBytes(&ghostStill, length: MemoryLayout<Object>.stride, index: 2)
+                    enc.setVertexBytes(identityPalette, length: 64, index: 3)
+                    for r in staticRanges where !r.transparent && ghost(r.floor) {
+                        enc.setFragmentTexture(r.texture, index: 0)
+                        enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: r.start * 4)
+                    }
+                }
+                for d in drawn where d.ghost {
+                    var o = d.object
+                    enc.setVertexBuffer(d.piece.vertices, offset: 0, index: 0)
+                    enc.setVertexBytes(&o, length: MemoryLayout<Object>.stride, index: 2)
+                    enc.setVertexBytes(d.palette, length: d.palette.count * 64, index: 3)
+                    for r in d.piece.ranges where !r.transparent {
+                        enc.setFragmentTexture(r.texture, index: 0)
+                        enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: d.piece.indices, indexBufferOffset: r.start * 4)
+                    }
                 }
             }
         }
@@ -585,7 +656,7 @@ import simd
 
     /// The sun's view of the floor: an orthographic box around everything still.
     private func shadowMatrix() -> float4x4 {
-        let shown = floorBounds.filter { shows($0.key) }.values
+        let shown = floorBounds.filter { solid($0.key) }.values
         let bounds = (min: shown.map(\.min).reduce(SIMD3<Float>(repeating: .infinity)) { simd_min($0, $1) },
                       max: shown.map(\.max).reduce(SIMD3<Float>(repeating: -.infinity)) { simd_max($0, $1) })
         guard bounds.min.x.isFinite else { return matrix_identity_float4x4 }

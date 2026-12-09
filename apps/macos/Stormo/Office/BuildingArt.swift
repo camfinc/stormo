@@ -26,8 +26,9 @@ enum BuildingArt {
         Art.fill(ctx, CGRect(origin: .zero, size: plan.size), Art.color(wallColor))
         for (_, rect) in plan.halls { hallway(ctx, rect) }
         for office in plan.offices { room(ctx, office, input.look) }
-        serverRoom(ctx, plan, groupName: input.look.shortName(input.groupName))
+        if plan.hasServerRoom { serverRoom(ctx, plan, groupName: input.look.shortName(input.groupName)) }
         lobby(ctx, plan)
+        StairArt.draw(ctx, plan, ink: .init(tread: Art.color("#3a3631"), line: Art.color("#a28a69"), text: Art.nsColor(ink2)))
         for z in plan.zones {
             FurnitureArt.zone(ctx, z, hue: input.look.hue(unit: z.unit), floor: input.look.floor(unit: z.unit))
         }
@@ -350,6 +351,10 @@ enum BuildingArt {
         FurnitureArt.lobbyKitchen(ctx, plan)
         FurnitureArt.lobbyLounge(ctx, plan)
         let entry = plan.entrance
+        // The way in is on the ground floor; above it the stairs stand in the plant's corner.
+        FurnitureArt.plant(ctx, CGRect(x: plan.stairs.map { $0.maxX + 8 } ?? r.minX + 10, y: r.maxY - 48, width: 30, height: 30), variant: 0)
+        FurnitureArt.plant(ctx, CGRect(x: r.maxX - 40, y: r.maxY - 48, width: 30, height: 30), variant: 1)
+        guard plan.hasServerRoom else { return }
         Art.vgradient(ctx, entry, Art.color("#514c44"), Art.color("#2d2e31"))
         for direction: CGFloat in [-1, 1] {
             let hinge = CGPoint(x: entry.midX + direction * (entry.width / 2 - 2), y: entry.minY)
@@ -363,8 +368,6 @@ enum BuildingArt {
         Art.stroke(ctx, mat, Art.color("#766551"), width: 0.8, radius: 1)
         let welcome = Art.attributed("WELCOME", Art.font(7, mono: true), Art.nsColor(ink2), kern: 1.2)
         Art.text(welcome, at: CGPoint(x: mat.midX - welcome.size().width / 2, y: mat.midY - welcome.size().height / 2))
-        FurnitureArt.plant(ctx, CGRect(x: r.minX + 10, y: r.maxY - 48, width: 30, height: 30), variant: 0)
-        FurnitureArt.plant(ctx, CGRect(x: r.maxX - 40, y: r.maxY - 48, width: 30, height: 30), variant: 1)
     }
 
 }

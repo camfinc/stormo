@@ -94,54 +94,55 @@ struct OfficeView: View {
                 .help("The floor now, or everyone's work over time")
                 .onChange(of: mode) { mode.save() }
             }
+            // The style, and in 3D the angle it is seen from, in one menu.
             ToolbarItem {
                 Menu {
-                    Picker("Style", selection: $style) {
-                        ForEach(OfficeStyle.allCases) { s in
-                            Label(s.title, systemImage: s.symbol).tag(s)
+                    Section("Style") {
+                        Picker("Style", selection: $style) {
+                            ForEach(OfficeStyle.allCases) { s in
+                                Label(s.title, systemImage: s.symbol).tag(s)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    }
+                    if shows3D {
+                        Section("Angle") {
+                            Picker("Angle", selection: $angle3D) {
+                                ForEach(Studio3DAngle.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
                         }
                     }
                 } label: {
-                    Label(style.title, systemImage: style.symbol)
+                    Label(shows3D ? "\(style.title) · \(angle3D.title)" : style.title, systemImage: shows3D ? angle3D.symbol : style.symbol)
                 }
                 .disabled(mode != .floor)
-                .help("Choose the office visual style")
+                .help(shows3D ? "The office's style and the angle the 3D floor is seen from. Drag to move, scroll or pinch to zoom, right-drag or twist to turn"
+                              : "Choose the office visual style")
                 .onChange(of: style) {
                     style.save()
                     scene.style = style.sprites
                 }
+                .onChange(of: angle3D) { angle3D.save() }
             }
+            // The storeys (stormo.yaml office.floors): the one chosen is shown, the others greyed.
             if mode == .floor, let fleet = model.fleet.fleet, storeys(fleet).count > 1 {
                 ToolbarItem {
                     let floors = storeys(fleet)
-                    Menu {
-                        Picker("Floor", selection: $floor3D) {
-                            ForEach(Array(floors.enumerated()), id: \.offset) { i, units in
-                                Text(storeyTitle(i, units, fleet)).tag(i)
-                            }
+                    Picker("Floor", selection: $floor3D) {
+                        ForEach(Array(floors.enumerated()), id: \.offset) { i, units in
+                            Text(i == 0 ? "Ground" : "Floor \(i + 1)").tag(i)
+                                .help(storeyTitle(i, units, fleet))
                         }
-                    } label: {
-                        Label(floor3D == 0 ? "Ground Floor" : "Floor \(floor3D + 1)", systemImage: "building.2")
                     }
-                    .disabled(shows3D && angle3D == .exploded)
-                    .help("The floor shown (stormo.yaml office.floors); Exploded Floors shows them all")
+                    .pickerStyle(.segmented)
+                    .help(floors.enumerated().map { storeyTitle($0.offset, $0.element, fleet) }.joined(separator: "\n"))
                     .onChange(of: floor3D) {
                         AppModel.defaults.set(floor3D, forKey: "office.studio3d.floor")
                         push()
                     }
-                }
-            }
-            if shows3D, mode == .floor {
-                ToolbarItem {
-                    Menu {
-                        Picker("Angle", selection: $angle3D) {
-                            ForEach(Studio3DAngle.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                        }
-                    } label: {
-                        Label(angle3D.title, systemImage: angle3D.symbol)
-                    }
-                    .help("The angle the 3D floor is seen from. Drag to move, scroll or pinch to zoom, right-drag or twist to turn")
-                    .onChange(of: angle3D) { angle3D.save() }
                 }
             }
             ToolbarItemGroup {
@@ -169,8 +170,8 @@ struct OfficeView: View {
 
     private func push() {
         guard let fleet = model.fleet.fleet else { return }
-        let (shown, look) = onFloor(fleet)
-        scene.apply(fleet: shown, look: look, clockOffset: model.fleet.clockOffset, avatars: model.avatars)
+        let (shown, look, storey) = onFloor(fleet)
+        scene.apply(fleet: shown, look: look, clockOffset: model.fleet.clockOffset, avatars: model.avatars, storey: storey)
         if case .agent(let id) = selection, !fleet.agents.contains(where: { $0.id == id }) { select(nil) }
     }
 
@@ -178,18 +179,19 @@ struct OfficeView: View {
         selection = s
         scene.selection = s
         // One storey is shown: choosing someone on another goes there.
-        if !(shows3D && angle3D == .exploded), case .agent(let id)? = s, let fleet = model.fleet.fleet,
+        if case .agent(let id)? = s, let fleet = model.fleet.fleet,
            let unit = fleet.agents.first(where: { $0.id == id })?.unit,
            let at = storeys(fleet).firstIndex(where: { $0.contains(unit) }), at != floor3D {
             floor3D = at
         }
     }
 
-    /// What the 2D floor draws: the storey shown, its units and their people. The robot and the
-    /// lobby's world clocks belong to the ground floor; every storey has its own lobby and server room.
-    private func onFloor(_ fleet: Fleet) -> (Fleet, OfficeLook) {
+    /// What the 2D floor draws: the storey shown, its units and their people. The robot, the server
+    /// room and the lobby's world clocks belong to the ground floor; every storey has a lobby with
+    /// the stairs.
+    private func onFloor(_ fleet: Fleet) -> (Fleet, OfficeLook, FloorPlan.Storey?) {
         let floors = storeys(fleet)
-        guard floors.count > 1 else { return (fleet, OfficeLook(instance: model.officeLook)) }
+        guard floors.count > 1 else { return (fleet, OfficeLook(instance: model.officeLook), nil) }
         let i = min(max(floor3D, 0), floors.count - 1)
         var shown = fleet
         shown.units = fleet.units.filter { floors[i].contains($0.id) }
@@ -199,7 +201,7 @@ struct OfficeView: View {
             shown.robot = nil
             instance?.clocks = []
         }
-        return (shown, OfficeLook(instance: instance))
+        return (shown, OfficeLook(instance: instance), FloorPlan.Storey(index: i, count: floors.count))
     }
 
     /// The office's storeys (stormo.yaml office.floors), ground floor first.

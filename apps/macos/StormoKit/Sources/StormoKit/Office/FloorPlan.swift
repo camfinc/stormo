@@ -71,6 +71,32 @@ public struct FloorPlan: Sendable {
         public var vertical: Bool { rect.height > rect.width }
     }
 
+    /// Which storey of the building a plan is (stormo.yaml office.floors), ground floor first. A
+    /// building of several has stairs in every lobby; only the ground floor has the server room
+    /// (the lobby takes the whole middle column above it) and the way out.
+    public struct Storey: Sendable, Equatable {
+        public var index: Int
+        public var count: Int
+        public init(index: Int, count: Int) {
+            self.index = index
+            self.count = count
+        }
+        public var ground: Bool { index == 0 }
+        public var stairs: Bool { count > 1 }
+    }
+
+    /// The building's outline, shared by its storeys so they stack: the inner height and the
+    /// office and middle widths. Plan each storey, take the `union` of their footprints, and plan
+    /// them again with it.
+    public struct Footprint: Sendable, Equatable {
+        public var inner: CGFloat
+        public var officeWidth: CGFloat
+        public var middleWidth: CGFloat
+        public func union(_ o: Footprint) -> Footprint {
+            Footprint(inner: max(inner, o.inner), officeWidth: max(officeWidth, o.officeWidth), middleWidth: max(middleWidth, o.middleWidth))
+        }
+    }
+
     public struct Rack: Sendable {
         public enum Kind: String, Sendable { case net, core, fleet, ups }
         public var kind: Kind
@@ -100,6 +126,14 @@ public struct FloorPlan: Sendable {
     public private(set) var serverDoor: CGRect = .zero
     public private(set) var entrance: CGRect = .zero
     public private(set) var walls: [Wall] = []
+    /// The storey this plan is (nil: a building of one).
+    public private(set) var storey: Storey?
+    /// The outline it was laid out to (see `Footprint`).
+    public private(set) var footprint = Footprint(inner: 0, officeWidth: 0, middleWidth: 0)
+    /// The spiral stairs in the lobby's front corner, when the building has storeys.
+    public private(set) var stairs: CGRect?
+    /// Only the ground floor (or a building of one) has the server room, its racks and the robot.
+    public var hasServerRoom: Bool { storey?.ground ?? true }
     // Lobby furniture.
     public private(set) var fridge: CGRect = .zero
     public private(set) var counter: CGRect = .zero
@@ -121,13 +155,19 @@ public struct FloorPlan: Sendable {
     /// or wider offices and middle) so it fills the view edge to edge, within `shapes` (beyond them
     /// it is shown with a margin). `wallReserve` is the back wall's depth (see `wallReserve`).
     /// `racksAtBackWall` stands the server racks just in front of the server room's back wall (a
-    /// view that draws them in elevation) instead of in the middle of the room.
+    /// view that draws them in elevation) instead of in the middle of the room. `storey` places it
+    /// in a building of several; `footprint` is at least the outline it takes (see `Footprint`).
     public init(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks: [String] = [], fitting aspect: CGFloat? = nil,
                 shapes: ClosedRange<CGFloat> = FloorPlan.aspectRange, wallReserve: CGFloat = FloorPlan.wallFaceHeight,
-                racksAtBackWall: Bool = false) {
+                racksAtBackWall: Bool = false, storey: Storey? = nil, footprint: Footprint? = nil) {
         self.wallReserve = max(FloorPlan.wallFaceHeight, wallReserve)
-        layout(units: units, agents: agents, look: look, clocks: clocks, aspect: aspect, shapes: shapes, racksAtBackWall: racksAtBackWall)
+        self.storey = storey.flatMap { $0.count > 1 ? $0 : nil }
+        layout(units: units, agents: agents, look: look, clocks: clocks, aspect: aspect, shapes: shapes, racksAtBackWall: racksAtBackWall,
+               footprint: footprint)
     }
+
+    /// The stairs' square, and the band of lobby kept clear in front of it.
+    static let stairSide: CGFloat = 92, stairBand: CGFloat = 104
 
     /// The shapes a floor can stretch to; beyond them it is shown with a margin.
     public static let aspectRange: ClosedRange<CGFloat> = 0.6...3.2
@@ -148,7 +188,7 @@ public struct FloorPlan: Sendable {
     }
 
     private mutating func layout(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks cities: [String], aspect: CGFloat?,
-                                 shapes: ClosedRange<CGFloat>, racksAtBackWall: Bool) {
+                                 shapes: ClosedRange<CGFloat>, racksAtBackWall: Bool, footprint minimum: Footprint?) {
         // A unit's head (office.units.<unit>.head) works in an office of their own, the room after
         // the unit's: a unit of its own here (`<unit>~head`, "Head of <unit>"), holding their desk.
         var agents = agents
@@ -183,10 +223,12 @@ public struct FloorPlan: Sendable {
         let serverNeed = max(330, 70 + rackBlock + 40)
         let lobbyDeskRows = lobbyAgents.isEmpty ? 0 : (lobbyAgents.count + 1) / 2
         let lobbyBlock = Self.deskBlockHeight(rows: lobbyDeskRows) + (lobbyDeskRows > 0 ? 20 : 0) + 50
-        let lobbyNeed = max(300, 100 + lobbyBlock + 70)
+        let band = storey?.stairs == true ? Self.stairBand : 0
+        let lobbyNeed = max(300, 100 + lobbyBlock + 70) + band
+        let middleNeed = hasServerRoom ? serverNeed + Self.gap + lobbyNeed : lobbyNeed
         var inner = CGFloat(rows) * rowHeight + CGFloat(rows - 1) * Self.gap
-        if inner < serverNeed + Self.gap + lobbyNeed {
-            inner = serverNeed + Self.gap + lobbyNeed
+        if inner < middleNeed {
+            inner = middleNeed
             rowHeight = (inner - CGFloat(rows - 1) * Self.gap) / CGFloat(rows)
         }
 
@@ -205,6 +247,15 @@ public struct FloorPlan: Sendable {
                 middleWidth += extra * 0.28
             }
         }
+        if let minimum {
+            if minimum.inner > inner {
+                inner = minimum.inner
+                rowHeight = (inner - CGFloat(rows - 1) * Self.gap) / CGFloat(rows)
+            }
+            officeWidth = max(officeWidth, minimum.officeWidth)
+            middleWidth = max(middleWidth, minimum.middleWidth)
+        }
+        footprint = Footprint(inner: inner, officeWidth: officeWidth, middleWidth: middleWidth)
         let x0 = Self.wall
         let xHallL = x0 + officeWidth + Self.gap
         let xMid = xHallL + Self.hall + Self.gap
@@ -259,13 +310,20 @@ public struct FloorPlan: Sendable {
             }
         }
 
-        // The middle column: the server room over the lobby.
-        let serverH = max(serverNeed, min(inner - Self.gap - lobbyNeed, (inner - Self.gap) * 1.1 / 2.1))
-        server = CGRect(x: xMid, y: Self.wall, width: middleWidth, height: serverH)
-        lobby = CGRect(x: xMid, y: server.maxY + Self.gap, width: middleWidth, height: inner - Self.gap - serverH)
-        serverDoor = CGRect(x: server.midX - 30, y: server.maxY, width: 60, height: Self.gap)
+        // The middle column: the server room over the lobby (above the ground floor: all lobby).
+        if hasServerRoom {
+            let serverH = max(serverNeed, min(inner - Self.gap - lobbyNeed, (inner - Self.gap) * 1.1 / 2.1))
+            server = CGRect(x: xMid, y: Self.wall, width: middleWidth, height: serverH)
+            lobby = CGRect(x: xMid, y: server.maxY + Self.gap, width: middleWidth, height: inner - Self.gap - serverH)
+            serverDoor = CGRect(x: server.midX - 30, y: server.maxY, width: 60, height: Self.gap)
+        } else {
+            lobby = CGRect(x: xMid, y: Self.wall, width: middleWidth, height: inner)
+        }
+        if band > 0 {
+            stairs = CGRect(x: lobby.minX + 14, y: lobby.maxY - 14 - Self.stairSide, width: Self.stairSide, height: Self.stairSide)
+        }
 
-        let kinds: [Rack.Kind] = [.net, .core, .fleet, .ups]
+        let kinds: [Rack.Kind] = hasServerRoom ? [.net, .core, .fleet, .ups] : []
         let widths: [Rack.Kind: CGFloat] = [.net: 46, .core: 132, .fleet: 74, .ups: 46]
         let totalW = kinds.reduce(CGFloat(0)) { $0 + widths[$1]! } + 9 * CGFloat(kinds.count - 1)
         // Racks stand on one line: centred in the room, or with the tallest just below the back wall.
@@ -305,7 +363,8 @@ public struct FloorPlan: Sendable {
         sink = CGRect(x: counter.minX + counter.width * 0.14, y: ky + 5, width: 18, height: 13)
         espresso = CGRect(x: counter.minX + counter.width * 0.48, y: ky + 2, width: 14, height: 18)
         fruit = CGRect(x: counter.maxX - counter.width * 0.12 - 15, y: ky + 4, width: 15, height: 15)
-        let blockTop = lobby.minY + 100 + ((lobby.height - 170) - lobbyBlock) / 2
+        // The stairs' band at the front stays clear.
+        let blockTop = lobby.minY + 100 + ((lobby.height - band - 170) - lobbyBlock) / 2
         if !lobbyAgents.isEmpty {
             placeDesks(lobbyAgents.map(\.id), unit: "group", office: nil, centerX: lobby.midX, top: blockTop)
         }
@@ -320,9 +379,11 @@ public struct FloorPlan: Sendable {
             }
             sx += w + 22
         }
-        reception = CGRect(x: lobby.midX - 128, y: lobby.maxY - 34 - 16, width: 80, height: 16)
+        // Reception beside the way in, on the side away from the stairs.
+        reception = CGRect(x: stairs == nil ? lobby.midX - 128 : lobby.midX + 48, y: lobby.maxY - 34 - 16, width: 80, height: 16)
         entrance = CGRect(x: lobby.midX - 46, y: lobby.maxY, width: 92, height: Self.wall)
-        let doorY = lobby.maxY - lobby.height * 0.3 - 60
+        var doorY = lobby.maxY - lobby.height * 0.3 - 60
+        if let stairs { doorY = min(doorY, stairs.minY - 24 - 60) }
         lobbyDoors = [.left: CGRect(x: lobby.minX - Self.gap, y: doorY, width: Self.gap, height: 60),
                       .right: CGRect(x: lobby.maxX, y: doorY, width: Self.gap, height: 60)]
         buildWalls(xHallL: xHallL, xHallR: xHallR, xMid: xMid, middleWidth: middleWidth, inner: inner)
@@ -340,7 +401,7 @@ public struct FloorPlan: Sendable {
         // The shell: top and bottom run the whole width, the sides between them.
         list.append(Wall(rect: CGRect(x: 0, y: 0, width: size.width, height: w), openings: [], outer: true))
         let base = CGRect(x: 0, y: bottom, width: size.width, height: w)
-        list.append(Wall(rect: base, openings: doors([entrance], in: base), outer: true))
+        list.append(Wall(rect: base, openings: hasServerRoom ? doors([entrance], in: base) : [], outer: true))
         list.append(Wall(rect: CGRect(x: 0, y: top, width: w, height: inner), openings: [], outer: true))
         list.append(Wall(rect: CGRect(x: size.width - w, y: top, width: w, height: inner), openings: [], outer: true))
         // Office columns to their halls, the halls to the middle column.
@@ -357,8 +418,10 @@ public struct FloorPlan: Sendable {
         for o in offices where o.rect.maxY < bottom - 1 {
             list.append(Wall(rect: CGRect(x: o.rect.minX, y: o.rect.maxY, width: o.rect.width, height: g), openings: [], outer: false))
         }
-        let split = CGRect(x: server.minX, y: server.maxY, width: server.width, height: g)
-        list.append(Wall(rect: split, openings: doors([serverDoor], in: split), outer: false))
+        if hasServerRoom {
+            let split = CGRect(x: server.minX, y: server.maxY, width: server.width, height: g)
+            list.append(Wall(rect: split, openings: doors([serverDoor], in: split), outer: false))
+        }
         walls = list
     }
 
@@ -402,6 +465,10 @@ public struct FloorPlan: Sendable {
         case "stretch":
             return Spot(point: CGPoint(x: ws.seat.x + 34, y: ws.seat.y + 18), pose: .stretch, facing: .up, inLobby: false)
         case "entrance":
+            // Above the ground floor the way out is the stairs.
+            if !hasServerRoom, let stairs {
+                return Spot(point: CGPoint(x: stairs.maxX + 18, y: stairs.midY), pose: .walk, facing: .left, inLobby: true)
+            }
             return Spot(point: CGPoint(x: entrance.midX, y: entrance.midY - 6), pose: .walk, facing: .down, inLobby: true)
         default:
             return nil
@@ -428,7 +495,7 @@ public struct FloorPlan: Sendable {
 
     /// The lobby furniture a walker goes around.
     private var lobbyObstacles: [CGRect] {
-        ([sofa, coffeeTable] + cafeTables + workstations.filter { $0.office == nil }.map(\.rect)).filter { !$0.isEmpty }
+        ([sofa, coffeeTable] + cafeTables + workstations.filter { $0.office == nil }.map(\.rect) + [stairs ?? .zero]).filter { !$0.isEmpty }
     }
 
     /// From just inside a lobby door to a spot: across, then up or down to it; when that would cross

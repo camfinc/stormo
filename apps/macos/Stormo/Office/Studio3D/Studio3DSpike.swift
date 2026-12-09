@@ -93,7 +93,8 @@ struct Studio3DSpikeView: NSViewRepresentable {
         if v.angle != angle {
             let exploded = v.angle == .exploded || angle == .exploded
             v.angle = angle
-            if exploded { v.applyFloors(reframe: true) } else { v.home() }
+            v.applyFloors(reframe: exploded)
+            if !exploded { v.home() }
         }
         if v.floor != floor {
             v.floor = floor
