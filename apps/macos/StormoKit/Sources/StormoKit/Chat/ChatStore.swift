@@ -122,9 +122,9 @@ public struct PendingTurn: Equatable, Sendable {
 /// conversations are opened on purpose.
 @MainActor @Observable
 public final class ChatStore {
-    /// The owner's ongoing chat with an agent: `stormo chat`'s default session (docs/api.md), so the
-    /// app and the CLI continue the same conversation. Sending to it creates it.
-    public static let ongoing = "swarm-local"
+    /// The owner's ongoing chat with an agent, the app's own: not `stormo chat`'s default session
+    /// (`swarm-local`), which scripts and test runs from the terminal fill. Sending to it creates it.
+    public static let ongoing = "stormo-app"
 
     public var backend: (any ChatBackend)?
     public private(set) var agent: String?

@@ -643,7 +643,7 @@ private struct TranscriptPane: View {
 
     private func emptyDescription(_ store: ChatStore) -> String {
         if store.isOngoing {
-            return "This is your ongoing chat with \(agentName): pick it up any time, here or with stormo chat. It compacts itself when it grows long. For a separate topic, start a new conversation (⇧⌘N)."
+            return "This is your ongoing chat with \(agentName): pick it up any time. It compacts itself when it grows long. For a separate topic, start a new conversation (⇧⌘N)."
         }
         if store.selection == nil {
             return "A separate conversation with \(agentName), apart from your ongoing chat. It is kept until you clear it."
