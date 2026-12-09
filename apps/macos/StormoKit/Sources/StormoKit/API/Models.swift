@@ -54,6 +54,9 @@ public struct InstanceLook: Codable, Sendable, Equatable {
     public var slug: String
     public var clocks: [Clock]
     public var units: [String: Unit]
+    /// Storeys, ground floor first: the unit ids on each (stormo.yaml office.floors). Nil from a core
+    /// that predates it; empty for one floor.
+    public var floors: [[String]]? = nil
 }
 
 public struct Desk: Codable, Sendable, Equatable {

@@ -26,7 +26,12 @@ import simd
     private var staticVertices: MTLBuffer?
     private var staticIndices: MTLBuffer?
     private var staticRanges: [Range] = []
-    private var bounds = (min: SIMD3<Float>(repeating: .infinity), max: SIMD3<Float>(repeating: -.infinity))
+    /// Each storey's bounds (floor index → box), for the sun's shadow map.
+    private var floorBounds: [Int: (min: SIMD3<Float>, max: SIMD3<Float>)] = [:]
+    /// The storeys drawn; nil: all of them (then without sun shadows: an upper storey would shade
+    /// the one below it).
+    var visibleFloors: Set<Int>?
+    private func shows(_ floor: Int) -> Bool { visibleFloors?.contains(floor) ?? true }
 
     /// People and the robot: each drawn at its entity's place with its clip's pose.
     private var movers: [Mover] = []
@@ -49,7 +54,7 @@ import simd
     private let samples = Int(ProcessInfo.processInfo.environment["STORMO_3D_MSAA"] ?? "") ?? 4
     private let shadows = ProcessInfo.processInfo.environment["STORMO_3D_NOSHADOW"] == nil
 
-    struct Range { var texture: MTLTexture; var start: Int; var count: Int; var transparent: Bool; var shadows: Bool }
+    struct Range { var texture: MTLTexture; var start: Int; var count: Int; var transparent: Bool; var shadows: Bool; var floor = 0 }
     struct Piece {
         var vertices: MTLBuffer
         var indices: MTLBuffer
@@ -68,6 +73,7 @@ import simd
         let id: String
         let entity: Entity
         let model: String
+        var floor = 0
         var pieces: [Piece] = []
         init(id: String, entity: Entity, model: String) { self.id = id; self.entity = entity; self.model = model }
     }
@@ -160,10 +166,12 @@ import simd
         var groupTextures: [GroupKey: MTLTexture] = [:]
         lights = []
 
-        func walk(_ e: Entity, shadows: Bool) {
+        func walk(_ e: Entity, shadows: Bool, floor: Int) {
             guard e.isEnabled else { return }
+            let floor = e.name.hasPrefix("floor:") ? Int(e.name.dropFirst(6)) ?? floor : floor
             if let m = moverRoots[ObjectIdentifier(e)] {
                 m.pieces = pieces(of: e)
+                m.floor = floor
                 return
             }
             if let l = e.components[DirectionalLightComponent.self] {
@@ -187,29 +195,31 @@ import simd
                     for part in mm.parts {
                         let mat = Self.read(model.materials[safe: part.materialIndex])
                         let tex = texture(mat.texture)
-                        let key = GroupKey(texture: ObjectIdentifier(tex), transparent: mat.transparent, shadows: casts)
+                        let key = GroupKey(texture: ObjectIdentifier(tex), transparent: mat.transparent, shadows: casts, floor: floor)
                         groupTextures[key] = tex
                         var g = groups[key] ?? ([], [])
                         let base = UInt32(g.vertices.count)
                         append(part, mat, transform: t, normalMatrix: nm, to: &g.vertices, joints: nil)
                         for i in part.triangleIndices?.elements ?? Array(0..<UInt32(part.positions.count)) { g.indices.append(base + i) }
                         groups[key] = g
+                        var b = floorBounds[floor] ?? (SIMD3(repeating: .infinity), SIMD3(repeating: -.infinity))
                         for v in g.vertices[Int(base)...] {
-                            bounds.min = simd_min(bounds.min, SIMD3(v.position.x, v.position.y, v.position.z))
-                            bounds.max = simd_max(bounds.max, SIMD3(v.position.x, v.position.y, v.position.z))
+                            b.min = simd_min(b.min, SIMD3(v.position.x, v.position.y, v.position.z))
+                            b.max = simd_max(b.max, SIMD3(v.position.x, v.position.y, v.position.z))
                         }
+                        floorBounds[floor] = b
                     }
                 }
             }
-            for c in e.children { walk(c, shadows: casts) }
+            for c in e.children { walk(c, shadows: casts, floor: floor) }
         }
-        walk(root, shadows: true)
+        walk(root, shadows: true, floor: 0)
 
         var vertices: [Vertex] = [], indices: [UInt32] = []
         staticRanges = []
         for (key, g) in groups.sorted(by: { !$0.key.transparent && $1.key.transparent }) {
             let base = UInt32(vertices.count)
-            staticRanges.append(Range(texture: groupTextures[key]!, start: indices.count, count: g.indices.count, transparent: key.transparent, shadows: key.shadows))
+            staticRanges.append(Range(texture: groupTextures[key]!, start: indices.count, count: g.indices.count, transparent: key.transparent, shadows: key.shadows, floor: key.floor))
             vertices.append(contentsOf: g.vertices)
             indices.append(contentsOf: g.indices.map { $0 + base })
         }
@@ -220,7 +230,7 @@ import simd
         print("3d-metal: \(vertices.count) vertices, \(indices.count / 3) triangles in \(staticRanges.count) draws; \(movers.count) movers, \(self.clips.count) clips, \(lights.count) lamps, \(textures.count) textures, loaded in \(String(format: "%.2f", CACurrentMediaTime() - started)) s")
     }
 
-    private struct GroupKey: Hashable { var texture: ObjectIdentifier; var transparent: Bool; var shadows: Bool }
+    private struct GroupKey: Hashable { var texture: ObjectIdentifier; var transparent: Bool; var shadows: Bool; var floor: Int }
 
     private func pieces(of root: Entity) -> [Piece] {
         var out: [Piece] = []
@@ -376,7 +386,7 @@ import simd
     func changed(clipState: [String: (clip: String, start: TimeInterval)], now: TimeInterval) -> Bool {
         var moved = false, posed = false
         var next: [String: (place: float4x4, clip: String, frame: Int)] = [:]
-        for m in movers {
+        for m in movers where shows(m.floor) {
             let place = m.entity.isEnabled ? m.entity.transformMatrix(relativeTo: nil) : float4x4()
             let state = clipState[m.id]
             var frame = 0
@@ -424,7 +434,7 @@ import simd
 
         // Who is where, in which pose.
         var drawn: [(piece: Piece, object: Object, palette: [float4x4])] = []
-        for m in movers where m.entity.isEnabled {
+        for m in movers where m.entity.isEnabled && shows(m.floor) {
             let world = m.entity.transformMatrix(relativeTo: nil)
             let state = clipState[m.id]
             let clip = state.flatMap { clips["\(m.model)/\($0.clip)"] }
@@ -451,11 +461,12 @@ import simd
             enc.setDepthStencilState(depthWrite)
             enc.setDepthBias(0.002, slopeScale: 2, clamp: 0.01)
             enc.setVertexBytes(&frame, length: MemoryLayout<Frame>.stride, index: 1)
+            let shadows = self.shadows && (visibleFloors.map { $0.count == 1 } ?? (floorBounds.count < 2))
             if shadows, let vb = staticVertices, let ib = staticIndices {
                 enc.setVertexBuffer(vb, offset: 0, index: 0)
                 enc.setVertexBytes(&still, length: MemoryLayout<Object>.stride, index: 2)
                 enc.setVertexBytes(identityPalette, length: 64, index: 3)
-                for r in staticRanges where r.shadows && !r.transparent {
+                for r in staticRanges where r.shadows && !r.transparent && shows(r.floor) {
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: r.start * 4)
                 }
             }
@@ -500,7 +511,7 @@ import simd
                 enc.setVertexBuffer(vb, offset: 0, index: 0)
                 enc.setVertexBytes(&still, length: MemoryLayout<Object>.stride, index: 2)
                 enc.setVertexBytes(identityPalette, length: 64, index: 3)
-                for r in staticRanges where r.transparent == transparent {
+                for r in staticRanges where r.transparent == transparent && shows(r.floor) {
                     enc.setFragmentTexture(r.texture, index: 0)
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: r.start * 4)
                 }
@@ -538,6 +549,9 @@ import simd
 
     /// The sun's view of the floor: an orthographic box around everything still.
     private func shadowMatrix() -> float4x4 {
+        let shown = floorBounds.filter { shows($0.key) }.values
+        let bounds = (min: shown.map(\.min).reduce(SIMD3<Float>(repeating: .infinity)) { simd_min($0, $1) },
+                      max: shown.map(\.max).reduce(SIMD3<Float>(repeating: -.infinity)) { simd_max($0, $1) })
         guard bounds.min.x.isFinite else { return matrix_identity_float4x4 }
         let center = (bounds.min + bounds.max) / 2
         let radius = simd_length(bounds.max - bounds.min) / 2

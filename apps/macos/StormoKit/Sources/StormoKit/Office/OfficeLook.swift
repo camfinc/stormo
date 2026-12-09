@@ -98,6 +98,23 @@ public struct OfficeLook: Sendable {
         self.instance = instance
     }
 
+    /// The storeys of an office holding `units` (ids, in roster order), ground floor first: the
+    /// instance's office.floors kept to those units, each in the order given. A unit on no floor
+    /// sits on the ground floor; a floor left with none is dropped; no floors: one with every unit.
+    public func floors(units: [String], configured: [[String]]? = nil) -> [[String]] {
+        let present = Set(units)
+        var placed = Set<String>()
+        var out: [[String]] = []
+        for floor in configured ?? instance?.floors ?? [] {
+            let ids = floor.filter { present.contains($0) && placed.insert($0).inserted }
+            if !ids.isEmpty { out.append(ids) }
+        }
+        let rest = units.filter { !placed.contains($0) }
+        if out.isEmpty { return [units] }
+        out[0].append(contentsOf: rest)
+        return out
+    }
+
     /// FNV-1a over the string's UTF-16 code units, as the web office hashes ids.
     public static func hash(_ s: String) -> UInt32 {
         var h: UInt32 = 2_166_136_261

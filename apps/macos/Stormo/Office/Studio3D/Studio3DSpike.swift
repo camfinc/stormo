@@ -19,6 +19,24 @@ enum Studio3DSpike {
     static let forcedClip = ProcessInfo.processInfo.environment["STORMO_3D_CLIP"]
     /// Drawn by our own Metal renderer (Studio3DMetal) unless STORMO_3D_ENGINE=reality.
     static let metal = ProcessInfo.processInfo.environment["STORMO_3D_ENGINE"] != "reality"
+    /// The office's storeys for this fleet (stormo.yaml office.floors; STORMO_OFFICE_FLOORS="a,b;c"
+    /// stands in for it in debug builds), ground floor first.
+    static func floors(look: OfficeLook, fleet: Fleet) -> [[String]] {
+        var configured: [[String]]?
+        #if DEBUG
+        configured = ProcessInfo.processInfo.environment["STORMO_OFFICE_FLOORS"].map { $0.split(separator: ";").map { $0.split(separator: ",").map(String.init) } }
+        #endif
+        return look.floors(units: fleet.units.map(\.id), configured: configured)
+    }
+
+    /// The storey the Office last showed (STORMO_3D_FLOOR in debug builds).
+    static var savedFloor: Int {
+        #if DEBUG
+        if let f = Int(ProcessInfo.processInfo.environment["STORMO_3D_FLOOR"] ?? "") { return f }
+        #endif
+        return AppModel.defaults.integer(forKey: "office.studio3d.floor")
+    }
+
     /// Debug snapshots draw even when their window is covered.
     static let snapshotting = ProcessInfo.processInfo.environment["STORMO_SNAPSHOT"] != nil
     /// The hour the floor is lit for (STORMO_OFFICE_HOUR pins it) and whether that is day.
@@ -39,6 +57,8 @@ struct Studio3DSpikeView: NSViewRepresentable {
     let look: OfficeLook
     var clockOffset: Int64 = 0
     var angle: Studio3DAngle = .cutaway
+    /// The storey shown (all of them at Exploded Floors).
+    var floor = 0
     var selection: OfficeSelection?
     var controller: Studio3DController?
     var onSelect: (OfficeSelection?) -> Void = { _ in }
@@ -49,7 +69,8 @@ struct Studio3DSpikeView: NSViewRepresentable {
     /// the first frame, as OfficeScene's rosterKey handles).
     private var key: String {
         let units = look.instance.map { i in i.units.keys.sorted().map { "\($0)=\(i.units[$0]!)" }.joined(separator: ",") } ?? "-"
-        return fleet.agents.map { "\($0.id):\($0.unit)" }.joined(separator: ",") + "|" + units
+        let floors = Studio3DSpike.floors(look: look, fleet: fleet).map { $0.joined(separator: ",") }.joined(separator: ";")
+        return fleet.agents.map { "\($0.id):\($0.unit)" }.joined(separator: ",") + "|" + units + "|" + floors
     }
 
     func makeNSView(context: Context) -> Studio3DRenderView {
@@ -65,8 +86,13 @@ struct Studio3DSpikeView: NSViewRepresentable {
         v.menuForAgent = menuForAgent
         if v.selection != selection { v.selection = selection }
         if v.angle != angle {
+            let exploded = v.angle == .exploded || angle == .exploded
             v.angle = angle
-            v.home()
+            if exploded { v.applyFloors(reframe: true) } else { v.home() }
+        }
+        if v.floor != floor {
+            v.floor = floor
+            v.applyFloors(reframe: false)
         }
         let key = self.key
         guard v.builtKey != key else { return }

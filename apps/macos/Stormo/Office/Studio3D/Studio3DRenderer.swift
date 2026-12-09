@@ -56,6 +56,39 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         didSet { if oldValue != selection { stylePlates() } }
     }
 
+    // Storeys: which is shown, each one's bounds, each person's.
+    var floor = 0
+    var floorBounds: [(min: SIMD3<Float>, max: SIMD3<Float>)] = []
+    var agentFloor: [String: Int] = [:]
+    var visibleFloors: Set<Int>? { angle == .exploded || floorBounds.count < 2 ? nil : [min(floor, floorBounds.count - 1)] }
+
+    /// Shows the storeys the angle and the floor ask for (labels too) and frames them: a new
+    /// floor keeps the view and moves it up or down to it; `reframe` fits them anew.
+    func applyFloors(reframe: Bool) {
+        guard !floorBounds.isEmpty else { return }
+        let visible = visibleFloors
+        engine?.visibleFloors = visible
+        for p in plates { p.label.isHidden = !(visible?.contains(Self.floorIndex(of: p.entity)) ?? true) }
+        let shown = visible.map { $0.map { floorBounds[$0] } } ?? floorBounds
+        let b = (min: shown.map(\.min).reduce(SIMD3<Float>(repeating: .infinity)) { simd_min($0, $1) },
+                 max: shown.map(\.max).reduce(SIMD3<Float>(repeating: -.infinity)) { simd_max($0, $1) })
+        let ground = visible?.first.map { Float($0) * Self.storey } ?? 0
+        if cam.placed, !reframe { cam.target.y += ground - groundY }
+        if reframe { cam.placed = false }
+        frameScene(b, ground: ground)
+        needsFrame = true
+    }
+
+    /// The storey an entity stands on (its ancestor named floor:<n>), 0 when none.
+    static func floorIndex(of e: Entity) -> Int {
+        var cur: Entity? = e
+        while let c = cur {
+            if c.name.hasPrefix("floor:"), let n = Int(c.name.dropFirst(6)) { return n }
+            cur = c.parent
+        }
+        return 0
+    }
+
     // The camera (Studio3DCamera.swift).
     var cam = Studio3DCamera()
     var angle: Studio3DAngle = .saved
@@ -346,6 +379,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             }
             return false
         }
+        guard visibleFloors?.contains(0) ?? true else { return nil }  // the robot and the racks: ground floor
         if near(live.robot, radius: 0.35, height: 0.6) { return .robot }
         if near(root.findEntity(named: "core"), radius: 0.45, height: 1.6) { return .core }
         return nil
@@ -363,7 +397,8 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             // A person is a 0.3 m upright cylinder 1 m tall at their entity.
             let r = ray(through: point)
             var best: (id: String, t: Float)?
-            for (id, p) in live.people where p.entity.isEnabled {
+            let visible = visibleFloors
+            for (id, p) in live.people where p.entity.isEnabled && (visible?.contains(agentFloor[id] ?? 0) ?? true) {
                 let base = p.entity.position(relativeTo: nil)
                 for h in stride(from: Float(0.1), through: 1.0, by: 0.1) {
                     let c = base + [0, h, 0]
@@ -432,11 +467,11 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         let out = NSImage(size: bounds.size)
         out.lockFocus()
         NSImage(cgImage: cg, size: bounds.size).draw(in: NSRect(origin: .zero, size: bounds.size))
-        for p in plates {
-            NSColor(calibratedRed: 0.98, green: 0.96, blue: 0.92, alpha: 0.95).setFill()
+        for p in plates where !p.label.isHidden {
+            (p.label.backgroundColor ?? .white).setFill()
             NSBezierPath(roundedRect: p.label.frame, xRadius: 5, yRadius: 5).fill()
             let attrs: [NSAttributedString.Key: Any] = [.font: p.label.font ?? .systemFont(ofSize: 11),
-                                                        .foregroundColor: NSColor(calibratedRed: 0.16, green: 0.13, blue: 0.11, alpha: 1)]
+                                                        .foregroundColor: p.label.textColor ?? .black]
             let s = NSAttributedString(string: p.label.stringValue, attributes: attrs)
             s.draw(at: NSPoint(x: p.label.frame.midX - s.size().width / 2, y: p.label.frame.midY - s.size().height / 2))
         }

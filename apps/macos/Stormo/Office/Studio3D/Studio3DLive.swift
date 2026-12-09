@@ -7,7 +7,9 @@ import StormoKit
 /// (the core decides where everyone is; every viewer shows the same). Each frame places them,
 /// turns them the way they face, and switches their clip with their pose.
 @MainActor final class Studio3DLive {
+    /// The ground floor's plan (the robot's); each person walks their own storey's (`plans`).
     let plan: FloorPlan
+    var plans: [String: FloorPlan] = [:]
     let playback = OfficePlayback()
     /// Each person's entity and the model it was built from (male-a, female-a).
     var people: [String: (entity: Entity, model: String)] = [:]
@@ -46,7 +48,7 @@ import StormoKit
 
     func tick(fleet: Fleet, now: Int64) {
         for a in fleet.agents {
-            guard let (e, model) = people[a.id], let f = playback.frame(for: a, plan: plan, now: now) else { continue }
+            guard let (e, model) = people[a.id], let f = playback.frame(for: a, plan: plans[a.id] ?? plan, now: now) else { continue }
             e.isEnabled = !f.away
             guard !f.away else { continue }
             let seated = f.pose.seated

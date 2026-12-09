@@ -6,18 +6,90 @@ import StormoKit
 /// and the lobby, with everyone at their desk. Inner back walls are lower than the building's own:
 /// in a cutaway a room's back wall hides the south strip of the room above it.
 extension Studio3DRenderView {
+    /// Metres between storeys: Exploded Floors shows the gap, the other angles one storey at a time.
+    static let storey: Float = 5
+
     func building(fleet: Fleet, look: OfficeLook) async {
         let started = Date()
-        let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, fitting: 1.8,
-                             shapes: OfficeStyle.studio.shapes, wallReserve: OfficeStyle.studio.wallReserve, racksAtBackWall: true)
-        var cache: [String: Entity] = [:]
-        let stage = Entity()
         let generation = beginBuild()
-        var plates: [(String, Entity, Float)] = []
-        let live = Studio3DLive(plan: plan, k: Self.k)
         let hour = Studio3DSpike.hour()
         let day = Studio3DSpike.isDay()
+        let floors = Studio3DSpike.floors(look: look, fleet: fleet)
+        var cache: [String: Entity] = [:]
+        var plates: [(String, Entity, Float)] = []
+        let stage = Entity()
+        var plans: [FloorPlan] = []
+        var agentFloor: [String: Int] = [:]
+        var live: Studio3DLive!
+        for (i, ids) in floors.enumerated() {
+            let units = fleet.units.filter { ids.contains($0.id) }
+            let agents = fleet.agents.filter { ids.contains($0.unit) }
+            let plan = FloorPlan(units: units, agents: agents, look: look, fitting: 1.8,
+                                 shapes: OfficeStyle.studio.shapes, wallReserve: OfficeStyle.studio.wallReserve, racksAtBackWall: true)
+            plans.append(plan)
+            if live == nil { live = Studio3DLive(plan: plan, k: Self.k) }  // the ground floor's: the robot's
+            for a in agents {
+                live.plans[a.id] = plan
+                agentFloor[a.id] = i
+            }
+            let storey = Entity()
+            storey.name = "floor:\(i)"
+            storey.position = [0, Float(i) * Self.storey, 0]
+            stage.addChild(storey)
+            await buildStorey(plan, index: i, fleet: fleet, look: look, day: day, into: storey, cache: &cache, plates: &plates, live: live)
+        }
+        let plan = plans[0]
+        let k = Self.k
+        let fullH: Float = 1.6
+        // Light.
+        let center = world(CGPoint(x: plan.size.width / 2, y: plan.size.height / 2))
+        let sun = DirectionalLight()
+        sun.light.color = day ? NSColor(calibratedRed: 1, green: 0.9, blue: 0.75, alpha: 1) : NSColor(calibratedRed: 0.55, green: 0.62, blue: 0.9, alpha: 1)
+        sun.light.intensity = day ? 3600 : 700
+        let distance = Float(Studio3DSpike.env["STORMO_3D_DISTANCE"] ?? "") ?? 45
+        if Studio3DSpike.env["STORMO_3D_NOSHADOW"] == nil {
+            sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: distance + 20, depthBias: 1)
+        }
+        sun.look(at: center, from: center + (day ? [-2.5, 8.5, -3.2] : [2, 6, 3]), relativeTo: nil)
+        stage.addChild(sun)
 
+        // Every clip each model needs, loaded once (a clip plays on any entity of its skeleton).
+        for model in Set(live.people.values.map(\.model)) {
+            for clip in ["sit", "walk", "idle", "holding-right"] {
+                if let e = await load("people/\(model)-\(clip).usdz"), let a = e.availableAnimations.first { live.clips["\(model)/\(clip)"] = a }
+            }
+        }
+        for clip in ["idle", "walk"] {
+            if let e = await load("people/robot-\(clip).usdz"), let a = e.availableAnimations.first { live.clips["robot/\(clip)"] = a }
+        }
+
+        guard isCurrent(generation) else { return }
+        self.live = live
+        if Studio3DSpike.env["STORMO_3D_NOANIM"] != nil {
+            for (e, _) in live.people.values { e.stopAllAnimations() }
+        } else { onFrame = { [weak self] _ in
+            guard let self, let fleet = self.latestFleet, let live = self.live else { return }
+            live.tick(fleet: fleet, now: Int64(Date().timeIntervalSince1970 * 1000) + self.clockOffset)
+        } }
+        sky(day: day)
+        root.addChild(stage)
+        if Studio3DSpike.metal { startMetal(day: day) }
+        for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }
+        _ = distance
+        builtDay = day
+        latestLook = look
+        self.agentFloor = agentFloor
+        floorBounds = plans.enumerated().map { i, p in
+            let y = Float(i) * Self.storey
+            return (min: [0, y, -0.2], max: [Float(p.size.width) * k, y + fullH, Float(p.size.height) * k])
+        }
+        applyFloors(reframe: false)
+        print("3d-building: \(plans.count) floors, \(plans.map(\.offices.count).reduce(0, +)) offices, \(fleet.agents.count) people, built in \(String(format: "%.2f", Date().timeIntervalSince(started))) s, hour \(hour)")
+    }
+
+    /// One storey from its plan, into `stage` (the storey's own entity, at its height).
+    private func buildStorey(_ plan: FloorPlan, index: Int, fleet: Fleet, look: OfficeLook, day: Bool, into stage: Entity,
+                             cache: inout [String: Entity], plates: inout [(String, Entity, Float)], live: Studio3DLive) async {
         let fullH: Float = 1.6, innerH: Float = 0.9, cap: Float = 0.16, t: Float = 0.1
         let plaster = flat("#f1e7d4"), walnut = flat("#4a3424", roughness: 0.6), trim = flat("#8f6a47", roughness: 0.6)
         let slateWall = flat("#2d3138")
@@ -181,7 +253,7 @@ extension Studio3DRenderView {
             stage.addChild(box([x1 - x0, 0.03, 0.04], flat("#647280", roughness: 0.3), at: [(x0 + x1) / 2, 1.1, front]))
         }
         roomLabel("Server room", s, wallHeight: fullH)
-        if let robot = await load("people/robot-idle.usdz") {
+        if index == 0, let robot = await load("people/robot-idle.usdz") {
             let b = robot.visualBounds(relativeTo: nil)
             robot.scale = .init(repeating: b.extents.y > 0 ? 0.55 / b.extents.y : 1)
             robot.position = world(plan.dock)
@@ -274,47 +346,6 @@ extension Studio3DRenderView {
             plates.append((a.name, e, height + 0.15))
             live.people[a.id] = (e, Self.model(for: look.sprite(for: a)))
         }
-
-        // Light.
-        let center = world(CGPoint(x: plan.size.width / 2, y: plan.size.height / 2))
-        let sun = DirectionalLight()
-        sun.light.color = day ? NSColor(calibratedRed: 1, green: 0.9, blue: 0.75, alpha: 1) : NSColor(calibratedRed: 0.55, green: 0.62, blue: 0.9, alpha: 1)
-        sun.light.intensity = day ? 3600 : 700
-        let distance = Float(Studio3DSpike.env["STORMO_3D_DISTANCE"] ?? "") ?? 45
-        if Studio3DSpike.env["STORMO_3D_NOSHADOW"] == nil {
-            sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: distance + 20, depthBias: 1)
-        }
-        sun.look(at: center, from: center + (day ? [-2.5, 8.5, -3.2] : [2, 6, 3]), relativeTo: nil)
-        stage.addChild(sun)
-
-        // Every clip each model needs, loaded once (a clip plays on any entity of its skeleton).
-        for model in Set(live.people.values.map(\.model)) {
-            for clip in ["sit", "walk", "idle", "holding-right"] {
-                if let e = await load("people/\(model)-\(clip).usdz"), let a = e.availableAnimations.first { live.clips["\(model)/\(clip)"] = a }
-            }
-        }
-        for clip in ["idle", "walk"] {
-            if let e = await load("people/robot-\(clip).usdz"), let a = e.availableAnimations.first { live.clips["robot/\(clip)"] = a }
-        }
-
-        guard isCurrent(generation) else { return }
-        self.live = live
-        if Studio3DSpike.env["STORMO_3D_NOANIM"] != nil {
-            for (e, _) in live.people.values { e.stopAllAnimations() }
-        } else { onFrame = { [weak self] _ in
-            guard let self, let fleet = self.latestFleet, let live = self.live else { return }
-            live.tick(fleet: fleet, now: Int64(Date().timeIntervalSince1970 * 1000) + self.clockOffset)
-        } }
-        sky(day: day)
-        root.addChild(stage)
-        if Studio3DSpike.metal { startMetal(day: day) }
-        for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }
-        let pw = Float(plan.size.width) * k, pd = Float(plan.size.height) * k
-        _ = distance
-        builtDay = day
-        latestLook = look
-        frameScene((min: [0, 0, -0.2], max: [pw, fullH, pd]))
-        print("3d-building: \(plan.offices.count) offices, \(plan.workstations.count) desks, \(fleet.agents.count) people, \(stage.children.count) top-level entities, built in \(String(format: "%.2f", Date().timeIntervalSince(started))) s, hour \(hour)")
     }
 }
 

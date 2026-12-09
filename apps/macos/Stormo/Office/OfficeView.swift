@@ -17,6 +17,8 @@ struct OfficeView: View {
     /// Studio 3D: the angle it is seen from, and its camera for the toolbar.
     @State private var angle3D = Studio3DAngle.saved
     @State private var camera3D = Studio3DController()
+    /// Studio 3D: the storey shown (office.floors), remembered.
+    @State private var floor3D = Studio3DSpike.savedFloor
     private var shows3D: Bool { style == .studio3D && Studio3DSpike.assets != nil }
 
     private func floor(_ fleet: Fleet) -> some View {
@@ -44,7 +46,7 @@ struct OfficeView: View {
                     case .floor:
                         if shows3D {
                             Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.fleet.look), clockOffset: model.fleet.clockOffset,
-                                              angle: angle3D, selection: selection, controller: camera3D,
+                                              angle: angle3D, floor: floor3D, selection: selection, controller: camera3D,
                                               onSelect: { select($0) }, onOpen: { opened = OpenedAgent(id: $0) }, menuForAgent: { agentMenu($0) })
                                 .accessibilityElement(children: .contain)
                                 .accessibilityLabel("Office floor in 3D")
@@ -107,6 +109,23 @@ struct OfficeView: View {
                     scene.style = style.sprites
                 }
             }
+            if shows3D, mode == .floor, let fleet = model.fleet.fleet, storeys(fleet).count > 1 {
+                ToolbarItem {
+                    let floors = storeys(fleet)
+                    Menu {
+                        Picker("Floor", selection: $floor3D) {
+                            ForEach(Array(floors.enumerated()), id: \.offset) { i, units in
+                                Text(storeyTitle(i, units, fleet)).tag(i)
+                            }
+                        }
+                    } label: {
+                        Label(floor3D == 0 ? "Ground Floor" : "Floor \(floor3D + 1)", systemImage: "building.2")
+                    }
+                    .disabled(angle3D == .exploded)
+                    .help("The floor shown (stormo.yaml office.floors); Exploded Floors shows them all")
+                    .onChange(of: floor3D) { AppModel.defaults.set(floor3D, forKey: "office.studio3d.floor") }
+                }
+            }
             if shows3D, mode == .floor {
                 ToolbarItem {
                     Menu {
@@ -152,6 +171,23 @@ struct OfficeView: View {
     private func select(_ s: OfficeSelection?) {
         selection = s
         scene.selection = s
+        // Studio 3D shows one storey: choosing someone on another goes there.
+        if shows3D, angle3D != .exploded, case .agent(let id)? = s, let fleet = model.fleet.fleet,
+           let unit = fleet.agents.first(where: { $0.id == id })?.unit,
+           let at = storeys(fleet).firstIndex(where: { $0.contains(unit) }), at != floor3D {
+            floor3D = at
+        }
+    }
+
+    /// The office's storeys (stormo.yaml office.floors), ground floor first.
+    private func storeys(_ fleet: Fleet) -> [[String]] {
+        Studio3DSpike.floors(look: OfficeLook(instance: model.fleet.look), fleet: fleet)
+    }
+
+    private func storeyTitle(_ i: Int, _ units: [String], _ fleet: Fleet) -> String {
+        let look = OfficeLook(instance: model.fleet.look)
+        let names = units.compactMap { id in fleet.units.first { $0.id == id }.map { look.shortName($0.name) } }
+        return (i == 0 ? "Ground Floor" : "Floor \(i + 1)") + " · " + names.joined(separator: ", ")
     }
 
     @ViewBuilder private var inspector: some View {

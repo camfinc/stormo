@@ -36,6 +36,21 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         #expect(look.shortName("Acme Sales") == "Sales" && look.shortName("Commons") == "Commons")
     }
 
+    @Test func floorsKeepTheRosterAndSeatTheRestOnTheGround() throws {
+        let (_, look) = try demo()
+        // A core without office.floors (or none set): one floor with every unit.
+        #expect(look.floors(units: ["sales", "research", "product"]) == [["sales", "research", "product"]])
+        // Configured: ground floor first; unknown ids and repeats dropped; the unplaced on the ground.
+        let floors = look.floors(units: ["sales", "research", "product", "ops"],
+                                 configured: [["research", "ghost"], ["sales", "research"], ["nobody"]])
+        #expect(floors == [["research", "product", "ops"], ["sales"]])
+        // Nothing configured is present: one floor again.
+        #expect(look.floors(units: ["sales"], configured: [["ghost"]]) == [["sales"]])
+        // Decoded from /api/instance: `floors` absent from an older core is nil.
+        let decoded = try JSONDecoder().decode(InstanceLook.self, from: Data(#"{"name":"A","org":"A","slug":"a","clocks":[],"units":{},"floors":[["x"],["y"]]}"#.utf8))
+        #expect(decoded.floors == [["x"], ["y"]])
+    }
+
     @Test func modesAndWords() {
         var a = agent("atlas", office: OfficeState(activity: "desk", phase: "seated", start: 0, end: nil, from: nil, slot: 0, label: "", working: true, seq: 1))
         a.activity = Activity(activeAgents: 1, gatewayBusy: false, source: "slack")
