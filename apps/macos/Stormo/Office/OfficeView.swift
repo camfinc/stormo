@@ -15,6 +15,13 @@ struct OfficeView: View {
     @State private var mode = OfficeViewMode.saved
     @State private var style = OfficeStyle.saved
 
+    private func floor(_ fleet: Fleet) -> some View {
+        OfficeSpriteView(scene: scene)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Office floor")
+            .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.fleet.look), select: { select(.agent($0)) }) }
+    }
+
     /// The timeline's chosen agent is the floor's: the inspector follows either.
     private var chosenAgent: Binding<String?> {
         Binding {
@@ -31,10 +38,16 @@ struct OfficeView: View {
                 VStack(spacing: 0) {
                     switch mode {
                     case .floor:
-                        OfficeSpriteView(scene: scene)
-                            .accessibilityElement(children: .contain)
-                            .accessibilityLabel("Office floor")
-                            .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.fleet.look), select: { select(.agent($0)) }) }
+                        #if DEBUG
+                        if style == .studio, Studio3DSpike.assets != nil {
+                            // The Studio 3D spike (debug builds, STORMO_OFFICE_3D=<assets dir>).
+                            Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.fleet.look))
+                        } else {
+                            floor(fleet)
+                        }
+                        #else
+                        floor(fleet)
+                        #endif
                     case .timeline:
                         OfficeTimelineView(fleet: fleet, selection: chosenAgent, open: { opened = OpenedAgent(id: $0) })
                     }

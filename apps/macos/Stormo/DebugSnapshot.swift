@@ -49,6 +49,16 @@ enum DebugSnapshot {
                     }
                 }
             }
+            // The Studio 3D spike renders with RealityKit: ask the view for its own frame.
+            for window in NSApp.windows {
+                for view in allSubviews(window.contentView) {
+                    guard let ar = view as? Studio3DARView else { continue }
+                    let image: NSImage? = await withCheckedContinuation { c in ar.capture { c.resume(returning: $0) } }
+                    if let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                        try? rep.representation(using: .png, properties: [:])?.write(to: out.appending(path: "office-3d.png"))
+                    }
+                }
+            }
             NSApp.terminate(nil)
         }
     }
