@@ -20,6 +20,8 @@ office:
   clocks:
     - { city: New York, tz: America/New_York }
     - { city: Lisbon, tz: Europe/Lisbon }
+  # floors:                  # storeys, ground floor first: the unit ids on each (default: one floor)
+  #   - [sales]
 
 # The swarm core's learning cycle (nap, then dream, agent by agent) is opt-in: uncomment to run it
 # every night. Without `at` it never starts on its own; `stormo core learn` still runs one.

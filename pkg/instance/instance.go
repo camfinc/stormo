@@ -149,6 +149,9 @@ type Instance struct {
 	Clocks        []Clock `json:"clocks"`
 	// Office UI look per unit id (stormo.yaml office.units).
 	OfficeUnits map[string]OfficeUnit `json:"officeUnits"`
+	// The office's storeys, ground floor first, each the unit ids on it (stormo.yaml office.floors).
+	// Empty: one floor with every unit. A unit on no floor sits on the ground floor.
+	OfficeFloors [][]string `json:"officeFloors"`
 	// The core's own learning schedule (stormo.yaml core.learning).
 	CoreLearning CoreLearning `json:"coreLearning"`
 	// The core serves its browser pages (office, review) only when true (stormo.yaml core.web_ui);
@@ -224,6 +227,7 @@ type rawFile struct {
 	Office struct {
 		Clocks []Clock               `yaml:"clocks"`
 		Units  map[string]OfficeUnit `yaml:"units"`
+		Floors [][]string            `yaml:"floors"`
 	} `yaml:"office"`
 	Core struct {
 		WebUI         bool   `yaml:"web_ui"`
@@ -359,6 +363,10 @@ func Parse(root string, body []byte) (*Instance, error) {
 		}
 		idleDays = *d
 	}
+	floors, err := officeFloors(raw.Office.Floors)
+	if err != nil {
+		return nil, &Error{fmt.Sprintf("%s: %v", path, err)}
+	}
 	if r := raw.Core.Returns; r != "" && r != "on" && r != "drain" && r != "stop" {
 		return nil, fmt.Errorf("%s: core.returns %q is on, drain or stop", File, r)
 	}
@@ -480,6 +488,7 @@ func Parse(root string, body []byte) (*Instance, error) {
 		BridgeActions:       raw.Bridge.Actions,
 		Clocks:              raw.Office.Clocks,
 		OfficeUnits:         orUnits(raw.Office.Units),
+		OfficeFloors:        floors,
 		CoreLearning:        learning,
 		CoreWebUI:           raw.Core.WebUI,
 		CoreReturns:         orReturns(raw.Core.Returns),
@@ -506,6 +515,28 @@ func Parse(root string, body []byte) (*Instance, error) {
 		},
 		Connections: connections,
 	}, nil
+}
+
+// officeFloors checks office.floors: no empty floor, no unit on two. Never nil.
+func officeFloors(floors [][]string) ([][]string, error) {
+	out := [][]string{}
+	on := map[string]int{}
+	for i, f := range floors {
+		if len(f) == 0 {
+			return nil, fmt.Errorf("office.floors: floor %d has no units", i+1)
+		}
+		for _, u := range f {
+			if u == "" {
+				return nil, fmt.Errorf("office.floors: floor %d has an empty unit id", i+1)
+			}
+			if j, ok := on[u]; ok {
+				return nil, fmt.Errorf("office.floors: unit %q is on floors %d and %d", u, j+1, i+1)
+			}
+			on[u] = i
+		}
+		out = append(out, append([]string(nil), f...))
+	}
+	return out, nil
 }
 
 func orUnits(u map[string]OfficeUnit) map[string]OfficeUnit {

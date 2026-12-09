@@ -336,6 +336,8 @@ type instanceView struct {
 	Slug   string                         `json:"slug"`
 	Clocks []instance.Clock               `json:"clocks"`
 	Units  map[string]instance.OfficeUnit `json:"units"`
+	// Storeys, ground floor first: the unit ids on each ([] for one floor with every unit).
+	Floors [][]string `json:"floors"`
 }
 
 type coreInstance struct {
@@ -652,7 +654,11 @@ func StartCore(o CoreOptions) (*Core, error) {
 		units = map[string]instance.OfficeUnit{}
 	}
 	// The instance's look, for the page (window.STORMO) and other clients (/api/instance).
-	look := instanceView{inst.Name, inst.Org, inst.Slug, clocks, units}
+	floors := inst.OfficeFloors
+	if floors == nil {
+		floors = [][]string{}
+	}
+	look := instanceView{inst.Name, inst.Org, inst.Slug, clocks, units, floors}
 	cfg := marshalCompact(look)
 	index = strings.Replace(index, "{{instance}}", strings.ReplaceAll(string(cfg), "<", `<`), 1)
 	startedAt := time.Now().UTC().Format(time.RFC3339)

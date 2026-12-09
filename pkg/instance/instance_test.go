@@ -152,3 +152,28 @@ func TestCoreLLMConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestOfficeFloors(t *testing.T) {
+	inst, err := load(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.OfficeFloors == nil || len(inst.OfficeFloors) != 0 {
+		t.Errorf("no floors set: %#v, want empty (one floor)", inst.OfficeFloors)
+	}
+	inst, err = load(t, "office:\n  floors:\n    - [sales, support]\n    - [research]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inst.OfficeFloors) != 2 || inst.OfficeFloors[0][1] != "support" || inst.OfficeFloors[1][0] != "research" {
+		t.Errorf("floors = %#v", inst.OfficeFloors)
+	}
+	for yaml, want := range map[string]string{
+		"office:\n  floors:\n    - [sales]\n    - [research, sales]\n": `unit "sales" is on floors 1 and 2`,
+		"office:\n  floors:\n    - [sales]\n    - []\n":                `floor 2 has no units`,
+	} {
+		if _, err := load(t, yaml); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", yaml, err, want)
+		}
+	}
+}

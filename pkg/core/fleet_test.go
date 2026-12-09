@@ -387,6 +387,9 @@ func TestOfficeRoutes(t *testing.T) {
 		if !strings.Contains(html, `"units":{"sales":{"hue":"#2dd4bf","wall":"map","floor":"wood","desk":{"app":"records","props":["globe","mug"]}}}`) {
 			t.Errorf("page config lacks the office units: %s", html)
 		}
+		if !strings.Contains(html, `"floors":[]`) {
+			t.Errorf("page config lacks the office floors (one floor: []): %s", html)
+		}
 		if !strings.Contains(html, "<title>Acme Swarm HQ</title>") || !strings.Contains(html, `"city":"Lisbon"`) {
 			t.Error("not templated")
 		}
@@ -472,7 +475,7 @@ func TestOfficeRoutes(t *testing.T) {
 
 	t.Run("/api/instance is the page's config", func(t *testing.T) {
 		_, raw := get("/api/instance")
-		want := `{"name":"Acme Swarm","org":"Acme","slug":"acme","clocks":[{"city":"Lisbon","tz":"Europe/Lisbon"}],"units":{"sales":{"hue":"#2dd4bf","wall":"map","floor":"wood","desk":{"app":"records","props":["globe","mug"]}}}}`
+		want := `{"name":"Acme Swarm","org":"Acme","slug":"acme","clocks":[{"city":"Lisbon","tz":"Europe/Lisbon"}],"units":{"sales":{"hue":"#2dd4bf","wall":"map","floor":"wood","desk":{"app":"records","props":["globe","mug"]}}},"floors":[]}`
 		if raw != want {
 			t.Errorf("got  %s\nwant %s", raw, want)
 		}
