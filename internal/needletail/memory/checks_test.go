@@ -13,17 +13,17 @@ import (
 func TestCredentialShapedTextRefused(t *testing.T) {
 	home := newHome(t, "Kept.", "")
 	s := newStore(home)
-	secret := "the key is sk_live_abcdefghijklmnop"
+	secret := "the key is sk_live_abcdefgh1jklmnop"
 	if _, err := s.Save(SaveOptions{Text: secret}); !errors.Is(err, ErrSecret) {
 		t.Errorf("save: %v", err)
 	}
-	if _, err := s.Save(SaveOptions{Text: "A plain note.", Tags: []string{"sk_abcdefghijkl"}}); !errors.Is(err, ErrSecret) {
+	if _, err := s.Save(SaveOptions{Text: "A plain note.", Tags: []string{"sk_abcdefgh1jkl"}}); !errors.Is(err, ErrSecret) {
 		t.Errorf("save with a credential tag: %v", err)
 	}
 	if _, err := s.Add(TargetMemory, "Use Bearer abcdefghijklmnopqrstuvwx for the CRM."); !errors.Is(err, ErrSecret) {
 		t.Errorf("add: %v", err)
 	}
-	if _, err := s.Replace(TargetMemory, "Kept", "token ghp_abcdefghijklmnopqrst"); !errors.Is(err, ErrSecret) {
+	if _, err := s.Replace(TargetMemory, "Kept", "token ghp_abcdefgh1jklmnopqrst"); !errors.Is(err, ErrSecret) {
 		t.Errorf("replace: %v", err)
 	}
 	r, err := s.Save(SaveOptions{Text: "A plain note about the CRM.", Force: true})
@@ -50,7 +50,7 @@ func TestCredentialShapedTextRefused(t *testing.T) {
 func TestPinChecksTheText(t *testing.T) {
 	home := newHome(t, "", "")
 	body := versionLine + Delimiter +
-		`<!-- {"id":"m00000000001","kind":"fact","tags":[],"imp":3,"hot":0,"src":"chat:s","created":"2026-10-01T00:00:00Z","updated":"2026-10-01T00:00:00Z","scope":"agent"} -->` + "\nThe CRM key is sk_live_abcdefghijklmnop." + Delimiter +
+		`<!-- {"id":"m00000000001","kind":"fact","tags":[],"imp":3,"hot":0,"src":"chat:s","created":"2026-10-01T00:00:00Z","updated":"2026-10-01T00:00:00Z","scope":"agent"} -->` + "\nThe CRM key is sk_live_abcdefgh1jklmnop." + Delimiter +
 		`<!-- {"id":"m00000000002","kind":"fact","tags":[],"imp":3,"hot":0,"src":"chat:s","created":"2026-10-01T00:00:00Z","updated":"2026-10-01T00:00:00Z","scope":"agent"} -->` + "\nThe staging password is hunter2-secret.\n"
 	_ = os.WriteFile(filepath.Join(home, filepath.FromSlash(RecordsFile)), []byte(body), 0o640)
 	s := newStore(home)
@@ -210,8 +210,8 @@ func TestExportedText(t *testing.T) {
 	if strings.Join(terms, " ") != "cotizacion viaje reserv*" || strings.Join(phrases, "|") != "la cotizacion" {
 		t.Errorf("QueryTerms = %q %q", terms, phrases)
 	}
-	in := "key sk_live_abcdefghijklmnop and Bearer abcdefghijklmnopqrstu, mail ana@example.com"
-	if got := MaskSecrets(in); got != "key [SECRET] and [SECRET], mail ana@example.com" {
+	in := "key sk_live_abcdefgh1jklmnop and Bearer abcdefghijklmnopqrstu, mail ana@acme-mail.co"
+	if got := MaskSecrets(in); got != "key [SECRET] and [SECRET], mail ana@acme-mail.co" {
 		t.Errorf("MaskSecrets = %q", got)
 	}
 }

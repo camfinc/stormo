@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/camfinc/stormo/pkg/learning/scrubcheck"
 )
 
 // isSpace is the trim set (pkg/learning's unicodeSpace), whose runs Normalize collapses.
@@ -172,20 +174,42 @@ func distinct(xs []string) map[string]bool {
 
 // ---- PII flags ------------------------------------------------------------------------------
 
-// piiRules are pkg/learning's generic scrub rules (a copy, parity-tested), in its order: each
-// rule's matches are replaced before the next looks, so a card number is not also a phone.
-var piiRules = []struct {
-	kind string
-	re   *regexp.Regexp
-}{
-	{"secret", regexp.MustCompile(`\b(?:sk|pk|rk|ghp|gho|xox[abpr])_[A-Za-z0-9_-]{10,}\b`)},
-	{"secret", regexp.MustCompile(`\b\d{8,10}:AA[A-Za-z0-9_-]{30,}\b`)},
-	{"secret", regexp.MustCompile(`\bBearer\s+[A-Za-z0-9._-]{16,}`)},
+// piiRules are pkg/learning's generic scrub rules (a copy of the patterns, parity-tested; the
+// checks a hit must pass are the same code, scrubcheck), in its order: each rule's hits are
+// replaced before the next looks, so a card number is not also a phone.
+var piiRules = []piiRule{
+	{"secret", regexp.MustCompile(`\b(?:sk|pk|rk|ghp|gho|xox[abpr])_[A-Za-z0-9_-]{10,}\b`), scrubcheck.RandomTail},
+	{"secret", regexp.MustCompile(`\b\d{8,10}:AA[A-Za-z0-9_-]{30,}\b`), nil},
+	{"secret", regexp.MustCompile(`\bBearer\s+[A-Za-z0-9._-]{16,}`), nil},
 	// Slack's hyphenated tokens (learning.SlackTokenPattern): xoxb-, xoxp-, xoxe.xoxp-, xapp-, …
-	{"secret", regexp.MustCompile(`\b(?:(?:xoxe\.)?xox[abcdeprs]|xapp)-[A-Za-z0-9-]{10,}`)},
-	{"email", regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
-	{"card", regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`)},
-	{"phone", regexp.MustCompile(`(?:\+\d{1,3}[\s.-]?)?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b`)},
+	{"secret", regexp.MustCompile(`\b(?:(?:xoxe\.)?xox[abcdeprs]|xapp)-[A-Za-z0-9-]{10,}`), nil},
+	{"email", regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`), scrubcheck.PersonalAddress},
+	{"card", regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`), scrubcheck.CardNumber},
+	{"phone", regexp.MustCompile(`(?:\+\d{1,3}[\s.-]?)?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b`), scrubcheck.PhoneNumber},
+}
+
+type piiRule struct {
+	kind  string
+	re    *regexp.Regexp
+	valid func(text string, start, end int) bool // nil: every match
+}
+
+// replace is text with each of the rule's hits replaced by with, and whether there was one.
+func (r piiRule) replace(text, with string) (string, bool) {
+	var b strings.Builder
+	last, replaced := 0, false
+	for _, loc := range r.re.FindAllStringIndex(text, -1) {
+		if r.valid == nil || r.valid(text, loc[0], loc[1]) {
+			b.WriteString(text[last:loc[0]])
+			b.WriteString(with)
+			last, replaced = loc[1], true
+		}
+	}
+	if !replaced {
+		return text, false
+	}
+	b.WriteString(text[last:])
+	return b.String(), true
 }
 
 // PII is the kinds of personal data the generic rules find in text (sorted): informational,
@@ -193,10 +217,10 @@ var piiRules = []struct {
 func PII(text string) []string {
 	found := map[string]bool{}
 	for _, r := range piiRules {
-		text = r.re.ReplaceAllStringFunc(text, func(string) string {
+		var hit bool
+		if text, hit = r.replace(text, "["+strings.ToUpper(r.kind)+"]"); hit {
 			found[r.kind] = true
-			return "[" + strings.ToUpper(r.kind) + "]"
-		})
+		}
 	}
 	out := make([]string, 0, len(found))
 	for k := range found {
@@ -257,8 +281,10 @@ func checkText(text string, strict bool) error {
 func checkSecret(texts ...string) error {
 	for _, t := range texts {
 		for _, r := range piiRules {
-			if r.kind == "secret" && r.re.MatchString(t) {
-				return ErrSecret
+			if r.kind == "secret" {
+				if _, hit := r.replace(t, ""); hit {
+					return ErrSecret
+				}
 			}
 		}
 	}
@@ -271,7 +297,7 @@ func checkSecret(texts ...string) error {
 func MaskSecrets(text string) string {
 	for _, r := range piiRules {
 		if r.kind == "secret" {
-			text = r.re.ReplaceAllString(text, "[SECRET]")
+			text, _ = r.replace(text, "[SECRET]")
 		}
 	}
 	return text

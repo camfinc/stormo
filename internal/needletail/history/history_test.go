@@ -354,7 +354,7 @@ func TestScrollReadBrowse(t *testing.T) {
 // secret value is masked by the tool's redactor), and snippets are bounded.
 func TestSearchMasksAndBounds(t *testing.T) {
 	f := newFixture(t)
-	f.conv("c1", "api_server", "user", "the coliflor key is sk_live_abcdefghijklmnop "+strings.Repeat("filler ", 300)+" end")
+	f.conv("c1", "api_server", "user", "the coliflor key is sk_live_abcdefgh1jklmnop "+strings.Repeat("filler ", 300)+" end")
 	r := f.search(Query{Text: "coliflor"})
 	if len(r.Results) != 1 {
 		t.Fatalf("found %v", ids(r))

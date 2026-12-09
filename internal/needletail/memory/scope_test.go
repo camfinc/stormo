@@ -146,7 +146,7 @@ func TestScopeChannelAndAgent(t *testing.T) {
 func TestScopeAgentWideRefusesPersonalData(t *testing.T) {
 	s, _ := scopedStore(t, "")
 	for _, o := range []SaveOptions{
-		{Text: "Ana's email is ana@example.com.", Audience: ana, Scope: ScopeAgent},
+		{Text: "Ana's email is ana@acme-mail.co.", Audience: ana, Scope: ScopeAgent},
 		{Text: "Ana prefers short answers.", Kind: KindUser, Audience: ana, Scope: ScopeAgent},
 		{Text: "Call Ana at +1 415 555 0123 for renewals.", Audience: job},
 		{Text: "Bob is the finance lead.", Kind: KindUser, Audience: job},
@@ -155,10 +155,10 @@ func TestScopeAgentWideRefusesPersonalData(t *testing.T) {
 			t.Errorf("%q (%+v): %v", o.Text, o.Audience, err)
 		}
 	}
-	if r, err := s.Save(SaveOptions{Text: "Ana's email is ana@example.com.", Audience: ana}); err != nil || r.Scope != "dm:UANA" {
+	if r, err := s.Save(SaveOptions{Text: "Ana's email is ana@acme-mail.co.", Audience: ana}); err != nil || r.Scope != "dm:UANA" {
 		t.Errorf("here in a DM = %+v %v", r, err)
 	}
-	if r, err := s.Save(SaveOptions{Text: "Bob's email is bob@example.com.", Audience: owner, Scope: ScopeAgent}); err != nil || r.Scope != ScopeAgent {
+	if r, err := s.Save(SaveOptions{Text: "Bob's email is bob@acme-mail.co.", Audience: owner, Scope: ScopeAgent}); err != nil || r.Scope != ScopeAgent {
 		t.Errorf("the owner's agent-wide save = %+v %v", r, err)
 	}
 	if _, err := s.Save(SaveOptions{Text: "A note.", Audience: ana, Scope: "everywhere"}); err == nil {
@@ -182,7 +182,7 @@ func TestScopeOfOlderRecords(t *testing.T) {
 		rec("m00000000001", "fact", "chat:slack-DANA-dm", "Lisbon cruise deposit paid by card ending 4242.") + Delimiter +
 		rec("m00000000002", "fact", "chat:slack-C1-500.5", "Lisbon cruise quotes go through the channel lead.") + Delimiter +
 		rec("m00000000003", "fact", "boot", "Lisbon cruise season opens in April.") + Delimiter +
-		rec("m00000000004", "fact", "luau:crm__sync", "Lisbon cruise contact lisbon@example.com.") + Delimiter +
+		rec("m00000000004", "fact", "luau:crm__sync", "Lisbon cruise contact lisbon@acme-mail.co.") + Delimiter +
 		rec("m00000000005", "user", "boot", "Lisbon cruise lead is Marta.") + Delimiter +
 		rec("m00000000006", "fact", "chat:api-session", "Lisbon cruise prices rise in May.") + "\n"
 	_ = os.WriteFile(filepath.Join(home, filepath.FromSlash(RecordsFile)), []byte(body), 0o640)

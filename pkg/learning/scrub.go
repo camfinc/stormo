@@ -6,15 +6,21 @@ import (
 	"strings"
 
 	"github.com/camfinc/stormo/pkg/instance"
+	"github.com/camfinc/stormo/pkg/learning/scrubcheck"
 )
 
 // PII scrubber for anything that crosses from runtime (S3) into git. Deliberately over-eager: a
 // redacted learning can be rewritten by a human, a leaked identity number cannot be un-committed.
+// Over-eager is not blind, though: a hit must look like what its rule is after (scrubcheck), or
+// colours, epochs, ids and identifiers flag what holds no personal data and hold it for a person.
 
 type scrubRule struct {
 	kind    string
 	re      *regexp.Regexp
 	require []*regexp.Regexp // every one must also match the hit (RE2 has no lookaheads)
+	// valid, when set, must also hold for the hit at text[start:end]: the checks RE2 cannot spell
+	// (a checksum, what stands before the hit). A hit it refuses stays as it is for the next rule.
+	valid func(text string, start, end int) bool
 }
 
 // Scrubber redacts with the engine's generic rules plus the instance's token prefixes and rules.
@@ -36,7 +42,7 @@ func NewScrubber(inst *instance.Instance) *Scrubber {
 	}
 	prefixes = append(prefixes, "sk", "pk", "rk", "ghp", "gho", "xox[abpr]")
 	rules := []scrubRule{
-		{kind: "secret", re: regexp.MustCompile(`\b(?:` + strings.Join(prefixes, "|") + `)_[A-Za-z0-9_-]{10,}\b`)},
+		{kind: "secret", re: regexp.MustCompile(`\b(?:` + strings.Join(prefixes, "|") + `)_[A-Za-z0-9_-]{10,}\b`), valid: scrubcheck.RandomTail},
 		{kind: "secret", re: regexp.MustCompile(`\b\d{8,10}:AA[A-Za-z0-9_-]{30,}\b`)}, // Telegram bot token
 		{kind: "secret", re: regexp.MustCompile(`\bBearer\s+[A-Za-z0-9._-]{16,}`)},
 		// Slack tokens as Slack spells them: bot, user, workspace, refresh, rotating (xoxe-, xoxe.xoxp-),
@@ -44,9 +50,9 @@ func NewScrubber(inst *instance.Instance) *Scrubber {
 		// the rules that came before it, so text they redacted keeps its scrub and its ledger id
 		// ("Bearer xoxb-…" stays one [SECRET]); before email, card and phone, which would take parts.
 		{kind: "secret", re: regexp.MustCompile(SlackTokenPattern)},
-		{kind: "email", re: regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},
-		{kind: "card", re: regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`)},
-		{kind: "phone", re: regexp.MustCompile(`(?:\+\d{1,3}[\s.-]?)?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b`)},
+		{kind: "email", re: regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`), valid: scrubcheck.PersonalAddress},
+		{kind: "card", re: regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`), valid: scrubcheck.CardNumber},
+		{kind: "phone", re: regexp.MustCompile(`(?:\+\d{1,3}[\s.-]?)?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b`), valid: scrubcheck.PhoneNumber},
 	}
 	for _, r := range inst.ScrubRules {
 		rule := scrubRule{kind: r.Kind, re: regexp.MustCompile(r.Pattern)}
@@ -93,15 +99,30 @@ func (s *Scrubber) Hidden(input string) []Hidden {
 func (s *Scrubber) scrub(input string, found func(kind, match string)) string {
 	text := input
 	for _, r := range s.rules {
-		text = r.re.ReplaceAllStringFunc(text, func(m string) string {
-			for _, q := range r.require {
-				if !q.MatchString(m) {
-					return m
-				}
+		var b strings.Builder
+		last, replaced := 0, false
+		for _, loc := range r.re.FindAllStringIndex(text, -1) {
+			if r.hit(text, loc[0], loc[1]) {
+				found(r.kind, text[loc[0]:loc[1]])
+				b.WriteString(text[last:loc[0]])
+				b.WriteString("[" + strings.ToUpper(r.kind) + "]")
+				last, replaced = loc[1], true
 			}
-			found(r.kind, m)
-			return "[" + strings.ToUpper(r.kind) + "]"
-		})
+		}
+		if replaced {
+			b.WriteString(text[last:])
+			text = b.String()
+		}
 	}
 	return text
+}
+
+func (r scrubRule) hit(text string, start, end int) bool {
+	m := text[start:end]
+	for _, q := range r.require {
+		if !q.MatchString(m) {
+			return false
+		}
+	}
+	return r.valid == nil || r.valid(text, start, end)
 }

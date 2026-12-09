@@ -62,7 +62,7 @@ Hermes v2026.9.24 (read from the image, files deleted afterwards): the same two 
 | `src` | `chat:<session>` \| `job:<job id>` \| `luau:<skill>__<tool>` \| `seed` \| `migration` \| `boot` | Provenance. Recall labels `luau:` records as "saved by a tool". |
 | `created`, `updated` | RFC 3339 UTC, seconds | |
 | `expires` | optional date | For episodic or time-bound facts ("valid until"). Expired records stay searchable (marked) but are never auto-recalled. |
-| `pii` | list of `email`, `phone`, `card`, `secret` | From a port of `pkg/learning`'s **generic** scrub rules, parity-tested against them. Informational: shown in results and recall. The dream still scrubs with the instance's full rules. |
+| `pii` | list of `email`, `phone`, `card`, `secret` | From a port of `pkg/learning`'s **generic** scrub rules, parity-tested against them (the patterns are copied; the checks a hit must pass are the same code, `pkg/learning/scrubcheck`). Informational: shown in results and recall. The dream still scrubs with the instance's full rules. |
 
 Not stored in the record (they change on reads, so they must not rewrite the readable file): `uses`, `last_used`, `recalls`, `last_recalled`. They live in `state/needletail/memory-usage.json` (ids and counters only, no text), State class (already claimed by `state/needletail/**`, no rule change). It is written atomically through `.needletail-tmp/`, debounced to once a minute and at shutdown, like `skills/.usage.json`. Losing a minute of counters on a crash is acceptable.
 

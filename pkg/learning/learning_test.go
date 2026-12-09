@@ -49,7 +49,7 @@ func TestScrub(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewScrubber(inst)
-	text, findings := s.Scrub("Call +1 415 555 0123, order AB12CD34, mail ann@example.com, token acme_testFAKEtoken0000")
+	text, findings := s.Scrub("Call +1 415 555 0123, order AB12CD34, mail ann@acme-mail.co, token acme_testFAKEtoken0000")
 	for _, leak := range []string{"555", "AB12CD34", "ann@", "testFAKE"} {
 		if strings.Contains(text, leak) {
 			t.Errorf("%q left in %q", leak, text)
@@ -58,8 +58,8 @@ func TestScrub(t *testing.T) {
 	if !slices.Equal(findings, []string{"email", "order-id", "phone", "secret"}) {
 		t.Errorf("findings = %v", findings)
 	}
-	hidden := s.Hidden("Call +1 415 555 0123, order AB12CD34, mail ann@example.com, token acme_testFAKEtoken0000; again ann@example.com")
-	want := []Hidden{{"secret", "acme_testFAKEtoken0000"}, {"email", "ann@example.com"}, {"phone", "+1 415 555 0123"}, {"order-id", "AB12CD34"}}
+	hidden := s.Hidden("Call +1 415 555 0123, order AB12CD34, mail ann@acme-mail.co, token acme_testFAKEtoken0000; again ann@acme-mail.co")
+	want := []Hidden{{"secret", "acme_testFAKEtoken0000"}, {"email", "ann@acme-mail.co"}, {"phone", "+1 415 555 0123"}, {"order-id", "AB12CD34"}}
 	if !slices.Equal(hidden, want) {
 		t.Errorf("hidden = %v, want %v (in rule order, each once)", hidden, want)
 	}
@@ -70,6 +70,55 @@ func TestScrub(t *testing.T) {
 	// require: eight capitals without a digit are a word, not an order id.
 	if got, f := s.Scrub("URGENT: call ABSOLUTE"); got != "URGENT: call ABSOLUTE" || len(f) != 0 {
 		t.Errorf("false positive: %q %v", got, f)
+	}
+}
+
+// Shapes that are not PII stay as they are, through every rule in turn (a hit one rule lets go is
+// the next rule's text): epochs in milliseconds and seconds, integer limits, ids, hashes, colours,
+// identifiers spelled with a token prefix, chat group ids, and addresses on reserved domains.
+func TestScrubLeavesLookalikes(t *testing.T) {
+	inst, err := instance.Load("../../examples/minimal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewScrubber(inst)
+	for _, plain := range []string{
+		"due: 1790000000000", "created_ms=1796775315000", "since 1700000000",
+		"MAX = 2147483647; MOD = 4294967296", "h0 = 67452301", "ratio 7272727272727273",
+		"post_id 7705854012591049998", "sha b3134772217ab0c", "colour #F8FAFC on #061D41",
+		"job acme_daily_report_v_two", "group 120000000000000001@g.us", "write to staff@example.com",
+		"mail pat@agency.example or old@gone.test", "user 675791900 joined",
+	} {
+		if got, f := s.Scrub(plain); got != plain || len(f) != 0 {
+			t.Errorf("%q scrubbed to %q %v", plain, got, f)
+		}
+	}
+}
+
+// Real shapes are still caught, including where the old rules caught them by accident.
+func TestScrubKeepsRealShapes(t *testing.T) {
+	inst, err := instance.Load("../../examples/minimal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewScrubber(inst)
+	for in, kind := range map[string]string{
+		"card 4111 1111 1111 1111 on file": "card",
+		"card 4111111111111111":            "card",
+		"amex 378282246310005":             "card",
+		"call +1 415 555 0123":             "phone",
+		`"text":"hi\n+1 415 555 0123"`:     "phone", // after a JSON escape: the "n" is not a word
+		"call 415-555-0123":                "phone",
+		"call (415) 555-0123":              "phone",
+		"whatsapp 14155550123":             "phone", // bare, with its country code
+		"token acme_testFAKEtoken0000":     "secret",
+		"token sk_live0FAKE00000000":       "secret",
+		"mail ann@acme-mail.co":            "email",
+		"chat 14155550123@s.whatsapp.net":  "email", // a person's chat id names their number
+	} {
+		if got, f := s.Scrub(in); !slices.Equal(f, []string{kind}) {
+			t.Errorf("%q: %q %v, want %s", in, got, f, kind)
+		}
 	}
 }
 
@@ -140,7 +189,7 @@ func TestScrubSlackKeepsEarlierIDs(t *testing.T) {
 	fake := "FAKEfakeFAKEfakeFAKEfake0000"
 	earlier := []string{
 		"token sk_" + fake, "token acme_" + fake, "old " + underscore, "tg 123456789:AA" + fake + fake,
-		"Bearer " + fake, "Authorization: Bearer abc.def-" + fake, "mail ann@example.com", "card 4111 1111 1111 1111",
+		"Bearer " + fake, "Authorization: Bearer abc.def-" + fake, "mail ann@acme-mail.co", "card 4111 1111 1111 1111",
 		"Call +1 415 555 0123", "order AB12CD34", "xoxo-from-the-team", "the xoxb- prefix names a bot token",
 	}
 	same := append([]string{}, earlier...)

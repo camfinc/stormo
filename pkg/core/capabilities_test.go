@@ -94,7 +94,7 @@ func TestCapabilitiesBroker(t *testing.T) {
 	}
 
 	// HTTP, one at a time: the second waits for the first.
-	j1, err := call("atlas", "cap_start", map[string]any{"capability": "media.bake", "input": map[string]any{"prompt": "a lighthouse", "email": "ana@example.com"}})
+	j1, err := call("atlas", "cap_start", map[string]any{"capability": "media.bake", "input": map[string]any{"prompt": "a lighthouse", "email": "ana@acme-mail.co"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestCapabilitiesBroker(t *testing.T) {
 	}
 	jobs, _ := c.Broker.Jobs(10)
 	jb, _ := json.Marshal(jobs)
-	if strings.Contains(string(jb), "ana@example.com") || strings.Contains(string(jb), `"output"`) {
+	if strings.Contains(string(jb), "ana@acme-mail.co") || strings.Contains(string(jb), `"output"`) {
 		t.Errorf("owner jobs leak input or output: %s", jb)
 	}
 }
@@ -556,7 +556,7 @@ func TestCapabilityOwnerJobAndCancel(t *testing.T) {
 				return
 			}
 		}
-		fmt.Fprint(w, `{"text":"call ana@example.com tomorrow"}`)
+		fmt.Fprint(w, `{"text":"call ana@acme-mail.co tomorrow"}`)
 	}))
 	defer worker.Close()
 	services := link.NewServices("acme")
@@ -590,7 +590,7 @@ func TestCapabilityOwnerJobAndCancel(t *testing.T) {
 	done, _ := c.Broker.Start("atlas", StartRequest{Capability: "text.read", Input: json.RawMessage(`{"q":1}`)})
 	eventually(t, "done", func() bool { j, _ := c.Broker.Job("atlas", done.ID); return j.Status == "done" })
 	code, j := owner("GET", fmt.Sprintf("/api/capabilities/jobs/%d", done.ID), tok)
-	if code != 200 || j.Status != "done" || !strings.Contains(string(j.Output), "call") || strings.Contains(string(j.Output), "ana@example.com") {
+	if code != 200 || j.Status != "done" || !strings.Contains(string(j.Output), "call") || strings.Contains(string(j.Output), "ana@acme-mail.co") {
 		t.Errorf("owner's job: %d %+v %s", code, j, j.Output)
 	}
 	if code, _ := owner("GET", "/api/capabilities/jobs/999", tok); code != 404 {

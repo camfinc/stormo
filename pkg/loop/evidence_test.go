@@ -132,7 +132,7 @@ func TestDreamReportsLearningExportsItCannotTake(t *testing.T) {
 	}
 	proposals, _ := json.Marshal(map[string]any{"version": 1, "proposals": []any{
 		map[string]any{"id": "a", "text": "Check the quote currency before presenting a total.", "eventRefs": []string{}, "audience": "agent", "kind": "procedure"},
-		map[string]any{"id": "b", "text": "Send the quote to client@example.com first.", "eventRefs": []string{}, "audience": "agent", "kind": "procedure"},
+		map[string]any{"id": "b", "text": "Send the quote to client@acme-mail.co first.", "eventRefs": []string{}, "audience": "agent", "kind": "procedure"},
 		map[string]any{"id": "c", "text": "A private note.", "eventRefs": []string{}, "audience": "dm:someone", "kind": "procedure"},
 	}})
 	event := learning.OutcomeEvent{EventID: shaText("new"), TaskRoot: shaText("task"), Origin: shaText("check"), SubjectKind: "skill", SubjectID: shaText("notes/check"), SubjectRevision: shaText("rev"), At: "2026-10-26T10:00:00Z", Audience: "agent", SourceType: "assertion", ExecutionStatus: "succeeded", TaskOutcome: "succeeded"}
@@ -202,7 +202,7 @@ func TestDreamLedgerKeepsFlagsAcrossHermesSightings(t *testing.T) {
 		}
 	}
 	putNap("nap-a", "Use the token [SECRET] for the CRM.")
-	putNap("nap-b", "Use the token sk_abcdefghijklmnop for the CRM.")
+	putNap("nap-b", "Use the token sk_abcdefgh1jklmnop for the CRM.")
 	if _, err := Dream(inst, "atlas", store); err != nil {
 		t.Fatal(err)
 	}

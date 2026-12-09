@@ -249,7 +249,7 @@ func TestNapRehydrateDream(t *testing.T) {
 	// 2. The agent works: it writes a skill of its own (with a script), loads it, runs the script
 	// from it, improves a repo skill, and keeps two memories. A generated skill is refused.
 	fare := "---\nname: fare-lookup\ndescription: Look up a fare by route before quoting.\n---\n# Fare lookup\n\nRun `bash ${SKILL_DIR}/scripts/fare.sh <ORIGIN-DEST>` and quote the result in EUR.\n"
-	const archived = "The Lisbon client's booking reference is ZX-4471; reach Marta at marta@example.com."
+	const archived = "The Lisbon client's booking reference is ZX-4471; reach Marta at marta@acme-mail.co."
 	model.script(
 		toolStep("c1", "skill_manage", map[string]any{"action": "create", "name": "fare-lookup", "category": "crm", "content": fare}),
 		toolStep("c2", "skill_manage", map[string]any{"action": "write_file", "name": "fare-lookup", "file_path": "scripts/fare.sh", "file_content": "echo \"fare $1: 420 EUR (from $SKILL_DIR)\"\n"}),

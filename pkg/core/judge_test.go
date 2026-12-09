@@ -40,7 +40,7 @@ func TestReviewerJudge(t *testing.T) {
 		t.Fatal(err)
 	}
 	var system, user string
-	answer := `{"verdict":"approve","reason":"mail dana@example.com about it"}`
+	answer := `{"verdict":"approve","reason":"mail dana@acme-mail.co about it"}`
 	rv := &Reviewer{Inst: inst, Scrub: Scrubber(learning.NewScrubber(inst)),
 		Complete: func(_ context.Context, model, s, u string) (string, error) {
 			if model != "gpt-test" {
@@ -59,7 +59,7 @@ func TestReviewerJudge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !v.Approve || v.Model != "gpt-test" || v.Rules == "" || strings.Contains(v.Reason, "dana@example.com") {
+	if !v.Approve || v.Model != "gpt-test" || v.Rules == "" || strings.Contains(v.Reason, "dana@acme-mail.co") {
 		t.Errorf("verdict %+v (the reason is scrubbed before it is kept)", v)
 	}
 	if !strings.Contains(system, "You never reject") || strings.Contains(system, "owner of this instance") {

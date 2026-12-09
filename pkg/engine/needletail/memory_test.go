@@ -87,14 +87,18 @@ func TestRecordsParity(t *testing.T) {
 	scrub := learning.NewScrubber(inst)
 	for _, s := range []string{
 		"  Deals close on Fridays.\n", "TWO\u00a0spaces\u2003and\ttabs\n\nhere", "\ufeffBOM", "Línea Ñandú", "",
-		"Call +1 415 555 0123", "mail ana@example.com", "card 4111 1111 1111 1111", "token sk_abcdefghijklmnop", "Bearer abcdefghijklmnopqrst",
+		"Call +1 415 555 0123", "mail ana@acme-mail.co", "card 4111 1111 1111 1111", "token sk_abcdefgh1jklmnop", "Bearer abcdefghijklmnopqrst",
 		"123456789:AAabcdefghijklmnopqrstuvwxyz0123456", "booking ZX-4471 on 2026-10-20", "no pii at all",
 		"bad \xff byte\u2001\u2001end ", "\u0085next line\u200bzero width", "ÀÉÎ STRASSE ǅ",
 		// Slack tokens as Slack spells them (fake, built from parts), and words that are not
 		"bot " + "xox" + "b-123456789012-1234567890123-FAKEfakeFAKEfake", "rotating " + "xox" + "e.xoxp-1-123456789012-FAKEfakeFAKE",
 		"app " + "xap" + "p-1-A0123456789-1234567890123-FAKEfake", "old " + "xox" + "p_FAKEfakeFAKE", "xoxo-from-the-team",
 		// the rules' order: a Slack token after Bearer, and one as an email's local part (secret, not email)
-		"Authorization: Bearer " + "xox" + "b-123456789012-1234567890123-FAKEfakeFAKEfake", "xox" + "b-123456789012-FAKEfake@example.com",
+		"Authorization: Bearer " + "xox" + "b-123456789012-1234567890123-FAKEfakeFAKEfake", "xox" + "b-123456789012-FAKEfake@acme-mail.co",
+		// lookalikes the checks let go (scrubcheck), and the next rule's view of what they let go
+		"due 1790000000000", "ratio 7272727272727273", "card 4111111111111112", "user 675791900 joined",
+		"job sk_daily_report_job", "group 120000000000000001@g.us", "mail staff@example.com", `"hi\n+1 415 555 0123"`,
+		"whatsapp 14155550123", "chat 14155550123@s.whatsapp.net", "post 7705854012591049998",
 	} {
 		if memory.Normalize(s) != learning.Normalize(s) {
 			t.Errorf("Normalize(%q): runtime %q, ledger %q", s, memory.Normalize(s), learning.Normalize(s))

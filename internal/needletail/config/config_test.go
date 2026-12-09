@@ -126,14 +126,14 @@ func TestScrubRulesFromTheInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, found := c.Scrubber().Scrub("Order AB12CD34 shipped; token acme_abcdefghijkl."); strings.Join(found, ",") != "order-id,secret" {
+	if _, found := c.Scrubber().Scrub("Order AB12CD34 shipped; token acme_abcdefgh1jkl."); strings.Join(found, ",") != "order-id,secret" {
 		t.Errorf("instance rules: found %v", found)
 	}
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, File), []byte("version: 1\nmodel: {primary: {base_url: http://x, model: m}}\n"), 0o644)
 	if c, err := Load(dir, env(nil)); err != nil || c.Scrub != nil {
 		t.Fatalf("no scrub: %v %+v", err, c)
-	} else if _, found := c.Scrubber().Scrub("Order AB12CD34 to dana@example.com"); strings.Join(found, ",") != "email" {
+	} else if _, found := c.Scrubber().Scrub("Order AB12CD34 to dana@acme-mail.co"); strings.Join(found, ",") != "email" {
 		t.Errorf("engine rules alone: found %v", found)
 	}
 	_ = os.WriteFile(filepath.Join(dir, File), []byte("version: 1\nmodel: {primary: {base_url: http://x, model: m}}\nscrub: {rules: [{kind: x, pattern: '(['}]}\n"), 0o644)

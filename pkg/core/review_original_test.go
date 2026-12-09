@@ -45,9 +45,9 @@ func flaggedSkill(t *testing.T, inst *instance.Instance, agent, skill, napID, or
 func TestReviewAcceptsFlaggedSkillOriginal(t *testing.T) {
 	_, inst := fixture(t)
 	root := inst.Root
-	original := "---\nname: quote-mail\n---\nSend quotes to quotes@example.com before noon.\n"
+	original := "---\nname: quote-mail\n---\nSend quotes to quotes@acme-mail.co before noon.\n"
 	hash := flaggedSkill(t, inst, "atlas", "quote-mail", "20261006T100000000Z-a", original)
-	flaggedSkill(t, inst, "atlas", "token-note", "20261006T100000000Z-b", "Call the CRM with ghp_testFAKEtoken0000, or mail ops@example.com.\n")
+	flaggedSkill(t, inst, "atlas", "token-note", "20261006T100000000Z-b", "Call the CRM with ghp_testFAKEtoken0000, or mail ops@acme-mail.co.\n")
 	c, err := StartCore(CoreOptions{Inst: inst, Port: 0, NoFleet: true, DB: testDB(t), Keys: testKeys(t), OwnerToken: "owner-token-0123456789", NoMirror: true,
 		Roster: func() []BusAgent { return []BusAgent{{ID: "atlas", Unit: "sales"}} }})
 	if err != nil {
@@ -95,7 +95,7 @@ func TestReviewAcceptsFlaggedSkillOriginal(t *testing.T) {
 		skills[m["skill"].(string)] = m
 	}
 	mail, note := skills["quote-mail"], skills["token-note"]
-	if mail == nil || mail["originalAccept"] != true || strings.Contains(fmt.Sprint(v), "quotes@example.com") {
+	if mail == nil || mail["originalAccept"] != true || strings.Contains(fmt.Sprint(v), "quotes@acme-mail.co") {
 		t.Fatalf("quote-mail %v (the review must not carry the original)", mail)
 	}
 	if note == nil || note["originalAccept"] != false || !strings.Contains(fmt.Sprint(note["originalRefused"]), "secret") {
@@ -117,7 +117,7 @@ func TestReviewAcceptsFlaggedSkillOriginal(t *testing.T) {
 		}
 	}
 	reader, _, _ := c.DB.AddToken("reader", ScopeRead, 0)
-	if code, out := do("GET", "/api/review/original?agent=atlas&skill=quote-mail", reader, nil); code != 403 || strings.Contains(fmt.Sprint(out), "quotes@example.com") {
+	if code, out := do("GET", "/api/review/original?agent=atlas&skill=quote-mail", reader, nil); code != 403 || strings.Contains(fmt.Sprint(out), "quotes@acme-mail.co") {
 		t.Errorf("original for a read token: %d %v", code, out)
 	}
 	operator, _, _ := c.DB.AddToken("operator", ScopeOperate, 0)
@@ -131,10 +131,10 @@ func TestReviewAcceptsFlaggedSkillOriginal(t *testing.T) {
 		t.Errorf("a secret's original: %d %v", code, out)
 	}
 	code, out := do("GET", "/api/review/original?agent=atlas&skill=quote-mail", owner, nil)
-	if code != 200 || out["napHash"] != hash || !strings.Contains(fmt.Sprint(out["files"]), "quotes@example.com") {
+	if code != 200 || out["napHash"] != hash || !strings.Contains(fmt.Sprint(out["files"]), "quotes@acme-mail.co") {
 		t.Fatalf("original %d %v", code, out)
 	}
-	if h := fmt.Sprint(out["hidden"]); h != "[map[kind:email text:quotes@example.com]]" {
+	if h := fmt.Sprint(out["hidden"]); h != "[map[kind:email text:quotes@acme-mail.co]]" {
 		t.Errorf("hidden %s", h)
 	}
 

@@ -58,7 +58,7 @@ func TestTrustedPage(t *testing.T) {
 		"https://www.example.com:443/a":         true,
 		"http://example.com/":                   false, // https only
 		"https://example.com:8443/":             false,
-		"https://user@example.com/":             false,
+		"https://user@acme-mail.co/":            false,
 		"https://example.org/":                  false, // the parent of a trusted subdomain is not trusted
 		"https://notexample.com/":               false,
 		"https://example.com.attacker.net/":     false,

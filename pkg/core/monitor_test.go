@@ -147,12 +147,12 @@ func TestSpansGroupEventsIntoStretchesOfWork(t *testing.T) {
 }
 
 func TestIngestLiveStateAndTimeline(t *testing.T) {
-	m := NewMonitor(testDB(t), testKeys(t), func(s string) string { return strings.ReplaceAll(s, "ana@example.com", "[email]") })
+	m := NewMonitor(testDB(t), testKeys(t), func(s string) string { return strings.ReplaceAll(s, "ana@acme-mail.co", "[email]") })
 	now := time.Now()
 	var done []ToolEvent
 	m.OnToolDone(func(e ToolEvent) { done = append(done, e) })
 
-	start := hook("pre_tool_call", "write_file", map[string]any{"path": "/shared/group/notes/ana@example.com.md", "content": "secret body"}, map[string]any{"tool_call_id": "c1"}, now)
+	start := hook("pre_tool_call", "write_file", map[string]any{"path": "/shared/group/notes/ana@acme-mail.co.md", "content": "secret body"}, map[string]any{"tool_call_id": "c1"}, now)
 	if code := post(t, m, start, sign(atlasKey, start)); code != 204 {
 		t.Fatalf("pre_tool_call: %d", code)
 	}
@@ -167,14 +167,14 @@ func TestIngestLiveStateAndTimeline(t *testing.T) {
 	if code := post(t, m, start, sign(atlasKey, start)); code != 204 {
 		t.Fatalf("duplicate: %d", code)
 	}
-	end := hook("post_tool_call", "write_file", map[string]any{"path": "/shared/group/notes/ana@example.com.md"}, map[string]any{"tool_call_id": "c1", "status": "ok", "duration_ms": 1200.0, "result": "big"}, now.Add(time.Second))
+	end := hook("post_tool_call", "write_file", map[string]any{"path": "/shared/group/notes/ana@acme-mail.co.md"}, map[string]any{"tool_call_id": "c1", "status": "ok", "duration_ms": 1200.0, "result": "big"}, now.Add(time.Second))
 	if code := post(t, m, end, sign(atlasKey, end)); code != 204 {
 		t.Fatalf("post_tool_call: %d", code)
 	}
 	if l := m.Live("atlas"); l.Tool != "" || l.Running != 0 || l.LastTool != "write_file" {
 		t.Fatalf("after post: %+v", l)
 	}
-	if len(done) != 1 || done[0].Agent != "atlas" || done[0].Path != "/shared/group/notes/ana@example.com.md" {
+	if len(done) != 1 || done[0].Agent != "atlas" || done[0].Path != "/shared/group/notes/ana@acme-mail.co.md" {
 		t.Fatalf("tool done %+v", done)
 	}
 

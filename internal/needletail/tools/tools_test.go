@@ -296,7 +296,7 @@ func TestMemoryToolsScoped(t *testing.T) {
 	}
 	for _, args := range []map[string]any{
 		{"action": "save", "text": "A note for Ana.", "scope": "dm:UANA"},
-		{"action": "save", "text": "Bob's email is bob@example.com.", "scope": "agent"},
+		{"action": "save", "text": "Bob's email is bob@acme-mail.co.", "scope": "agent"},
 		{"action": "delete", "id": id},
 		{"action": "pin", "id": id},
 	} {

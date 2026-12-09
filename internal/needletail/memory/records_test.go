@@ -562,7 +562,7 @@ func TestTokens(t *testing.T) {
 	if cut("😀😀😀", 4) != "😀…" || cut("abc", 3) != "abc" {
 		t.Errorf("cut = %q", cut("😀😀😀", 4))
 	}
-	if got := PII("Call +1 415 555 0123 or mail ana@example.com, card 4111 1111 1111 1111"); !slices.Equal(got, []string{"card", "email", "phone"}) {
+	if got := PII("Call +1 415 555 0123 or mail ana@acme-mail.co, card 4111 1111 1111 1111"); !slices.Equal(got, []string{"card", "email", "phone"}) {
 		t.Errorf("pii = %v", got)
 	}
 }

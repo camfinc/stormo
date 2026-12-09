@@ -54,8 +54,8 @@ func TestReflectionExportBoundary(t *testing.T) {
 		proposal(procedure, "dm:private", "procedure"),
 		proposal(procedure, "agent", "user"),
 		proposal(strings.Repeat("a", 2001), "agent", "procedure"),
-		proposal("Send the quote to client@example.com", "agent", "procedure"),
-		proposal("Token sk_abcdefghijklmnop", "agent", "procedure"),
+		proposal("Send the quote to client@acme-mail.co", "agent", "procedure"),
+		proposal("Token sk_abcdefgh1jklmnop", "agent", "procedure"),
 		proposal(procedure, "agent", "procedure"),
 	), scrub)
 	if len(notices) != 5 {
@@ -72,7 +72,7 @@ func TestReflectionExportBoundary(t *testing.T) {
 		if text == procedure {
 			continue
 		}
-		if len(pii) == 0 || strings.Contains(text, "client@example.com") || strings.Contains(text, "sk_abcdefghijklmnop") {
+		if len(pii) == 0 || strings.Contains(text, "client@acme-mail.co") || strings.Contains(text, "sk_abcdefgh1jklmnop") {
 			t.Errorf("flagged proposal kept as %q %v", text, pii)
 		}
 	}
@@ -89,7 +89,7 @@ func TestReflectionDedupKeepsFlags(t *testing.T) {
 	scrub := learning.NewScrubber(&instance.Instance{})
 	body, _ := json.Marshal(map[string]any{"version": 1, "proposals": []any{
 		map[string]any{"id": "a", "text": "Put the token [SECRET] in the header.", "eventRefs": []string{}, "audience": "agent", "kind": "procedure"},
-		map[string]any{"id": "b", "text": "Put the token sk_abcdefghijklmnop in the header.", "eventRefs": []string{}, "audience": "agent", "kind": "procedure"},
+		map[string]any{"id": "b", "text": "Put the token sk_abcdefgh1jklmnop in the header.", "eventRefs": []string{}, "audience": "agent", "kind": "procedure"},
 	}})
 	got, _ := reflectionTexts(string(body), scrub)
 	if len(got) != 1 || !slices.Contains(got[0].PII, "secret") {

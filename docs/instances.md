@@ -148,6 +148,21 @@ the agents' own SOULs and skills refer to. Write them out explicitly once an ins
 anything, and keep a test that asserts them. Renaming one
 is a migration, not an edit. `name`, `org`, `author` and `office` are cosmetic and safe to change.
 
+**Scrub.** Everything that crosses from an agent's runtime into git (lessons, skills, schedules,
+settings) is scrubbed (`pkg/learning`). The engine's generic rules find secrets (`<prefix>_…`
+tokens, bot tokens, `Bearer …`, Slack tokens), emails, cards and phones. A match must also look like
+what its rule is after (`pkg/learning/scrubcheck`), so lookalikes stay as they are: a prefixed token
+needs a generated-looking tail (digits and letters, or both cases), so `acme_daily_report` is a name;
+addresses on reserved domains (`example.com`, `.test`, …) and chat group ids (`…@g.us`) are not a
+person's; a card is 14 to 19 digits passing Luhn (a 13-digit run is an epoch in milliseconds); a
+phone has a `+` or separators, or is a bare run of 11 or 12 digits, and is never the tail of a
+longer digit run. Bare national numbers shorter than that (8-digit mobiles, 10 digits without the
+country code) are the instance's to add, as a `scrub.rules` entry of kind `phone` shaped like its
+own countries' numbers. An instance rule's `require` patterns must each match the hit: use them to
+keep a broad pattern off lookalikes (a letter past `F` keeps 6-character codes off hex colours).
+Changing a rule changes what a text scrubs to, so a lesson that was flagged and is no longer comes
+back once as a new lesson (its ledger id is its scrubbed text's).
+
 ## How the engine finds the instance
 
 First match wins:
