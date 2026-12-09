@@ -80,6 +80,35 @@ import simd
     struct Clip { var names: [String]; var frames: [[float4x4]]; var interval: Double }
     struct Light { var position: SIMD4<Float>; var color: SIMD4<Float> }
 
+    /// A room's ceiling lights (night only): an office is lit while someone of its unit is in,
+    /// the lobby and halls while anyone on the floor is, the server room always.
+    struct Room {
+        enum Kind: Equatable { case office(String), common, server }
+        var min: SIMD3<Float>
+        var max: SIMD3<Float>
+        var kind: Kind
+        var floor: Int
+    }
+    /// Matches the shader's RoomLight.
+    struct RoomLight { var min: SIMD4<Float>; var max: SIMD4<Float>; var color: SIMD4<Float> }
+    var rooms: [Room] = [] { didSet { levels = rooms.map { _ in 0 } } }
+    private var levels: [Float] = []
+
+    /// Sets each room's light from who is in (unit ids present per floor). True when it changed.
+    func light(present: [Int: Set<String>]) -> Bool {
+        guard !day else { return false }
+        let next: [Float] = rooms.map { r in
+            switch r.kind {
+            case .office(let unit): present[r.floor]?.contains(unit) == true ? 1 : 0
+            case .common: present[r.floor]?.isEmpty == false ? 0.85 : 0
+            case .server: 0.6
+            }
+        }
+        guard next != levels else { return false }
+        levels = next
+        return true
+    }
+
     /// Matches the shader's Vertex (six float4).
     struct Vertex {
         var position: SIMD4<Float>   // w: 1 when unlit
@@ -428,7 +457,13 @@ import simd
         var frame = Frame(viewProj: proj * view, lightViewProj: lightViewProj,
                           sunDirection: SIMD4(sun.direction, 0), sunColor: SIMD4(sun.color, 0),
                           skyTop: SIMD4(skyTop * ambient, 0), skyGround: SIMD4(skyGround * ambient, 0),
-                          counts: [Int32(min(lights.count, 32)), 0, 0, 0])
+                          counts: [Int32(min(lights.count, 32)), Int32(min(rooms.count, 64)), 0, 0])
+        var roomData: [RoomLight] = rooms.indices.prefix(64).map { i in
+            let r = rooms[i], level = levels.indices.contains(i) ? levels[i] : 0
+            let color: SIMD3<Float> = r.kind == .server ? [0.55, 0.7, 0.9] : [1.0, 0.93, 0.82]
+            return RoomLight(min: SIMD4(r.min, level), max: SIMD4(r.max, 0), color: SIMD4(color * level, 0))
+        }
+        if roomData.isEmpty { roomData = [RoomLight(min: .zero, max: .zero, color: .zero)] }
         var lightData = lights.prefix(32).map { $0 }
         if lightData.isEmpty { lightData = [Light(position: .zero, color: .zero)] }
 
@@ -502,6 +537,7 @@ import simd
         enc.setVertexBytes(&frame, length: MemoryLayout<Frame>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<Frame>.stride, index: 1)
         enc.setFragmentBytes(lightData, length: lightData.count * MemoryLayout<Light>.stride, index: 4)
+        enc.setFragmentBytes(roomData, length: roomData.count * MemoryLayout<RoomLight>.stride, index: 5)
         enc.setFragmentTexture(shadowMap, index: 1)
         enc.setFragmentSamplerState(sampler, index: 0)
         for transparent in [false, true] {

@@ -12,6 +12,7 @@ enum Studio3DMetalShaders {
     };
     struct Object { float4x4 model; float4x4 normal; int4 flags; };
     struct Light { float4 position; float4 color; };
+    struct RoomLight { float4 lo; float4 hi; float4 color; };
 
     struct Out {
         float4 position [[position]];
@@ -67,6 +68,7 @@ enum Studio3DMetalShaders {
     fragment float4 fmain(Out in [[stage_in]],
                           constant Frame& f [[buffer(1)]],
                           constant Light* lights [[buffer(4)]],
+                          constant RoomLight* rooms [[buffer(5)]],
                           texture2d<float> tex [[texture(0)]],
                           depth2d<float> shadow [[texture(1)]],
                           sampler s [[sampler(0)]]) {
@@ -95,6 +97,19 @@ enum Studio3DMetalShaders {
             float dist = length(d);
             float a = saturate(1.0 - dist / max(lights[i].position.w, 0.01));
             c += base.rgb * lights[i].color.rgb * a * a * max(dot(n, d / max(dist, 1e-4)), 0.0);
+        }
+        // Ceiling lights: an even, warm wash over a lit room, softer at its walls; floors and desk
+        // tops (facing up) get the most, walls a little less.
+        for (int i = 0; i < f.counts.y; i++) {
+            float3 lo = rooms[i].lo.xyz, hi = rooms[i].hi.xyz;
+            if (rooms[i].lo.w <= 0.0) { continue; }
+            float3 p = in.world;
+            if (p.y < lo.y || p.y > hi.y) { continue; }
+            float2 d2 = min(p.xz - lo.xz, hi.xz - p.xz) + 0.12;
+            float d = min(d2.x, d2.y);
+            if (d < 0.0) { continue; }
+            float edge = 0.75 + 0.25 * smoothstep(0.0, 0.8, d);
+            c += base.rgb * rooms[i].color.rgb * edge * (0.55 + 0.45 * max(n.y, 0.0));
         }
         return float4(c, base.a);
     }

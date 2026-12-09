@@ -20,6 +20,7 @@ extension Studio3DRenderView {
         let stage = Entity()
         var plans: [FloorPlan] = []
         var agentFloor: [String: Int] = [:]
+        var rooms: [Studio3DMetal.Room] = []
         var live: Studio3DLive!
         for (i, ids) in floors.enumerated() {
             let units = fleet.units.filter { ids.contains($0.id) }
@@ -36,6 +37,7 @@ extension Studio3DRenderView {
             storey.name = "floor:\(i)"
             storey.position = [0, Float(i) * Self.storey, 0]
             stage.addChild(storey)
+            rooms += Self.rooms(of: plan, floor: i)
             await buildStorey(plan, index: i, fleet: fleet, look: look, day: day, into: storey, cache: &cache, plates: &plates, live: live)
         }
         let plan = plans[0]
@@ -73,7 +75,10 @@ extension Studio3DRenderView {
         } }
         sky(day: day)
         root.addChild(stage)
-        if Studio3DSpike.metal { startMetal(day: day) }
+        if Studio3DSpike.metal {
+            startMetal(day: day)
+            engine?.rooms = rooms
+        }
         for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }
         _ = distance
         builtDay = day
@@ -85,6 +90,27 @@ extension Studio3DRenderView {
         }
         applyFloors(reframe: false)
         print("3d-building: \(plans.count) floors, \(plans.map(\.offices.count).reduce(0, +)) offices, \(fleet.agents.count) people, built in \(String(format: "%.2f", Date().timeIntervalSince(started))) s, hour \(hour)")
+    }
+
+    /// A storey's rooms for the ceiling lights: offices (lit for their unit), the lobby and the
+    /// halls (lit while anyone on the floor is in), the server room (always).
+    static func rooms(of plan: FloorPlan, floor: Int) -> [Studio3DMetal.Room] {
+        let y = Float(floor) * storey
+        func box(_ r: CGRect) -> (SIMD3<Float>, SIMD3<Float>) {
+            ([Float(r.minX) * k, y - 0.05, Float(r.minY) * k], [Float(r.maxX) * k, y + 1.75, Float(r.maxY) * k])
+        }
+        var out: [Studio3DMetal.Room] = []
+        for o in plan.offices {
+            let (lo, hi) = box(o.rect)
+            out.append(.init(min: lo, max: hi, kind: .office(o.unit.id), floor: floor))
+        }
+        for r in [plan.lobby] + Array(plan.halls.values) {
+            let (lo, hi) = box(r)
+            out.append(.init(min: lo, max: hi, kind: .common, floor: floor))
+        }
+        let (lo, hi) = box(plan.server)
+        out.append(.init(min: lo, max: hi, kind: .server, floor: floor))
+        return out
     }
 
     /// One storey from its plan, into `stage` (the storey's own entity, at its height).
@@ -330,14 +356,6 @@ extension Studio3DRenderView {
             _ = await place("computerKeyboard", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY + 6), y: deskTop))
             _ = await place("lampRoundTable", cache: &cache, in: stage, at: world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: deskTop))
             if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(ws.seat), turn: .pi) { tint(chair, "#3a3d40") }
-            if !day {
-                let lamp = PointLight()
-                lamp.light.color = NSColor(calibratedRed: 1, green: 0.78, blue: 0.5, alpha: 1)
-                lamp.light.intensity = 7000
-                lamp.light.attenuationRadius = 2
-                lamp.position = world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: 1.1)
-                stage.addChild(lamp)
-            }
             guard Studio3DSpike.env["STORMO_3D_NOPEOPLE"] == nil else { continue }
             guard let a = agent, let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
             e.position = world(ws.seat, y: 0.1)

@@ -308,6 +308,14 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         }
         onFrame?(now - lastTick)
         lastTick = now
+        if let live, let fleet = latestFleet {
+            // Who is in, per floor (as the timeline shows them): the rooms' lights follow.
+            var present: [Int: Set<String>] = [:]
+            for a in fleet.agents where live.people[a.id]?.entity.isEnabled == true {
+                present[agentFloor[a.id] ?? 0, default: []].insert(a.unit)
+            }
+            if engine.light(present: present) { needsFrame = true }
+        }
         if engine.changed(clipState: live?.clipState ?? [:], now: now) || needsFrame {
             needsFrame = false
             metal.draw()
