@@ -1011,6 +1011,15 @@ func check(inst *instance.Instance, ids []string) ([]checked, error) {
 			return nil, fmt.Errorf("stormo.yaml capabilities.%s: %s", c.Name, c.Unavailable)
 		}
 	}
+	for unit, look := range inst.OfficeUnits {
+		if look.Head == "" {
+			continue
+		}
+		a, err := manifest.Load(inst.Root, look.Head, inst.Names.Secret)
+		if err != nil || a.Unit != unit {
+			return nil, fmt.Errorf("stormo.yaml office.units.%s.head: %q is not an agent of %s", unit, look.Head, unit)
+		}
+	}
 	rows := []checked{}
 	for _, id := range ids {
 		a, err := manifest.Load(inst.Root, id, inst.Names.Secret)

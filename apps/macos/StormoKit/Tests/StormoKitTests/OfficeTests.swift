@@ -169,6 +169,33 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         }
     }
 
+    @Test func aUnitHeadGetsAnOfficeOfTheirOwn() throws {
+        let (fleet, base) = try demo()
+        var inst = try #require(base.instance)
+        let lead = try #require(fleet.agents.first { $0.unit == "sales" })
+        inst.units["sales"]?.head = lead.id
+        let look = OfficeLook(instance: inst)
+        let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: ["Lisbon"])
+        // the head's office is the room after the unit's: across the hall, on its row, in its look,
+        // holding only the head
+        #expect(plan.offices.map(\.unit.id) == ["product", "sales", "support", "research", "sales~head"])
+        let room = try #require(plan.office("sales~head"))
+        let unitRoom = try #require(plan.office("sales"))
+        #expect(room.side != unitRoom.side && room.row == unitRoom.row)
+        #expect(room.unit.name == "Head of Sales" && room.hue == look.hue(unit: "sales") && room.floor == look.floor(unit: "sales"))
+        let ws = try #require(plan.workstation(of: lead.id))
+        #expect(ws.office == "sales~head" && room.rect.contains(ws.rect))
+        #expect(plan.workstations.filter { $0.office == "sales~head" }.count == 1)
+        #expect(!plan.workstations.contains { $0.office == "sales" && $0.agent == lead.id })
+        let coffee = try #require(plan.spot("coffee", for: lead.id))
+        let route = try #require(plan.path(for: lead.id, to: coffee))
+        #expect(route.first == ws.seat)
+        // a head who is not in the unit is ignored
+        inst.units["sales"]?.head = "nobody"
+        let plain = FloorPlan(units: fleet.units, agents: fleet.agents, look: OfficeLook(instance: inst))
+        #expect(plain.office("sales~head") == nil)
+    }
+
     @Test func everyDeskIsInItsOfficeAndRoutesConnect() throws {
         let (fleet, look) = try demo()
         let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: ["Lisbon", "New York"])

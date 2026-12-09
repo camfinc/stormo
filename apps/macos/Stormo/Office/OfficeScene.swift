@@ -444,7 +444,8 @@ final class OfficeScene: SKScene {
     /// The people of a room (`group`: whoever sits in the lobby).
     private func members(of unit: String) -> [FleetAgent] {
         guard let fleet, let plan else { return [] }
-        if unit != "group" { return fleet.agents.filter { $0.unit == unit } }
+        // by the plan's rooms: a unit head's desk is in their own office, not the unit's
+        if unit != "group" { return fleet.agents.filter { plan.workstation(of: $0.id)?.office == unit } }
         return fleet.agents.filter { plan.workstation(of: $0.id)?.office == nil }
     }
 
@@ -639,7 +640,7 @@ final class OfficeScene: SKScene {
         for room in roomTiles {
             room.scrim.isHidden = detail != .far
             room.tile.isHidden = detail != .far
-            let unit = fleet.units.first { $0.id == room.unit }
+            let unit = fleet.units.first { $0.id == room.unit } ?? plan.offices.first { $0.id == room.unit }?.unit
             let name = look.shortName(unit?.name ?? room.unit)
             let summary = RoomSummary(members(of: room.unit))
             room.tile.accessibilityLabel = "\(name): \(summary.words)"

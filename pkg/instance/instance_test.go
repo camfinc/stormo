@@ -153,6 +153,16 @@ func TestCoreLLMConcurrency(t *testing.T) {
 	}
 }
 
+func TestOfficeUnitHead(t *testing.T) {
+	inst, err := load(t, "office:\n  units:\n    sales: {hue: \"#2dd4bf\", head: ana}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.OfficeUnits["sales"].Head != "ana" {
+		t.Errorf("head %+v", inst.OfficeUnits["sales"])
+	}
+}
+
 func TestOfficeFloors(t *testing.T) {
 	inst, err := load(t, "")
 	if err != nil {

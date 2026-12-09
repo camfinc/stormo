@@ -68,6 +68,9 @@ type OfficeUnit struct {
 	Wall  string `json:"wall,omitempty" yaml:"wall"`   // map | board | moodboard | shelves
 	Floor string `json:"floor,omitempty" yaml:"floor"` // wood | carpet | concrete | library
 	Desk  *Desk  `json:"desk,omitempty" yaml:"desk"`
+	// Head is the agent who leads the unit: they work in an office of their own beside the unit's,
+	// on its floor ("Head of <unit>"). An agent of that unit (stormo check).
+	Head string `json:"head,omitempty" yaml:"head"`
 }
 
 // ScrubRule is an instance PII rule: every match of Pattern (RE2) for which each Require pattern

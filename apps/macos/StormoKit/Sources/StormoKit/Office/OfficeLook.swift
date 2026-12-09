@@ -125,20 +125,37 @@ public struct OfficeLook: Sendable {
         return h
     }
 
-    private func unitLook(_ unit: String) -> InstanceLook.Unit? { instance?.units[unit] }
+    /// A unit head's office is `<unit>` + this: a room of the plan, not a unit of the fleet.
+    public static let headSuffix = "~head"
+
+    /// The unit a room belongs to: itself, or the unit whose head's office it is.
+    public static func baseUnit(_ room: String) -> String {
+        room.hasSuffix(headSuffix) ? String(room.dropLast(headSuffix.count)) : room
+    }
+
+    /// The agent who leads `unit` (stormo.yaml office.units.<unit>.head), if any.
+    public func head(of unit: String) -> String? {
+        guard let h = instance?.units[unit]?.head, !h.isEmpty else { return nil }
+        return h
+    }
+
+    private func unitLook(_ unit: String) -> InstanceLook.Unit? { instance?.units[Self.baseUnit(unit)] }
 
     public func hue(unit: String) -> String {
+        let unit = Self.baseUnit(unit)
         if let h = unitLook(unit)?.hue { return h }
         if unit == "group" { return OfficePalette.groupHue }
         return OfficePalette.unitHues[Int(Self.hash(unit) % UInt32(OfficePalette.unitHues.count))]
     }
 
     public func wall(unit: String) -> String {
+        let unit = Self.baseUnit(unit)
         if let w = unitLook(unit)?.wall, Self.wallArt.contains(w) { return w }
         return Self.wallArt[Int(Self.hash(unit) % UInt32(Self.wallArt.count))]
     }
 
     public func floor(unit: String) -> String {
+        let unit = Self.baseUnit(unit)
         if let f = unitLook(unit)?.floor, Self.floors.contains(f) { return f }
         return Self.floors[Int(Self.hash(unit) % UInt32(Self.floors.count))]
     }

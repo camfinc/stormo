@@ -71,9 +71,13 @@ function hash(s) {
   return h >>> 0;
 }
 
-const hueOf = (unit) => UNITS[unit]?.hue ?? (unit === "group" ? GROUP_HUE : PALETTE[hash(unit) % PALETTE.length]);
-const wallOf = (unit) => (WALL_ART.includes(UNITS[unit]?.wall) ? UNITS[unit].wall : WALL_ART[hash(unit) % WALL_ART.length]);
-const floorOf = (unit) => (FLOORS.includes(UNITS[unit]?.floor) ? UNITS[unit].floor : FLOORS[hash(unit) % FLOORS.length]);
+// A unit's head (office.units.<unit>.head) works in an office of their own: the room `<unit>~head`,
+// in the unit's look.
+const HEAD = "~head";
+const baseUnit = (room) => (room.endsWith(HEAD) ? room.slice(0, -HEAD.length) : room);
+const hueOf = (room) => { const unit = baseUnit(room); return UNITS[unit]?.hue ?? (unit === "group" ? GROUP_HUE : PALETTE[hash(unit) % PALETTE.length]); };
+const wallOf = (room) => { const unit = baseUnit(room); return WALL_ART.includes(UNITS[unit]?.wall) ? UNITS[unit].wall : WALL_ART[hash(unit) % WALL_ART.length]; };
+const floorOf = (room) => { const unit = baseUnit(room); return FLOORS.includes(UNITS[unit]?.floor) ? UNITS[unit].floor : FLOORS[hash(unit) % FLOORS.length]; };
 
 function ago(iso) {
   if (!iso) return "never";
@@ -170,9 +174,9 @@ function workstation(a, unit) {
 
 const windows = (sides) => sides.map((s) => `<span class="win ${s}" aria-hidden="true"></span>`).join("");
 
-function officeHTML(u, agents, side, row, span, rows) {
+function officeHTML(u, agents, side, row, span, rows, minDesks = MIN_DESKS) {
   const desks = agents.map((a) => workstation(a, u.id));
-  const total = Math.max(MIN_DESKS, agents.length + (agents.length % 2));
+  const total = Math.max(minDesks, agents.length + (minDesks > 1 ? agents.length % 2 : 0));
   for (let i = agents.length; i < total; i++) desks.push(workstation(null, u.id));
   const outer = [side, ...(row === 1 ? ["top"] : []), ...(row + span - 1 === rows ? ["bottom"] : [])];
   return `<section class="room ${side}" data-unit="${esc(u.id)}" data-floor="${floorOf(u.id)}" style="--hue:${hueOf(u.id)};grid-row:${row} / span ${span}">
@@ -228,7 +232,17 @@ function lobbyHTML(commonsAgents) {
 
 function build() {
   const group = snap.units.find((u) => u.id === "group") ?? { id: "group", name: "Commons", description: "" };
-  const rooms = snap.units.filter((u) => u.id !== "group");
+  // Each unit's office, and its head's own office right after it (head: the agent's room).
+  const rooms = [];
+  const roomOf = new Map(snap.agents.map((a) => [a.id, a.unit]));
+  for (const u of snap.units.filter((u) => u.id !== "group")) {
+    rooms.push(u);
+    const head = UNITS[u.id]?.head;
+    if (head && snap.agents.some((a) => a.id === head && a.unit === u.id)) {
+      rooms.push({ id: u.id + HEAD, name: `Head of ${shortName(u.name)}`, description: snap.agents.find((a) => a.id === head).name, head: true });
+      roomOf.set(head, u.id + HEAD);
+    }
+  }
   const roomIds = new Set(rooms.map((u) => u.id));
   const left = rooms.filter((_, i) => i % 2 === 0);
   const right = rooms.filter((_, i) => i % 2 === 1);
@@ -236,7 +250,7 @@ function build() {
   const html = [];
   for (const [side, list] of [["left", left], ["right", right]]) {
     // The last office on a side runs to the bottom when that side has fewer offices.
-    list.forEach((u, i) => html.push(officeHTML(u, snap.agents.filter((a) => a.unit === u.id), side, i + 1, i === list.length - 1 ? rows - i : 1, rows)));
+    list.forEach((u, i) => html.push(officeHTML(u, snap.agents.filter((a) => roomOf.get(a.id) === u.id), side, i + 1, i === list.length - 1 ? rows - i : 1, rows, u.head ? 1 : MIN_DESKS)));
   }
   html.push(`<div class="hall left" aria-hidden="true"><span class="runner"></span><span class="exit"></span></div>`);
   html.push(`<div class="hall right" aria-hidden="true"><span class="runner"></span><span class="exit"></span></div>`);

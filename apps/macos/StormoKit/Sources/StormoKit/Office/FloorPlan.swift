@@ -149,7 +149,19 @@ public struct FloorPlan: Sendable {
 
     private mutating func layout(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks cities: [String], aspect: CGFloat?,
                                  shapes: ClosedRange<CGFloat>, racksAtBackWall: Bool) {
-        let rooms = units.filter { $0.id != "group" }
+        // A unit's head (office.units.<unit>.head) works in an office of their own, the room after
+        // the unit's: a unit of its own here (`<unit>~head`, "Head of <unit>"), holding their desk.
+        var agents = agents
+        var withHeads: [FleetUnit] = []
+        for u in units {
+            withHeads.append(u)
+            guard u.id != "group", let head = look.head(of: u.id),
+                  let i = agents.firstIndex(where: { $0.id == head && $0.unit == u.id }) else { continue }
+            let room = u.id + OfficeLook.headSuffix
+            withHeads.append(FleetUnit(id: room, name: "Head of \(look.shortName(u.name))"))
+            agents[i].unit = room
+        }
+        let rooms = withHeads.filter { $0.id != "group" }
         let roomIDs = Set(rooms.map(\.id))
         let left = rooms.enumerated().filter { $0.offset % 2 == 0 }.map(\.element)
         let right = rooms.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)

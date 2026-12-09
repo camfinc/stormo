@@ -48,6 +48,8 @@ public struct InstanceLook: Codable, Sendable, Equatable {
         public var wall: String?
         public var floor: String?
         public var desk: Desk?
+        /// The agent who leads the unit: an office of their own beside the unit's ("Head of …").
+        public var head: String? = nil
     }
     public var name: String
     public var org: String

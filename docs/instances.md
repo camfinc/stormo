@@ -71,6 +71,8 @@ office:
       hue: "#2dd4bf"
       wall: map                   # map | board | moodboard | shelves: the back wall, and the zone that goes with it
       floor: wood                 # wood | carpet | concrete | library
+      head: ana                   # the unit's lead (one of its agents): their own office, "Head of Sales",
+                                  # beside the unit's on its floor, in its look (stormo check: an agent of sales)
   floors:                         # storeys, ground floor first: the unit ids on each. Every floor has a
     - [sales, support]            # lobby and a server room; the ground floor's keep the clocks, the core's
     - [research]                  # rack and the robot. Without it: one floor with every unit; a unit on no
