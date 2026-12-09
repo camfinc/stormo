@@ -88,6 +88,26 @@ type clearResult struct {
 	Removed int      `json:"removed"` // sessions removed, compaction continuations included
 }
 
+// withChannels fills in where each conversation happens (engine.ChannelOf).
+func withChannels(list []engine.Conversation) {
+	for i := range list {
+		list[i].Channel = engine.ChannelOf(list[i].ID, list[i].Source)
+	}
+}
+
+// directIDs are the owner's own conversations of list, the ones `clear --all` clears: started
+// through the API by stormo or the app. The core's bus threads and WhatsApp chats are API sessions
+// too, but they belong to their channel, like a Slack thread's or a schedule's.
+func directIDs(list []engine.Conversation) []string {
+	ids := []string{}
+	for _, c := range list {
+		if engine.ChannelOf(c.ID, c.Source) == engine.ChannelDirect {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
+}
+
 // chatErr gives a conversation failure the code a caller acts on.
 func chatErr(err error) error {
 	switch {
@@ -193,17 +213,13 @@ func conversationsCmd(inst *instance.Instance, sub string, rest []string) error 
 		var ids []string
 		switch {
 		case *fAll && len(rest) == 0:
-			// Every conversation started through the API (stormo and the app); a Slack thread's or a
-			// schedule's session belongs to that channel and is cleared there.
+			// The owner's own conversations (directIDs); a Slack thread's, a schedule's, a WhatsApp
+			// chat's or a swarm thread's belongs to that channel and is cleared there.
 			list, err := conv.List(ctx, 200)
 			if err != nil {
 				return chatErr(err)
 			}
-			for _, c := range list {
-				if c.Source == "api_server" {
-					ids = append(ids, c.ID)
-				}
-			}
+			ids = directIDs(list)
 		case !*fAll && len(rest) == 1:
 			ids = rest
 		default:
@@ -250,6 +266,7 @@ func conversationsCmd(inst *instance.Instance, sub string, rest []string) error 
 		if err != nil {
 			return chatErr(err)
 		}
+		withChannels(list)
 		result(conversationsResult{id, list}, func(w io.Writer) {
 			for _, c := range list {
 				title := c.Title

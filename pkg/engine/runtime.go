@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -229,6 +230,39 @@ type Conversation struct {
 	Marked        bool   `json:"marked"`
 	MarkedOutside bool   `json:"markedOutside"`
 	Why           string `json:"why,omitempty"`
+	// Channel is where the conversation happens (ChannelOf); filled by stormo, not the engines.
+	Channel string `json:"channel,omitempty"`
+}
+
+// Where a conversation happens (Conversation.Channel). Only ChannelDirect is the owner's own:
+// started through the API by stormo or the app, the ones a person can talk in from there.
+const (
+	ChannelDirect   = "direct"
+	ChannelSwarm    = "swarm" // a thread between agents on the core's bus (pkg/core: swarm-bus-…)
+	ChannelWhatsApp = "whatsapp"
+	ChannelSlack    = "slack"
+	ChannelTelegram = "telegram"
+	ChannelSchedule = "schedule"
+	ChannelCLI      = "cli" // a oneshot
+)
+
+// ChannelOf is where conversation id of source happens. The API's sessions all have source
+// api_server, so the core's own (its bus threads, the WhatsApp connector's chats) are told apart by
+// the ids the core gives them; any other source is its own channel.
+func ChannelOf(id, source string) string {
+	switch source {
+	case "", "api_server":
+		switch {
+		case strings.HasPrefix(id, "swarm-bus-"):
+			return ChannelSwarm
+		case strings.HasPrefix(id, "whatsapp-"):
+			return ChannelWhatsApp
+		}
+		return ChannelDirect
+	case "cron":
+		return ChannelSchedule
+	}
+	return source
 }
 
 // Message kinds: what a client shows differently.
