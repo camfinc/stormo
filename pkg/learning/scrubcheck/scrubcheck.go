@@ -70,13 +70,22 @@ func CardNumber(text string, start, end int) bool {
 	return sum%10 == 0
 }
 
-// PhoneNumber: not the tail of a longer digit run (the phone pattern has no left edge, so it bites
-// into one: a hash, an id, a number another rule let go), and written as a phone is: with a "+" or
-// separators, or a bare run of 11 or 12 digits (a number with its country code). Shorter bare runs
-// are counts, ids and epochs; an instance that wants its own bare national numbers adds a rule.
+// PhoneNumber: not the tail of a longer run (the phone pattern has no left edge, so it bites into
+// one: a hash, an id, a timestamp's time after its "T", a number another rule let go), and written
+// as a phone is: with a "+" or separators, or a bare run of 11 or 12 digits (a number with its
+// country code). Shorter bare runs are counts, ids and epochs; an instance that wants its own bare
+// national numbers adds a rule. A number right after an escaped line break (\n in JSON) stands alone.
 func PhoneNumber(text string, start, end int) bool {
-	if start > 0 && text[start-1] >= '0' && text[start-1] <= '9' {
-		return false
+	if start > 0 {
+		c := text[start-1]
+		if c >= '0' && c <= '9' {
+			return false
+		}
+		word := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+		escape := (c == 'n' || c == 't' || c == 'r') && start > 1 && text[start-2] == '\\'
+		if word && !escape && text[start] != '+' && text[start] != '(' {
+			return false
+		}
 	}
 	m := text[start:end]
 	if strings.ContainsAny(m, "+ \t\n\r\f\v.-") || strings.Contains(m, ")") {
