@@ -74,7 +74,8 @@ func CardNumber(text string, start, end int) bool {
 // one: a hash, an id, a timestamp's time after its "T", a number another rule let go), and written
 // as a phone is: with a "+" or separators, or a bare run of 11 or 12 digits (a number with its
 // country code). Shorter bare runs are counts, ids and epochs; an instance that wants its own bare
-// national numbers adds a rule. A number right after an escaped line break (\n in JSON) stands alone.
+// national numbers adds a rule. A number right after an escaped line break (\n in JSON) stands alone;
+// one right after another number (SVG path data, a table's row) or a decimal point is not one.
 func PhoneNumber(text string, start, end int) bool {
 	if start > 0 {
 		c := text[start-1]
@@ -86,6 +87,19 @@ func PhoneNumber(text string, start, end int) bool {
 		if word && !escape && text[start] != '+' && text[start] != '(' {
 			return false
 		}
+		// a decimal's fraction (473.01), or a number after another number (path data, tables). Not
+		// what follows: a number written in groups (+57 300 123 45 67) goes on past the pattern.
+		if (c == '.' || c == ' ') && isDigit(text[start]) && start > 1 && isDigit(text[start-2]) {
+			return false
+		}
+		// a coordinate after an SVG path command (… 173 C 519 173 468, d="M 722 79.95)
+		if c == ' ' && start > 3 && strings.IndexByte("MLHVCSQTAZmlhvcsqtaz", text[start-2]) >= 0 &&
+			(text[start-3] == '"' || text[start-3] == ' ' && isDigit(text[start-4])) {
+			return false
+		}
+	}
+	if end+1 < len(text) && text[end] == '.' && isDigit(text[end+1]) {
+		return false // it ends inside a decimal (… 256.419)
 	}
 	m := text[start:end]
 	if strings.ContainsAny(m, "+ \t\n\r\f\v.-") || strings.Contains(m, ")") {
@@ -99,3 +113,5 @@ func PhoneNumber(text string, start, end int) bool {
 	}
 	return n >= 11
 }
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }

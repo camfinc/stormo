@@ -85,7 +85,7 @@ func TestScrubLeavesLookalikes(t *testing.T) {
 	for _, plain := range []string{
 		"due: 1790000000000", "created_ms=1796775315000", "since 1700000000",
 		"MAX = 2147483647; MOD = 4294967296", "h0 = 67452301", "ratio 7272727272727273",
-		"post_id 7705854012591049998", "out/20261209T002906.960.md", "id ap_1a1ea4c5123456789", "sha b3134772217ab0c", "colour #F8FAFC on #061D41",
+		"post_id 7705854012591049998", "out/20261209T002906.960.md", `<path d="M 722 79.95 C 519 173 468 173 417 173 C 402.6 515.72 473.01 561 473.43"/>`, `d="M196.745,103.125 256.419,201.2"`, "id ap_1a1ea4c5123456789", "sha b3134772217ab0c", "colour #F8FAFC on #061D41",
 		"job acme_daily_report_v_two", "group 120000000000000001@g.us", "write to staff@example.com",
 		"mail pat@agency.example or old@gone.test", "user 675791900 joined",
 	} {
@@ -109,6 +109,12 @@ func TestScrubKeepsRealShapes(t *testing.T) {
 		"call +1 415 555 0123":             "phone",
 		`"text":"hi\n+1 415 555 0123"`:     "phone", // after a JSON escape: the "n" is not a word
 		"call 415-555-0123":                "phone",
+		"call 415.555.0123.":               "phone", // the sentence's full stop
+		"tel 415-555-0123, 415-555-0199":   "phone", // a list of phones is phones
+		"tel 415-555-0123,415-555-0199":    "phone",
+		"to +14155550123,+14155550199":     "phone",
+		"WhatsApp: +57 300 123 4567":       "phone", // in groups, past what the pattern covers
+		"Contacto: +57 604 444 55 66":      "phone",
 		`"text":"hi\n415-555-0123"`:        "phone",
 		"call (415) 555-0123":              "phone",
 		"whatsapp 14155550123":             "phone", // bare, with its country code
