@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import QuartzCore
 import RealityKit
 import StormoKit
 
@@ -15,6 +16,8 @@ import StormoKit
     /// Clips by "model/clip", loaded once and played on any entity with the same skeleton.
     var clips: [String: AnimationResource] = [:]
     private var playing: [String: String] = [:]
+    /// Each mover's clip and when it started (the Metal renderer poses them from it).
+    private(set) var clipState: [String: (clip: String, start: TimeInterval)] = [:]
     let k: Float
 
     init(plan: FloorPlan, k: Float) {
@@ -50,10 +53,11 @@ import StormoKit
             let seated = f.pose.seated
             e.position = [Float(f.point.x) * k, seated ? 0.1 : 0, Float(f.point.y) * k]
             e.orientation = simd_quatf(angle: Self.turn(f.facing), axis: [0, 1, 0])
-            let clip = Self.clip(for: f.pose)
-            if playing[a.id] != clip, let anim = clips["\(model)/\(clip)"] {
-                e.playAnimation(anim.repeat(), transitionDuration: 0.25)
+            let clip = Studio3DSpike.forcedClip ?? Self.clip(for: f.pose)
+            if playing[a.id] != clip {
                 playing[a.id] = clip
+                clipState[a.id] = (clip, CACurrentMediaTime())
+                if !Studio3DSpike.metal, let anim = clips["\(model)/\(clip)"] { e.playAnimation(anim.repeat(), transitionDuration: 0.25) }
             }
         }
         if let robot, let r = fleet.robot {
@@ -61,9 +65,10 @@ import StormoKit
             robot.position = [Float(f.point.x) * k, 0, Float(f.point.y) * k]
             robot.orientation = simd_quatf(angle: f.rolling ? (f.facingLeft ? -.pi / 2 : .pi / 2) : 0, axis: [0, 1, 0])
             let clip = f.rolling ? "walk" : "idle"
-            if playing["robot"] != clip, let anim = clips["robot/\(clip)"] {
-                robot.playAnimation(anim.repeat(), transitionDuration: 0.25)
+            if playing["robot"] != clip {
                 playing["robot"] = clip
+                clipState["robot"] = (clip, CACurrentMediaTime())
+                if !Studio3DSpike.metal, let anim = clips["robot/\(clip)"] { robot.playAnimation(anim.repeat(), transitionDuration: 0.25) }
             }
         }
     }

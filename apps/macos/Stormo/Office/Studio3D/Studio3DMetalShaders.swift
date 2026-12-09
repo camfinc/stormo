@@ -1,0 +1,104 @@
+#if DEBUG
+/// The Office renderer's shaders, compiled at run time (a .metal file would build into Release too).
+enum Studio3DMetalShaders {
+    static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct Vertex { float4 position; float4 normal; float4 uv; float4 color; float4 joints; float4 weights; };
+    struct Frame {
+        float4x4 viewProj; float4x4 lightViewProj;
+        float4 sunDirection; float4 sunColor; float4 skyTop; float4 skyGround;
+        int4 counts;
+    };
+    struct Object { float4x4 model; float4x4 normal; int4 flags; };
+    struct Light { float4 position; float4 color; };
+
+    struct Out {
+        float4 position [[position]];
+        float3 world;
+        float3 normal;
+        float2 uv;
+        float4 color;
+        float unlit;
+        float4 light;
+    };
+
+    static float4x4 skin(constant float4x4* palette, Vertex v) {
+        return palette[int(v.joints.x)] * v.weights.x + palette[int(v.joints.y)] * v.weights.y
+             + palette[int(v.joints.z)] * v.weights.z + palette[int(v.joints.w)] * v.weights.w;
+    }
+
+    vertex Out vmain(uint vid [[vertex_id]],
+                     const device Vertex* vertices [[buffer(0)]],
+                     constant Frame& f [[buffer(1)]],
+                     constant Object& o [[buffer(2)]],
+                     constant float4x4* palette [[buffer(3)]]) {
+        Vertex v = vertices[vid];
+        float4 p = float4(v.position.xyz, 1);
+        float4 n = float4(v.normal.xyz, 0);
+        if (o.flags.x != 0) {
+            float4x4 m = skin(palette, v);
+            p = m * p;
+            n = m * n;
+        }
+        float4 w = o.model * p;
+        Out out;
+        out.position = f.viewProj * w;
+        out.world = w.xyz;
+        out.normal = normalize((o.normal * n).xyz);
+        out.uv = v.uv.xy;
+        out.color = v.color;
+        out.unlit = v.position.w;
+        out.light = f.lightViewProj * w;
+        return out;
+    }
+
+    vertex float4 vshadow(uint vid [[vertex_id]],
+                          const device Vertex* vertices [[buffer(0)]],
+                          constant Frame& f [[buffer(1)]],
+                          constant Object& o [[buffer(2)]],
+                          constant float4x4* palette [[buffer(3)]]) {
+        Vertex v = vertices[vid];
+        float4 p = float4(v.position.xyz, 1);
+        if (o.flags.x != 0) { p = skin(palette, v) * p; }
+        return f.lightViewProj * (o.model * p);
+    }
+
+    fragment float4 fmain(Out in [[stage_in]],
+                          constant Frame& f [[buffer(1)]],
+                          constant Light* lights [[buffer(4)]],
+                          texture2d<float> tex [[texture(0)]],
+                          depth2d<float> shadow [[texture(1)]],
+                          sampler s [[sampler(0)]]) {
+        float4 base = in.color * tex.sample(s, in.uv);
+        if (in.unlit > 0.5) { return base; }
+        float3 n = normalize(in.normal);
+        float3 ambient = mix(f.skyGround.rgb, f.skyTop.rgb, n.y * 0.5 + 0.5);
+
+        float3 lp = in.light.xyz / in.light.w;
+        float2 suv = float2(lp.x * 0.5 + 0.5, -lp.y * 0.5 + 0.5);
+        constexpr sampler cmp(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
+        float lit = 0;
+        float texel = 1.0 / 2048.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                lit += shadow.sample_compare(cmp, suv + float2(x, y) * texel, lp.z - 0.0015);
+            }
+        }
+        lit /= 9.0;
+        if (any(suv < 0.0) || any(suv > 1.0)) { lit = 1; }
+
+        float ndl = max(dot(n, -f.sunDirection.xyz), 0.0);
+        float3 c = base.rgb * (ambient + f.sunColor.rgb * ndl * lit);
+        for (int i = 0; i < f.counts.x; i++) {
+            float3 d = lights[i].position.xyz - in.world;
+            float dist = length(d);
+            float a = saturate(1.0 - dist / max(lights[i].position.w, 0.01));
+            c += base.rgb * lights[i].color.rgb * a * a * max(dot(n, d / max(dist, 1e-4)), 0.0);
+        }
+        return float4(c, base.a);
+    }
+    """
+}
+#endif

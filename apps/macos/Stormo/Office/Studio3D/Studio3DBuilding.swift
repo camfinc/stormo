@@ -308,6 +308,7 @@ extension Studio3DRenderView {
         } }
         sky(day: day)
         root.addChild(stage)
+        if Studio3DSpike.metal { startMetal(day: day) }
         for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }
         let pw = Float(plan.size.width) * k, pd = Float(plan.size.height) * k
         let aspect = Float(max(1, bounds.height) / max(1, bounds.width))

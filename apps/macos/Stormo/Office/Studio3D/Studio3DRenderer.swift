@@ -33,6 +33,16 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     var latestFleet: Fleet?
     var clockOffset: Int64 = 0
     var live: Studio3DLive?
+    /// Our own renderer, when it draws instead of RealityKit (Studio3DSpike.metal).
+    private var engine: Studio3DMetal?
+
+    /// Hands the built scene to the Metal renderer: from here RealityKit only holds it.
+    func startMetal(day: Bool) {
+        guard let live, let e = Studio3DMetal(device: device) else { return }
+        e.load(root: root, day: day, people: live.people, robot: live.robot, clips: live.clips)
+        engine = e
+        needsFrame = true
+    }
 
     private var generation = 0
     /// Starts a build: a later one makes this one stale.
@@ -49,6 +59,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         plates = []
         onFrame = nil
         live = nil
+        engine = nil
     }
 
     override init(frame: NSRect) {
@@ -71,7 +82,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         renderer.cameraSettings.colorBackground = .color(CGColor(srgbRed: 0.17, green: 0.14, blue: 0.12, alpha: 1))
         let fps = Double(Studio3DSpike.env["STORMO_3D_FPS"] ?? "") ?? 30
         timer = Timer.scheduledTimer(withTimeInterval: 1 / max(1, fps), repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.metal.draw() }
+            MainActor.assumeIsolated { self?.tick() }
         }
     }
 
@@ -127,13 +138,40 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     /// scale the frame up.
     private var renderScale: Double?
 
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { target = nil }
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        target = nil
+        needsFrame = true
+    }
+
+    /// Set when the next tick must draw whatever moved (a resize, a new scene, back in view).
+    var needsFrame = true
+    private var lastTick = CACurrentMediaTime()
+
+    /// The clock's beat. RealityKit draws every beat; our renderer only when something on the floor
+    /// changed (someone moved, or a pose's frame turned) and the window can be seen.
+    private func tick() {
+        guard let engine else {
+            metal.draw()
+            return
+        }
+        if let w = window, !w.occlusionState.contains(.visible) {
+            needsFrame = true
+            return
+        }
+        let now = CACurrentMediaTime()
+        onFrame?(now - lastTick)
+        lastTick = now
+        if engine.changed(clipState: live?.clipState ?? [:], now: now) || needsFrame {
+            needsFrame = false
+            metal.draw()
+        }
+    }
 
     func draw(in view: MTKView) {
         let now = CACurrentMediaTime()
         let dt = min(0.25, now - last)
         last = now
-        onFrame?(dt)
+        if engine == nil { onFrame?(dt) }
         followPlates()
         if let renderScale {
             view.autoResizeDrawable = false
@@ -148,7 +186,20 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             d.storageMode = .shared
             target = device.makeTexture(descriptor: d)
         }
-        guard let target, let output = try? RealityRenderer.CameraOutput(.singleProjection(colorTexture: target)) else { return }
+        guard let target else { return }
+        if let engine {
+            guard let cb = queue.makeCommandBuffer() else { return }
+            engine.encode(into: target, cb: cb, camera: camera, fovDegrees: fovDegrees, clipState: live?.clipState ?? [:], now: now)
+            if let blit = cb.makeBlitCommandEncoder() {
+                blit.copy(from: target, to: drawable.texture)
+                blit.endEncoding()
+            }
+            cb.present(drawable)
+            cb.commit()
+            countFrame(now)
+            return
+        }
+        guard let output = try? RealityRenderer.CameraOutput(.singleProjection(colorTexture: target)) else { return }
         let queue = self.queue
         try? renderer.updateAndRender(deltaTime: dt, cameraOutput: output, onComplete: { _ in
             guard let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { return }
@@ -157,6 +208,10 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             cb.present(drawable)
             cb.commit()
         })
+        countFrame(now)
+    }
+
+    private func countFrame(_ now: TimeInterval) {
         frames += 1
         if now - framesSince >= 5 {
             print("3d-fps: \(String(format: "%.1f", Double(frames) / (now - framesSince)))")

@@ -9,12 +9,17 @@ import SwiftUI
 /// and its models are read from that directory, not the app bundle.
 ///   STORMO_3D_STAGE   probe | character | floor | room | building (default)
 ///   STORMO_3D_FPS     frames a second (default 30)
+///   STORMO_3D_ENGINE  metal (default: Studio3DMetal) | reality (RealityKit draws, ~3× the CPU)
 ///   STORMO_3D_CROWD   extra walkers in the room, for cost numbers
 ///   STORMO_3D_NOSHADOW, _NOANIM, _NOPEOPLE, _NOFURNITURE, _NOPLATES  switch a part off (cost numbers)
 ///   STORMO_3D_SCALE   pixels drawn per point (default: the screen's)
 ///   STORMO_OFFICE_HOUR the sun's hour (as in Studio)
 enum Studio3DSpike {
     static var env: [String: String] { ProcessInfo.processInfo.environment }
+    /// Drawn by our own Metal renderer (Studio3DMetal) unless STORMO_3D_ENGINE=reality.
+    /// STORMO_3D_CLIP: every person plays this clip (to look at skinning).
+    static let forcedClip = ProcessInfo.processInfo.environment["STORMO_3D_CLIP"]
+    static let metal = ProcessInfo.processInfo.environment["STORMO_3D_ENGINE"] != "reality"
     static var assets: URL? {
         env["STORMO_OFFICE_3D"].flatMap { $0.isEmpty ? nil : URL(filePath: $0) }
     }
