@@ -12,6 +12,7 @@ import simd
 /// skinned on the GPU from their sampled clips, and a frame costs a handful of encoder calls.
 @MainActor final class Studio3DMetal {
     private let device: MTLDevice
+    private lazy var uploads = device.makeCommandQueue()
     private var pipeline: MTLRenderPipelineState!
     private var blendPipeline: MTLRenderPipelineState!
     private var shadowPipeline: MTLRenderPipelineState!
@@ -46,7 +47,8 @@ import simd
     private let poseInterval: TimeInterval = 1.0 / 12
     private var colorMSAA: MTLTexture?
     private var depthMSAA: MTLTexture?
-    private let samples = 4
+    private let samples = Int(ProcessInfo.processInfo.environment["STORMO_3D_MSAA"] ?? "") ?? 4
+    private let shadows = ProcessInfo.processInfo.environment["STORMO_3D_NOSHADOW"] == nil
 
     struct Range { var texture: MTLTexture; var start: Int; var count: Int; var transparent: Bool; var shadows: Bool }
     struct Piece {
@@ -328,6 +330,11 @@ import simd
             textures.append((r, white))
             return white
         }
+        if t.mipmapLevelCount > 1, let cb = uploads?.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: t)
+            blit.endEncoding()
+            cb.commit()
+        }
         var out: MTLTexture = t
         switch r.pixelFormat {
         case .rgba8Unorm: out = t.makeTextureView(pixelFormat: .rgba8Unorm_srgb) ?? t
@@ -394,7 +401,7 @@ import simd
     func encode(into target: MTLTexture, cb: MTLCommandBuffer, camera: Entity, fovDegrees: Float, clipState: [String: (clip: String, start: TimeInterval)], now: TimeInterval) {
         if colorMSAA == nil || colorMSAA!.width != target.width || colorMSAA!.height != target.height {
             let c = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: target.width, height: target.height, mipmapped: false)
-            c.textureType = .type2DMultisample
+            c.textureType = samples > 1 ? .type2DMultisample : .type2D
             c.sampleCount = samples
             c.usage = .renderTarget
             c.storageMode = .memoryless
@@ -445,7 +452,7 @@ import simd
             enc.setDepthStencilState(depthWrite)
             enc.setDepthBias(0.002, slopeScale: 2, clamp: 0.01)
             enc.setVertexBytes(&frame, length: MemoryLayout<Frame>.stride, index: 1)
-            if let vb = staticVertices, let ib = staticIndices {
+            if shadows, let vb = staticVertices, let ib = staticIndices {
                 enc.setVertexBuffer(vb, offset: 0, index: 0)
                 enc.setVertexBytes(&still, length: MemoryLayout<Object>.stride, index: 2)
                 enc.setVertexBytes(identityPalette, length: 64, index: 3)
@@ -453,7 +460,7 @@ import simd
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: r.start * 4)
                 }
             }
-            for d in drawn {
+            for d in drawn where shadows {
                 var o = d.object
                 enc.setVertexBuffer(d.piece.vertices, offset: 0, index: 0)
                 enc.setVertexBytes(&o, length: MemoryLayout<Object>.stride, index: 2)
@@ -467,10 +474,15 @@ import simd
 
         // The view.
         let rp = MTLRenderPassDescriptor()
-        rp.colorAttachments[0].texture = colorMSAA
-        rp.colorAttachments[0].resolveTexture = target
+        if samples > 1 {
+            rp.colorAttachments[0].texture = colorMSAA
+            rp.colorAttachments[0].resolveTexture = target
+            rp.colorAttachments[0].storeAction = .multisampleResolve
+        } else {
+            rp.colorAttachments[0].texture = target
+            rp.colorAttachments[0].storeAction = .store
+        }
         rp.colorAttachments[0].loadAction = .clear
-        rp.colorAttachments[0].storeAction = .multisampleResolve
         rp.colorAttachments[0].clearColor = MTLClearColor(red: 0.024, green: 0.017, blue: 0.013, alpha: 1)
         rp.depthAttachment.texture = depthMSAA
         rp.depthAttachment.loadAction = .clear

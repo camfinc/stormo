@@ -42,6 +42,16 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         e.load(root: root, day: day, people: live.people, robot: live.robot, clips: live.clips)
         engine = e
         needsFrame = true
+        if Studio3DSpike.env["STORMO_3D_PICKTEST"] != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, let live = self.live else { return }
+                for (id, p) in live.people.sorted(by: { $0.key < $1.key }) where p.entity.isEnabled {
+                    let at = self.project(p.entity.position(relativeTo: nil) + [0, 0.5, 0])
+                    print("3d-pick: \(id) -> \(at.map { self.agent(at: $0) ?? "nothing" } ?? "offscreen")")
+                }
+            }
+        }
     }
 
     private var generation = 0
@@ -178,7 +188,10 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             let want = CGSize(width: (view.bounds.width * renderScale).rounded(), height: (view.bounds.height * renderScale).rounded())
             if view.drawableSize != want { view.drawableSize = want }
         }
-        guard let drawable = view.currentDrawable else { return }
+        guard let drawable = view.currentDrawable else {
+            needsFrame = true
+            return
+        }
         let size = (drawable.texture.width, drawable.texture.height)
         if target == nil || target!.width != size.0 || target!.height != size.1 {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: size.0, height: size.1, mipmapped: false)
@@ -186,9 +199,15 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             d.storageMode = .shared
             target = device.makeTexture(descriptor: d)
         }
-        guard let target else { return }
+        guard let target else {
+            needsFrame = true
+            return
+        }
         if let engine {
-            guard let cb = queue.makeCommandBuffer() else { return }
+            guard let cb = queue.makeCommandBuffer() else {
+                needsFrame = true
+                return
+            }
             engine.encode(into: target, cb: cb, camera: camera, fovDegrees: fovDegrees, clipState: live?.clipState ?? [:], now: now)
             if let blit = cb.makeBlitCommandEncoder() {
                 blit.copy(from: target, to: drawable.texture)
@@ -263,6 +282,23 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
 
     /// The agent under a view point: a click's answer.
     func agent(at point: CGPoint) -> String? {
+        if engine != nil, let live {
+            // RealityKit no longer updates, so its collision world is where people were built.
+            // A person is a 0.3 m upright cylinder 1 m tall at their entity.
+            let r = ray(through: point)
+            var best: (id: String, t: Float)?
+            for (id, p) in live.people where p.entity.isEnabled {
+                let base = p.entity.position(relativeTo: nil)
+                for h in stride(from: Float(0.1), through: 1.0, by: 0.1) {
+                    let c = base + [0, h, 0]
+                    let t = simd_dot(c - r.origin, r.direction)
+                    guard t > 0 else { continue }
+                    let q = r.origin + r.direction * t
+                    if simd_length(SIMD2(q.x - c.x, q.z - c.z)) < 0.3, abs(q.y - c.y) < 0.06, best == nil || t < best!.t { best = (id, t) }
+                }
+            }
+            return best?.id
+        }
         var e = entity(at: point)
         while let cur = e {
             if cur.name.hasPrefix("agent:") { return String(cur.name.dropFirst(6)) }
