@@ -389,7 +389,7 @@ final class OfficeScene: SKScene {
         }
 
         buildRacks(plan, agents: fleet.agents.count)
-        if style == .blueprint {
+        if style == .blueprint, plan.hasServerRoom {  // the core's telemetry, by its rack
             let c = SKSpriteNode()
             c.anchorPoint = CGPoint(x: 0, y: 0.5)
             c.position = sp(BlueprintArt.calloutPoint(plan))

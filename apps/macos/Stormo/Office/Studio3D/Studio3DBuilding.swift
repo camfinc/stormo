@@ -110,8 +110,10 @@ extension Studio3DRenderView {
         let k = Self.k, wallTop: Float = 1.6
         let c = world(CGPoint(x: at.midX, y: at.midY))
         let radius = Float(at.width) * k / 2 - 0.04
-        let rise: Float = 0.125, turn: Float = 2 * .pi / 16
-        let steps = Int((Self.storey / rise).rounded())
+        // Whole turns, so a flight arrives facing the lobby, the way it set off and the side the
+        // stairwell's rail leaves open.
+        let steps = Int((Self.storey / 0.125).rounded()), rise = Self.storey / Float(steps)
+        let turn = 2 * 2 * Float.pi / Float(steps)
         let tread = flat("#6b4a31", roughness: 0.6), steel = flat("#3a3d40", roughness: 0.35)
         for i in 0..<(storeys.count - 1) {
             func parent(_ y: Float) -> (Entity, Float) { y <= wallTop ? (storeys[i], y) : (storeys[i + 1], y - Self.storey) }
