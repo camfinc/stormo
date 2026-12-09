@@ -1,0 +1,256 @@
+#if DEBUG
+import AppKit
+import Metal
+import MetalKit
+import RealityKit
+
+/// The spike's host: RealityKit's offscreen RealityRenderer drawing into a Metal view on our own
+/// clock (STORMO_3D_FPS, default 30), not the display's (ARView drew at 120–140 fps and has no cap).
+/// The camera is ours, so projection, picking and snapshots are exact.
+final class Studio3DRenderView: NSView, MTKViewDelegate {
+    let renderer: RealityRenderer
+    let root = Entity()
+    let camera = Entity()
+    private let metal: MTKView
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private var target: MTLTexture?
+    private var timer: Timer?
+    private var last = CACurrentMediaTime()
+    private var frames = 0
+    private var framesSince = CACurrentMediaTime()
+    /// Called each frame before rendering (walkers and the like).
+    var onFrame: ((TimeInterval) -> Void)?
+    /// Orthographic: the view's height in world metres. Perspective when nil.
+    private(set) var orthoHeight: Float?
+    private(set) var fovDegrees: Float = 50
+    /// Name plates (AppKit labels) that follow an entity's head.
+    private var plates: [(label: NSTextField, entity: Entity, lift: Float)] = []
+    /// The data the scene was built from (Studio3DSpikeView rebuilds when it changes).
+    var builtKey: String?
+
+    private var generation = 0
+    /// Starts a build: a later one makes this one stale.
+    func beginBuild() -> Int {
+        generation += 1
+        return generation
+    }
+    func isCurrent(_ g: Int) -> Bool { g == generation }
+
+    /// Empties the scene for a rebuild (the camera stays).
+    func reset() {
+        for child in Array(root.children) where child !== camera { child.removeFromParent() }
+        for p in plates { p.label.removeFromSuperview() }
+        plates = []
+        onFrame = nil
+    }
+
+    override init(frame: NSRect) {
+        device = MTLCreateSystemDefaultDevice()!
+        queue = device.makeCommandQueue()!
+        renderer = try! RealityRenderer()
+        metal = MTKView(frame: frame, device: device)
+        super.init(frame: frame)
+        metal.colorPixelFormat = .bgra8Unorm_srgb
+        metal.framebufferOnly = false
+        metal.isPaused = true
+        metal.enableSetNeedsDisplay = false
+        metal.delegate = self
+        metal.autoresizingMask = [.width, .height]
+        addSubview(metal)
+        renderer.entities.append(root)
+        root.addChild(camera)
+        renderer.activeCamera = camera
+        renderer.cameraSettings.colorBackground = .color(CGColor(srgbRed: 0.17, green: 0.14, blue: 0.12, alpha: 1))
+        let fps = Double(Studio3DSpike.env["STORMO_3D_FPS"] ?? "") ?? 30
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / max(1, fps), repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.metal.draw() }
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { timer?.invalidate() }
+    }
+
+    // MARK: Camera and light
+
+    /// A telephoto camera: perspective (RealityKit draws no shadows under an orthographic camera)
+    /// but far away with a narrow lens, so it reads as orthographic. `halfHeight` metres of the
+    /// target's plane fill half the view's height.
+    func aimTelephoto(at target: SIMD3<Float>, halfHeight: Float, pitch: SIMD3<Float> = [0, 5, 4], distance: Float = 30) {
+        orthoHeight = nil
+        fovDegrees = 2 * atan(halfHeight / distance) * 180 / .pi
+        camera.components.set(PerspectiveCameraComponent(near: 5, far: 300, fieldOfViewInDegrees: fovDegrees))
+        camera.look(at: target, from: target + simd_normalize(pitch) * distance, relativeTo: nil)
+    }
+
+    /// A true orthographic camera (no shadows; kept for comparisons).
+    func aimOrthographic(at target: SIMD3<Float>, height: Float, pitch: SIMD3<Float> = [0, 5, 4]) {
+        orthoHeight = height
+        var o = OrthographicCameraComponent()
+        o.scale = height
+        o.near = 0.1
+        o.far = 300
+        camera.components.set(o)
+        camera.look(at: target, from: target + simd_normalize(pitch) * 30, relativeTo: nil)
+    }
+
+    /// The sky's light: a soft gradient (warm by day, blue at night) so shade is never black.
+    func sky(day: Bool) {
+        let w = 256, h = 128
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        let top: [CGFloat] = day ? [1.0, 0.97, 0.9] : [0.30, 0.34, 0.52]
+        let horizon: [CGFloat] = day ? [0.98, 0.88, 0.74] : [0.22, 0.22, 0.32]
+        let ground: [CGFloat] = day ? [0.55, 0.42, 0.30] : [0.12, 0.10, 0.10]
+        let colors = [top, horizon, ground].map { CGColor(srgbRed: $0[0], green: $0[1], blue: $0[2], alpha: 1) } as CFArray
+        let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: [0, 0.5, 1])!
+        ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: h), end: CGPoint(x: 0, y: 0), options: [])
+        guard let image = ctx.makeImage(), let env = try? EnvironmentResource(equirectangular: image) else { return }
+        renderer.lighting.resource = env
+        renderer.lighting.intensityExponent = day ? 0.7 : -0.4
+    }
+
+    // MARK: Frames
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { target = nil }
+
+    func draw(in view: MTKView) {
+        let now = CACurrentMediaTime()
+        let dt = min(0.25, now - last)
+        last = now
+        onFrame?(dt)
+        followPlates()
+        guard let drawable = view.currentDrawable else { return }
+        let size = (drawable.texture.width, drawable.texture.height)
+        if target == nil || target!.width != size.0 || target!.height != size.1 {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: size.0, height: size.1, mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead]
+            d.storageMode = .shared
+            target = device.makeTexture(descriptor: d)
+        }
+        guard let target, let output = try? RealityRenderer.CameraOutput(.singleProjection(colorTexture: target)) else { return }
+        let queue = self.queue
+        try? renderer.updateAndRender(deltaTime: dt, cameraOutput: output, onComplete: { _ in
+            guard let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { return }
+            blit.copy(from: target, to: drawable.texture)
+            blit.endEncoding()
+            cb.present(drawable)
+            cb.commit()
+        })
+        frames += 1
+        if now - framesSince >= 5 {
+            print("3d-fps: \(String(format: "%.1f", Double(frames) / (now - framesSince)))")
+            frames = 0
+            framesSince = now
+        }
+    }
+
+    // MARK: Projection, picking, plates
+
+    private var basis: (pos: SIMD3<Float>, fwd: SIMD3<Float>, right: SIMD3<Float>, up: SIMD3<Float>) {
+        let m = camera.transformMatrix(relativeTo: nil)
+        let pos = SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+        let fwd = -simd_normalize(SIMD3<Float>(m.columns.2.x, m.columns.2.y, m.columns.2.z))
+        let right = simd_normalize(SIMD3<Float>(m.columns.0.x, m.columns.0.y, m.columns.0.z))
+        let up = simd_normalize(SIMD3<Float>(m.columns.1.x, m.columns.1.y, m.columns.1.z))
+        return (pos, fwd, right, up)
+    }
+
+    /// A world point in view coordinates (AppKit's: origin bottom-left).
+    func project(_ p: SIMD3<Float>) -> CGPoint? {
+        let b = basis, d = p - b.pos
+        let z = simd_dot(d, b.fwd)
+        guard z > 0 else { return nil }
+        let w = Float(bounds.width), h = Float(bounds.height)
+        let halfH: Float = orthoHeight.map { $0 / 2 } ?? z * tan(fovDegrees * .pi / 360)
+        let halfW = halfH * w / max(1, h)
+        let x = simd_dot(d, b.right) / halfW, y = simd_dot(d, b.up) / halfH
+        return CGPoint(x: CGFloat((x + 1) / 2 * w), y: CGFloat((y + 1) / 2 * h))
+    }
+
+    /// The ray through a view point (AppKit coordinates).
+    func ray(through point: CGPoint) -> (origin: SIMD3<Float>, direction: SIMD3<Float>) {
+        let b = basis
+        let w = Float(bounds.width), h = Float(bounds.height)
+        let nx = Float(point.x) / max(1, w) * 2 - 1, ny = Float(point.y) / max(1, h) * 2 - 1
+        if let oh = orthoHeight {
+            let halfH = oh / 2, halfW = halfH * w / max(1, h)
+            return (b.pos + b.right * nx * halfW + b.up * ny * halfH, b.fwd)
+        }
+        let t = tan(fovDegrees * .pi / 360)
+        return (b.pos, simd_normalize(b.fwd + b.right * nx * t * w / max(1, h) + b.up * ny * t))
+    }
+
+    func entity(at point: CGPoint) -> Entity? {
+        let r = ray(through: point)
+        return root.scene?.raycast(origin: r.origin, direction: r.direction, length: 400).first?.entity
+    }
+
+    /// The agent under a view point: a click's answer.
+    func agent(at point: CGPoint) -> String? {
+        var e = entity(at: point)
+        while let cur = e {
+            if cur.name.hasPrefix("agent:") { return String(cur.name.dropFirst(6)) }
+            e = cur.parent
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        print("3d-click: \(agent(at: convert(event.locationInWindow, from: nil)) ?? "nothing")")
+    }
+
+    func addPlate(_ text: String, on entity: Entity, lift: Float) {
+        guard Studio3DSpike.env["STORMO_3D_NOPLATES"] == nil else { return }
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = NSColor(calibratedRed: 0.16, green: 0.13, blue: 0.11, alpha: 1)
+        label.backgroundColor = NSColor(calibratedRed: 0.98, green: 0.96, blue: 0.92, alpha: 0.95)
+        label.drawsBackground = true
+        label.wantsLayer = true
+        label.layer?.cornerRadius = 5
+        label.sizeToFit()
+        label.frame.size.width += 10
+        label.alignment = .center
+        addSubview(label)
+        plates.append((label, entity, lift))
+    }
+
+    private func followPlates() {
+        for p in plates {
+            guard let pt = project(p.entity.position(relativeTo: nil) + [0, p.lift, 0]) else { continue }
+            p.label.frame.origin = CGPoint(x: pt.x - p.label.frame.width / 2, y: pt.y + 4)
+        }
+    }
+
+    /// The last finished frame with the plates drawn in, for DebugSnapshot.
+    func capture() -> NSImage? {
+        guard let t = target else { return nil }
+        let w = t.width, h = t.height
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        t.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                               space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info, provider: provider,
+                               decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        let out = NSImage(size: bounds.size)
+        out.lockFocus()
+        NSImage(cgImage: cg, size: bounds.size).draw(in: NSRect(origin: .zero, size: bounds.size))
+        for p in plates {
+            NSColor(calibratedRed: 0.98, green: 0.96, blue: 0.92, alpha: 0.95).setFill()
+            NSBezierPath(roundedRect: p.label.frame, xRadius: 5, yRadius: 5).fill()
+            let attrs: [NSAttributedString.Key: Any] = [.font: p.label.font ?? .systemFont(ofSize: 11),
+                                                        .foregroundColor: NSColor(calibratedRed: 0.16, green: 0.13, blue: 0.11, alpha: 1)]
+            let s = NSAttributedString(string: p.label.stringValue, attributes: attrs)
+            s.draw(at: NSPoint(x: p.label.frame.midX - s.size().width / 2, y: p.label.frame.midY - s.size().height / 2))
+        }
+        out.unlockFocus()
+        return out
+    }
+}
+#endif

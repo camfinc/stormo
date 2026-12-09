@@ -3,34 +3,148 @@ import AppKit
 import RealityKit
 import StormoKit
 
-/// Step 3 of the spike: one office (the first unit's room with two or more people, else the first
-/// room) built from the FloorPlan, with its people. Floor points map to world metres at `k`.
-extension Studio3DARView {
+/// The spike's room: one office (the first with two or more people, else the first) built from the
+/// FloorPlan, with its people. Floor points map to world metres at `k`.
+extension Studio3DRenderView {
     private static let k: Float = 0.01
+
+    /// Furniture models and their footprint's longer side in metres (one table, not literals).
+    private static let catalog: [String: Float] = [
+        "desk": 1.48, "chairDesk": 0.5, "computerScreen": 0.62, "computerKeyboard": 0.42,
+        "lampRoundTable": 0.2, "trashcan": 0.26, "pottedPlant": 0.42, "plantSmall1": 0.26,
+        "bookcaseOpen": 0.9, "loungeSofa": 1.4, "tableCoffee": 0.7, "sideTable": 0.4,
+    ]
 
     /// A floor point (y down) in the world (x right, z toward the viewer).
     private func world(_ p: CGPoint, y: Float = 0) -> SIMD3<Float> {
         [Float(p.x) * Self.k, y, Float(p.y) * Self.k]
     }
 
-    private func box(_ size: SIMD3<Float>, _ color: NSColor, at p: SIMD3<Float>, name: String = "") -> ModelEntity {
-        let m = ModelEntity(mesh: .generateBox(size: size), materials: [SimpleMaterial(color: color, roughness: 0.85, isMetallic: false)])
-        m.position = p
-        m.name = name
+    // MARK: Materials
+
+    /// A tiling texture drawn in Core Graphics (y down), `size` pixels square.
+    private func texture(_ size: Int = 512, _ draw: (CGContext) -> Void) -> TextureResource? {
+        guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(size))
+        ctx.scaleBy(x: 1, y: -1)
+        draw(ctx)
+        guard let image = ctx.makeImage() else { return nil }
+        return try? TextureResource(image: image, options: .init(semantic: .color))
+    }
+
+    private static func hash(_ i: Int) -> CGFloat { CGFloat((i &* 2654435761) & 0xffff) / 65535 }
+
+    /// Oak planks (one tile is 2 × 2 m), parquet staves, carpet weave or polished concrete.
+    private func floorMaterial(_ kind: String, tiles: SIMD2<Float>) -> RealityKit.Material {
+        let tex = texture { ctx in
+            switch kind {
+            case "library":
+                let tones = ["#955c34", "#7d4a28", "#a5673c"]
+                for row in 0..<32 {
+                    for col in 0..<16 {
+                        let i = row * 16 + col
+                        ctx.setFillColor(Art.color(tones[i % 3]))
+                        let r = row.isMultiple(of: 2) ? CGRect(x: col * 32, y: row * 16, width: 32, height: 16) : CGRect(x: col * 32 + 16, y: row * 16, width: 32, height: 16)
+                        ctx.fill(r.insetBy(dx: 0.6, dy: 0.6))
+                    }
+                }
+            case "carpet":
+                ctx.setFillColor(Art.color("#4a4c50"))
+                ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+                for i in 0..<9000 {
+                    ctx.setFillColor(Art.color(Self.hash(i) > 0.5 ? "#5a5c61" : "#3c3e42", 0.8))
+                    ctx.fill(CGRect(x: Self.hash(i * 3) * 512, y: Self.hash(i * 7) * 512, width: 1.5, height: 1.5))
+                }
+            case "concrete":
+                ctx.setFillColor(Art.color("#bcae98"))
+                ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+                for i in 0..<400 {
+                    ctx.setFillColor(Art.color(Self.hash(i) > 0.5 ? "#c8bba6" : "#ad9f8a", 0.35))
+                    let s = 10 + Self.hash(i * 5) * 40
+                    ctx.fillEllipse(in: CGRect(x: Self.hash(i * 3) * 512, y: Self.hash(i * 11) * 512, width: s, height: s * 0.6))
+                }
+            default:
+                // Oak boards 16 cm wide, staggered, four tones and a little grain.
+                let tones = ["#ca985f", "#bc8a51", "#d6a66f", "#b28048"]
+                for row in 0..<16 {
+                    var x = -CGFloat((row * 97) % 160)
+                    var col = 0
+                    while x < 512 {
+                        let len = 120 + Self.hash(row * 31 + col) * 120
+                        ctx.setFillColor(Art.color(tones[(row * 7 + col) % 4]))
+                        ctx.fill(CGRect(x: x, y: CGFloat(row * 32), width: len, height: 32).insetBy(dx: 0.8, dy: 0.8))
+                        ctx.setStrokeColor(Art.color("#7a5230", 0.18))
+                        ctx.setLineWidth(0.8)
+                        for g in 0..<3 {
+                            let y = CGFloat(row * 32) + 6 + CGFloat(g) * 9
+                            ctx.move(to: CGPoint(x: x + 6, y: y))
+                            ctx.addLine(to: CGPoint(x: x + len - 8, y: y + 1.5))
+                        }
+                        ctx.strokePath()
+                        x += len
+                        col += 1
+                    }
+                }
+            }
+        }
+        var m = PhysicallyBasedMaterial()
+        if let tex { m.baseColor = .init(texture: .init(tex)) }
+        m.roughness = .init(floatLiteral: kind == "concrete" ? 0.55 : 0.75)
+        m.textureCoordinateTransform.scale = tiles
         return m
     }
 
-    /// A model loaded once and cloned, scaled so its footprint's longer side is `width` metres.
-    private func place(_ name: String, cache: inout [String: Entity], width: Float, at p: SIMD3<Float>, turn: Float = 0) async -> Entity? {
+    private func flat(_ hex: String, roughness: Float = 0.85) -> RealityKit.Material {
+        var m = PhysicallyBasedMaterial()
+        m.baseColor = .init(tint: Art.nsColor(hex))
+        m.roughness = .init(floatLiteral: roughness)
+        return m
+    }
+
+    /// Studio's own wall art (map, board, moodboard, shelves) drawn by its Core Graphics code onto a
+    /// plane on the back wall: the 3D room keeps the 2D style's illustrations.
+    private func wallArt(_ kind: String, hue: String, size: CGSize) -> ModelEntity? {
+        let sk = Art.texture(size) { ctx in StudioFurnitureArt.wallArt(ctx, kind, wallRect: CGRect(origin: .zero, size: size), hue: hue) }
+        guard let cg = sk.cgImage() as CGImage?, let tex = try? TextureResource(image: cg, options: .init(semantic: .color)) else { return nil }
+        var m = PhysicallyBasedMaterial()
+        m.baseColor = .init(texture: .init(tex))
+        m.roughness = .init(floatLiteral: 0.8)
+        m.blending = .transparent(opacity: .init(floatLiteral: 1))
+        let plane = ModelEntity(mesh: .generatePlane(width: Float(size.width) * Self.k, height: Float(size.height) * Self.k), materials: [m])
+        return plane
+    }
+
+    /// Every material of a model set to one flat colour (Kenney's pastel chairs to office charcoal).
+    private func tint(_ e: Entity, _ hex: String) {
+        if var model = e.components[ModelComponent.self] {
+            model.materials = model.materials.map { _ in flat(hex, roughness: 0.6) }
+            e.components.set(model)
+        }
+        for c in e.children { tint(c, hex) }
+    }
+
+    private func box(_ size: SIMD3<Float>, _ material: RealityKit.Material, at p: SIMD3<Float>) -> ModelEntity {
+        let m = ModelEntity(mesh: .generateBox(size: size), materials: [material])
+        m.position = p
+        return m
+    }
+
+    // MARK: Furniture and people
+
+    /// A catalog model, loaded once and cloned, scaled to its catalog width.
+    private func place(_ name: String, cache: inout [String: Entity], in parent: Entity, at p: SIMD3<Float>, turn: Float = 0, width: Float? = nil) async -> Entity? {
         if Studio3DSpike.env["STORMO_3D_NOFURNITURE"] != nil { return nil }
         if cache[name] == nil { cache[name] = await load("furniture/\(name).usdz") }
         guard let proto = cache[name] else { return nil }
         let e = proto.clone(recursive: true)
         let b = proto.visualBounds(relativeTo: nil)
         let footprint = max(b.extents.x, b.extents.z)
-        e.scale = .init(repeating: footprint > 0 ? width / footprint : 1)
+        let want = width ?? Self.catalog[name] ?? footprint
+        e.scale = .init(repeating: footprint > 0 ? want / footprint : 1)
         e.orientation = simd_quatf(angle: turn, axis: [0, 1, 0])
         e.position = p
+        parent.addChild(e)
         return e
     }
 
@@ -45,10 +159,8 @@ extension Studio3DARView {
         let cw = CGFloat(w) / 16, ch = CGFloat(h) / 4
         for (part, hex) in [("skin", sprite.skin), ("hair", sprite.hair), ("shirt", sprite.shirt), ("pants", sprite.pants)] {
             for (row, col) in cells[part] ?? [] {
-                // CG's origin is bottom-left: row 0 is the top band.
                 let r = CGRect(x: CGFloat(col) * cw, y: CGFloat(h) - CGFloat(row + 1) * ch, width: cw, height: ch)
-                let top = Art.color(hex), bottom = Art.mix(hex, "#1c1410", 0.22)
-                let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [top, bottom] as CFArray, locations: [0, 1])!
+                let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [Art.color(hex), Art.mix(hex, "#1c1410", 0.22)] as CFArray, locations: [0, 1])!
                 ctx.saveGState()
                 ctx.clip(to: r)
                 ctx.drawLinearGradient(g, start: CGPoint(x: r.midX, y: r.maxY), end: CGPoint(x: r.midX, y: r.minY), options: [])
@@ -90,6 +202,8 @@ extension Studio3DARView {
         return e
     }
 
+    // MARK: The room
+
     func room(fleet: Fleet, look: OfficeLook) async {
         let started = Date()
         let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, fitting: 1.8,
@@ -97,104 +211,142 @@ extension Studio3DARView {
         let byUnit = Dictionary(grouping: fleet.agents, by: \.unit)
         guard let office = plan.offices.first(where: { (byUnit[$0.unit.id]?.count ?? 0) >= 2 }) ?? plan.offices.first else { return }
         let r = office.rect
-        let root = AnchorEntity(world: .zero)
-        scene.addAnchor(root)
         var cache: [String: Entity] = [:]
+        // Built detached; attached at the end only if no newer build started meanwhile.
+        let stage = Entity()
+        let generation = beginBuild()
+        var plates: [(String, Entity, Float)] = []
 
-        // The room: an oak floor, the back wall as a cutaway face, the other walls as low caps.
-        let wallH: Float = 1.6, cap: Float = 0.16, t: Float = 0.08
-        let oak = NSColor(calibratedRed: 0.79, green: 0.6, blue: 0.38, alpha: 1)
-        let plaster = NSColor(calibratedRed: 0.95, green: 0.91, blue: 0.84, alpha: 1)
-        let walnut = NSColor(calibratedRed: 0.27, green: 0.19, blue: 0.13, alpha: 1)
+        // Floor, the back wall with open windows (the sun comes through them), low wall caps.
+        let wallH: Float = 1.6, cap: Float = 0.16, t: Float = 0.1
         let w = Float(r.width) * Self.k, d = Float(r.height) * Self.k
         let c = world(CGPoint(x: r.midX, y: r.midY))
-        root.addChild(box([w, 0.04, d], oak, at: c + [0, -0.02, 0]))
-        root.addChild(box([w + 2 * t, wallH, t], plaster, at: [c.x, wallH / 2, c.z - d / 2 - t / 2]))
-        root.addChild(box([w + 2 * t, 0.03, t + 0.01], walnut, at: [c.x, wallH, c.z - d / 2 - t / 2]))
-        for (x, outer) in [(c.x - w / 2 - t / 2, office.side == .left), (c.x + w / 2 + t / 2, office.side == .right)] {
-            let h = outer ? wallH : cap
-            root.addChild(box([t, h, d], outer ? plaster : walnut, at: [x, h / 2, c.z]))
+        let floor = ModelEntity(mesh: .generatePlane(width: w, depth: d), materials: [floorMaterial(look.floor(unit: office.unit.id), tiles: [w / 2, d / 2])])
+        floor.position = c
+        stage.addChild(floor)
+        let plaster = flat("#f1e7d4"), walnut = flat("#4a3424", roughness: 0.6), trim = flat("#8f6a47", roughness: 0.6)
+        let back = c.z - d / 2 - t / 2
+        let sill: Float = 0.75, head: Float = 1.35
+        let panes = 3, paneW = w * 0.13, gap = w * 0.05
+        let start = c.x - w * 0.36
+        var x = c.x - w / 2 - t
+        for i in 0..<panes {
+            let px = start + Float(i) * (paneW + gap)
+            stage.addChild(box([px - x, wallH, t], plaster, at: [(x + px) / 2, wallH / 2, back]))
+            stage.addChild(box([paneW, sill, t], plaster, at: [px + paneW / 2, sill / 2, back]))
+            stage.addChild(box([paneW, wallH - head, t], plaster, at: [px + paneW / 2, (head + wallH) / 2, back]))
+            stage.addChild(box([paneW + 0.06, 0.04, t + 0.04], trim, at: [px + paneW / 2, sill, back]))
+            x = px + paneW
         }
-        root.addChild(box([w + 2 * t, cap, t], walnut, at: [c.x, cap / 2, c.z + d / 2 + t / 2]))
-        // Windows in the back wall, a warm glow behind the glass.
-        for i in 0..<3 {
-            let x = c.x - w * 0.3 + Float(i) * w * 0.18
-            let pane = ModelEntity(mesh: .generatePlane(width: w * 0.14, height: wallH * 0.45), materials: [UnlitMaterial(color: NSColor(calibratedRed: 1, green: 0.93, blue: 0.75, alpha: 1))])
-            pane.position = [x, wallH * 0.58, c.z - d / 2 + 0.002]
-            root.addChild(pane)
+        stage.addChild(box([c.x + w / 2 + t - x, wallH, t], plaster, at: [(x + c.x + w / 2 + t) / 2, wallH / 2, back]))
+        stage.addChild(box([w + 2 * t, 0.04, t + 0.02], walnut, at: [c.x, wallH, back]))
+        stage.addChild(box([w + 2 * t, 0.08, 0.02], trim, at: [c.x, 0.04, back + t / 2 + 0.01]))
+        for (sx, outer) in [(c.x - w / 2 - t / 2, office.side == .left), (c.x + w / 2 + t / 2, office.side == .right)] {
+            let h = outer ? wallH : cap
+            stage.addChild(box([t, h, d], outer ? plaster : walnut, at: [sx, h / 2, c.z]))
+        }
+        stage.addChild(box([w + 2 * t, cap, t], walnut, at: [c.x, cap / 2, c.z + d / 2 + t / 2]))
+        // Outside the windows: a bright ground beyond the wall, seen through them from above. Lying
+        // flat, it never stands between the sun and the windows.
+        // Only 1.1 m deep: the camera sees ground that close behind the wall through the windows,
+        // never over the wall's top (that needs wallH / tan(pitch), about 1.3 m).
+        let outside = ModelEntity(mesh: .generatePlane(width: w, depth: 1.1), materials: [UnlitMaterial(color: .white)])
+        outside.position = [c.x, -0.02, back - t / 2 - 0.55]
+        outside.components.set(DynamicLightShadowComponent(castsShadow: false))
+        if Studio3DSpike.env["STORMO_3D_NOOUTSIDE"] == nil { stage.addChild(outside) }
+        let artSize = CGSize(width: 112, height: 56)
+        if let art = wallArt(office.wall, hue: office.hue, size: artSize) {
+            art.position = [c.x + w * 0.27, 1.05, back + t / 2 + 0.004]
+            stage.addChild(art)
         }
 
-        // Desks from the plan's workstations, every piece sized from the plan's own rects.
+        // Desks from the plan's workstations.
+        let deskTop: Float = 0.74
         for ws in plan.workstations where ws.office == office.unit.id {
             let desk = CGRect(x: ws.rect.minX + 4, y: ws.rect.minY + 8, width: 148, height: 62)
-            let deskTop: Float = 0.74
-            if let e = await place("desk", cache: &cache, width: Float(desk.width) * Self.k, at: world(CGPoint(x: desk.midX, y: desk.midY))) {
-                root.addChild(e)
-            }
+            _ = await place("desk", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY)))
             let apps = ws.agent.flatMap { id in fleet.agents.first { $0.id == id } }.map { look.desk(for: $0).apps.count } ?? 1
             for (i, m) in OfficeGeometry.monitors(ws, count: apps).enumerated() {
-                let p = world(CGPoint(x: m.rect.midX, y: desk.minY + 14), y: deskTop)
-                if let e = await place("computerScreen", cache: &cache, width: Float(m.rect.width) * Self.k * 1.1, at: p, turn: Float(i == 0 ? 1 : -1) * (apps > 1 ? 0.12 : 0)) {
-                    root.addChild(e)
-                }
+                _ = await place("computerScreen", cache: &cache, in: stage, at: world(CGPoint(x: m.rect.midX, y: desk.minY + 14), y: deskTop),
+                                turn: Float(i == 0 ? 1 : -1) * (apps > 1 ? 0.12 : 0), width: Float(m.rect.width) * Self.k * 1.1)
             }
-            if let e = await place("computerKeyboard", cache: &cache, width: 0.42, at: world(CGPoint(x: desk.midX, y: desk.midY + 6), y: deskTop)) { root.addChild(e) }
-            if let e = await place("lampRoundTable", cache: &cache, width: 0.2, at: world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: deskTop)) { root.addChild(e) }
-            // Kenney's models face +z (the viewer): the chair turns to the desk, its back to us.
-            if let e = await place("chairDesk", cache: &cache, width: 0.5, at: world(ws.seat), turn: .pi) { root.addChild(e) }
-            if let e = await place("trashcan", cache: &cache, width: 0.26, at: world(CGPoint(x: desk.maxX - 6, y: desk.maxY + 24))) { root.addChild(e) }
+            _ = await place("computerKeyboard", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY + 6), y: deskTop))
+            _ = await place("lampRoundTable", cache: &cache, in: stage, at: world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: deskTop))
+            if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(ws.seat), turn: .pi) { tint(chair, "#3a3d40") }
+            _ = await place("trashcan", cache: &cache, in: stage, at: world(CGPoint(x: desk.maxX - 6, y: desk.maxY + 24)))
         }
-        if let e = await place("pottedPlant", cache: &cache, width: 0.42, at: world(CGPoint(x: r.maxX - 40, y: r.minY + 30))) { root.addChild(e) }
-        if let e = await place("bookcaseOpen", cache: &cache, width: 0.9, at: world(CGPoint(x: r.minX + 70, y: r.minY + 20))) { root.addChild(e) }
+        _ = await place("pottedPlant", cache: &cache, in: stage, at: world(CGPoint(x: r.maxX - 40, y: r.minY + 34)))
+        _ = await place("plantSmall1", cache: &cache, in: stage, at: world(CGPoint(x: r.minX + 30, y: r.maxY - 30)))
 
-        // People: seated at their desks, typing; one scripted walk behind the desks (occlusion),
-        // one on a real FloorPlan route.
+        // People, seated; one walk behind the desks (occlusion); one on a real FloorPlan route.
         let height: Float = Float(Studio3DSpike.env["STORMO_3D_HEIGHT"] ?? "") ?? 0.8
         let people = Studio3DSpike.env["STORMO_3D_NOPEOPLE"] != nil ? [] : (byUnit[office.unit.id] ?? [])
         for a in people {
             guard let ws = plan.workstation(of: a.id), let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
             e.position = world(ws.seat, y: 0.1)
             e.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0])
-            root.addChild(e)
-            addPlate(a.name, on: e, lift: height + 0.15)
+            stage.addChild(e)
+            plates.append((a.name, e, height + 0.15))
         }
+        var walkers: [(Entity, [SIMD3<Float>])] = []
         let deskTops = plan.workstations.filter { $0.office == office.unit.id }.map(\.rect.minY)
         if let first = people.first, let walker = await person("\(first.id)-walk", sprite: look.sprite(for: first), clip: "walk", height: height) {
             let y = (deskTops.min() ?? r.midY) - 4
-            let a = world(CGPoint(x: r.minX + 40, y: y)), b = world(CGPoint(x: r.maxX - 40, y: y))
-            walker.position = a
-            walker.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
-            root.addChild(walker)
-            addPlate("\(first.name) (behind the desk)", on: walker, lift: height + 0.15)
-            walker.move(to: Transform(scale: walker.scale, rotation: walker.orientation, translation: b), relativeTo: nil, duration: 9, timingFunction: .linear)
+            stage.addChild(walker)
+            plates.append(("\(first.name) (behind the desk)", walker, height + 0.15))
+            walkers.append((walker, [world(CGPoint(x: r.minX + 40, y: y)), world(CGPoint(x: r.maxX - 40, y: y))]))
         }
         if let second = people.dropFirst().first ?? people.first, let spot = plan.spot("window", for: second.id),
            let route = plan.path(for: second.id, to: spot),
            let walker = await person("\(second.id)-route", sprite: look.sprite(for: second), clip: "walk", height: height) {
-            root.addChild(walker)
-            Task { @MainActor in await self.walk(walker, along: route) }
+            stage.addChild(walker)
+            walkers.append((walker, route.map { world($0) }))
         }
-        // Extra walkers for cost numbers: STORMO_3D_CROWD=n.
         let crowd = Int(Studio3DSpike.env["STORMO_3D_CROWD"] ?? "") ?? 0
-        for i in 0..<crowd {
-            guard let a = fleet.agents[safe: i % max(1, fleet.agents.count)],
-                  let walker = await person("crowd-\(i)", sprite: look.sprite(for: a), clip: i.isMultiple(of: 2) ? "walk" : "idle", height: height) else { continue }
-            walker.position = world(CGPoint(x: r.minX + 40 + CGFloat(i) * (r.width - 80) / CGFloat(max(1, crowd)), y: r.maxY - 30))
-            root.addChild(walker)
+        for i in 0..<crowd where !fleet.agents.isEmpty {
+            let a = fleet.agents[i % fleet.agents.count]
+            guard let e = await person("crowd-\(i)", sprite: look.sprite(for: a), clip: i.isMultiple(of: 2) ? "walk" : "idle", height: height) else { continue }
+            e.position = world(CGPoint(x: r.minX + 40 + CGFloat(i) * (r.width - 80) / CGFloat(max(1, crowd)), y: r.maxY - 30))
+            stage.addChild(e)
+        }
+        // Walkers move on the render clock: steady pace, facing the way they go, looping.
+        var clocks = walkers.map { _ in Float(0) }
+        let walkerFrame: (TimeInterval) -> Void = { dt in
+            for (i, (e, pts)) in walkers.enumerated() where pts.count > 1 {
+                clocks[i] += Float(dt) * 0.9
+                let segs = zip(pts, pts.dropFirst()).map { simd_length($1 - $0) }
+                let total = segs.reduce(0, +)
+                guard total > 0 else { continue }
+                var s = clocks[i].truncatingRemainder(dividingBy: total)
+                for (j, len) in segs.enumerated() {
+                    if s <= len || j == segs.count - 1 {
+                        let a = pts[j], b = pts[j + 1], dir = b - a
+                        e.position = a + dir * (len > 0 ? min(1, s / len) : 0)
+                        e.orientation = simd_quatf(angle: atan2(dir.x, dir.z), axis: [0, 1, 0])
+                        break
+                    }
+                    s -= len
+                }
+            }
         }
 
-        // The sun by the hour: warm and low at the ends of the day, blue and dim at night, with
-        // desk lamps then.
+        // The sun by the hour: high from the north-west through the windows by day, a low blue
+        // moon at night with desk lamps.
         let hour = Int(Studio3DSpike.env["STORMO_OFFICE_HOUR"] ?? "") ?? Calendar.current.component(.hour, from: Date())
         let day = (7..<19).contains(hour)
         let sun = DirectionalLight()
-        sun.light.color = day ? NSColor(calibratedRed: 1, green: 0.92, blue: 0.8, alpha: 1) : NSColor(calibratedRed: 0.55, green: 0.62, blue: 0.9, alpha: 1)
-        sun.light.intensity = day ? 3200 : 500
+        sun.light.color = day ? NSColor(calibratedRed: 1, green: 0.9, blue: 0.75, alpha: 1) : NSColor(calibratedRed: 0.55, green: 0.62, blue: 0.9, alpha: 1)
+        sun.light.intensity = day ? 3600 : 700
         if Studio3DSpike.env["STORMO_3D_NOSHADOW"] == nil {
             sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: 45, depthBias: 1)
         }
-        sun.look(at: c, from: c + (day ? [-4, 6, -1.5] : [2, 6, 3]), relativeTo: nil)
-        root.addChild(sun)
+        sun.look(at: c, from: c + (day ? [-2.5, 8.5, -3.2] : [2, 6, 3]), relativeTo: nil)
+        stage.addChild(sun)
+        sky(day: day)
+        if var m = outside.components[ModelComponent.self] {
+            m.materials = [UnlitMaterial(color: day ? NSColor(calibratedRed: 1, green: 0.95, blue: 0.82, alpha: 1) : NSColor(calibratedRed: 0.12, green: 0.15, blue: 0.28, alpha: 1))]
+            outside.components.set(m)
+        }
         if !day {
             for ws in plan.workstations where ws.office == office.unit.id {
                 let lamp = PointLight()
@@ -202,16 +354,17 @@ extension Studio3DARView {
                 lamp.light.intensity = 9000
                 lamp.light.attenuationRadius = 2.2
                 lamp.position = world(CGPoint(x: ws.rect.minX + 18, y: ws.rect.minY + 22), y: 1.1)
-                root.addChild(lamp)
+                stage.addChild(lamp)
             }
         }
+        guard isCurrent(generation) else { return }
+        root.addChild(stage)
+        onFrame = walkerFrame
+        for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }
         let aspect = Float(max(1, bounds.height) / max(1, bounds.width))
-        addCamera(root, target: c + [0, 0.3, 0], halfHeight: max(w * 0.56 * aspect, d * 0.62), pitch: [0, 5, 4])
-        // The sky's light: full by day, a fraction at night (the lamps carry the desks).
-        environment.lighting.intensityExponent = day ? 0 : -2.2
+        aimTelephoto(at: c + [0, 0.3, 0], halfHeight: max(w * 0.56 * aspect, d * 0.62))
         print("3d-room: \(office.unit.id) \(people.count) people, built in \(String(format: "%.2f", Date().timeIntervalSince(started))) s, hour \(hour)")
 
-        // Self-check: a click on each seated person resolves to them.
         try? await Task.sleep(for: .seconds(2))
         for a in people {
             guard let e = root.findEntity(named: "agent:\(a.id)"),
@@ -219,27 +372,5 @@ extension Studio3DARView {
             print("3d-click-check: \(a.id) -> \(agent(at: p) ?? "nothing")")
         }
     }
-
-    /// Walks a person along floor points at a steady pace, facing the way they go, looping.
-    private func walk(_ e: Entity, along route: [CGPoint]) async {
-        let pts = route.map { world($0) }
-        guard pts.count > 1 else { return }
-        while e.parent != nil {
-            e.position = pts[0]
-            for (a, b) in zip(pts, pts.dropFirst()) {
-                let dir = b - a, len = simd_length(dir)
-                guard len > 0.01 else { continue }
-                // The models face +z: turn them to face the way they walk.
-                let rot = simd_quatf(angle: atan2(dir.x, dir.z), axis: [0, 1, 0])
-                e.orientation = rot
-                e.move(to: Transform(scale: e.scale, rotation: rot, translation: b), relativeTo: nil, duration: TimeInterval(len / 0.9), timingFunction: .linear)
-                try? await Task.sleep(for: .seconds(Double(len / 0.9)))
-            }
-        }
-    }
-}
-
-private extension Array {
-    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 #endif
