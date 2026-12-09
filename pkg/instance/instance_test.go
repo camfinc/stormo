@@ -187,3 +187,28 @@ func TestOfficeFloors(t *testing.T) {
 		}
 	}
 }
+
+func TestOfficeRoomStyle(t *testing.T) {
+	inst, err := load(t, "office:\n  units:\n    sales:\n      mood: social\n      decor: [sofa, plants]\n      frames: [office/sales/team.jpg, art.PNG]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := inst.OfficeUnits["sales"]
+	if u.Mood != "social" || len(u.Decor) != 2 || len(u.Frames) != 2 {
+		t.Errorf("sales = %+v", u)
+	}
+	if got, want := inst.FramePath("sales", 0), filepath.Join(inst.Root, "office", "sales", "team.jpg"); got != want {
+		t.Errorf("frame 0 = %q, want %q", got, want)
+	}
+	if inst.FramePath("sales", 2) != "" || inst.FramePath("nobody", 0) != "" {
+		t.Error("a picture that is not declared has a path")
+	}
+	for _, f := range []string{"../outside.jpg", "/etc/hosts.jpg", "notes.txt", "a/../../b.png"} {
+		if _, err := load(t, "office:\n  units:\n    sales:\n      frames: [\""+f+"\"]\n"); err == nil || !strings.Contains(err.Error(), "inside the instance") {
+			t.Errorf("%q: err = %v", f, err)
+		}
+	}
+	if _, err := load(t, "office:\n  units:\n    sales:\n      frames: [a.png, b.png, c.png, d.png, e.png, f.png, g.png]\n"); err == nil || !strings.Contains(err.Error(), "at most 6") {
+		t.Errorf("seven pictures: err = %v", err)
+	}
+}

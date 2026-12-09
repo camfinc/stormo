@@ -574,3 +574,41 @@ func TestWebUIOffByDefault(t *testing.T) {
 		}
 	}
 }
+
+// A room's pictures (office.units.<unit>.frames): served like the avatars, open, only those declared.
+func TestOfficeFrames(t *testing.T) {
+	dir, inst := fixture(t)
+	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 32))
+	write(t, filepath.Join(inst.Root, "office", "sales", "team.png"), string(png))
+	u := inst.OfficeUnits["sales"]
+	u.Frames = []string{"office/sales/team.png", "office/sales/gone.png"}
+	inst.OfficeUnits["sales"] = u
+	f := NewFleet(FleetOptions{Inst: inst, ReposDir: dir, Ps: ps})
+	c, err := StartCore(CoreOptions{Inst: inst, Port: 0, Fleet: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	get := func(p string) (int, string, []byte) {
+		t.Helper()
+		r, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d%s", c.Addr.Port, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		return r.StatusCode, r.Header.Get("Content-Type"), b
+	}
+	if code, kind, body := get("/office/frames/sales/0"); code != 200 || kind != "image/png" || string(body) != string(png) {
+		t.Errorf("frame 0: %d %s (%d bytes)", code, kind, len(body))
+	}
+	for _, p := range []string{"/office/frames/sales/1", "/office/frames/sales/2", "/office/frames/ghost/0"} {
+		if code, _, _ := get(p); code != 404 {
+			t.Errorf("%s: %d, want 404", p, code)
+		}
+	}
+	// Anything else under /office/frames is not a picture route at all: never served.
+	if code, _, body := get("/office/frames/sales/..%2F..%2Fstormo.yaml"); code == 200 || strings.Contains(string(body), "slug") {
+		t.Errorf("a path out of the instance was served: %d", code)
+	}
+}

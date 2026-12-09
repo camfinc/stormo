@@ -101,7 +101,9 @@ var uiFiles = map[string]struct {
 
 var (
 	avatarPath = regexp.MustCompile(`^/avatars/([a-z][a-z0-9-]*)\.png$`)
-	agentPath  = regexp.MustCompile(`^/api/agents/([a-z][a-z0-9-]*)/(timeline|activity)$`)
+	// A room's picture (stormo.yaml office.units.<unit>.frames[n]).
+	framePath = regexp.MustCompile(`^/office/frames/([a-z0-9][a-z0-9_-]*)/([0-9])$`)
+	agentPath = regexp.MustCompile(`^/api/agents/([a-z][a-z0-9-]*)/(timeline|activity)$`)
 )
 
 var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
@@ -1056,6 +1058,24 @@ func StartCore(o CoreOptions) (*Core, error) {
 			w.Header().Set("Content-Type", f.ct)
 			w.Header().Set("Cache-Control", "no-cache")
 			_, _ = w.Write(f.body)
+			return
+		}
+		if m := framePath.FindStringSubmatch(path); m != nil && get {
+			n, _ := strconv.Atoi(m[2])
+			file := inst.FramePath(m[1], n)
+			st, err := os.Stat(file)
+			if file == "" || err != nil || st.IsDir() || st.Size() > 12<<20 {
+				writeJSONBody(w, 404, errBody("not_found", "no such picture"))
+				return
+			}
+			body, err := os.ReadFile(file)
+			if err != nil {
+				writeJSONBody(w, 404, errBody("not_found", "no such picture"))
+				return
+			}
+			w.Header().Set("Content-Type", http.DetectContentType(body))
+			w.Header().Set("Cache-Control", "max-age=300")
+			_, _ = w.Write(body)
 			return
 		}
 		if m := avatarPath.FindStringSubmatch(path); m != nil && get {

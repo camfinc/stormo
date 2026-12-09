@@ -22,7 +22,7 @@ func openView(path string) bool {
 	case "/", "/review", "/api/core", "/api/instance", "/api/fleet", "/api/timeline", "/api/gateway", "/api/gateway/models", "/api/learning":
 		return true
 	}
-	if uiFiles[path].body != nil || avatarPath.MatchString(path) {
+	if uiFiles[path].body != nil || avatarPath.MatchString(path) || framePath.MatchString(path) {
 		return true
 	}
 	if m := agentPath.FindStringSubmatch(path); m != nil && m[2] == "timeline" {

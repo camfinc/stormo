@@ -20,6 +20,8 @@ office:
   clocks:
     - { city: New York, tz: America/New_York }
     - { city: Lisbon, tz: Europe/Lisbon }
+  # units:
+  #   sales: {mood: social, decor: [sofa, plants], frames: [office/sales/team.jpg]}   # a room's style
   # floors:                  # storeys, ground floor first: the unit ids on each (default: one floor)
   #   - [sales]
 

@@ -71,6 +71,44 @@ type OfficeUnit struct {
 	// Head is the agent who leads the unit: they work in an office of their own beside the unit's,
 	// on its floor ("Head of <unit>"). An agent of that unit (stormo check).
 	Head string `json:"head,omitempty" yaml:"head"`
+	// Mood styles the room as one: a preset of floor, wall, accents and decor (focus | creative |
+	// calm | library | social); floor, wall and decor set here win over it.
+	Mood string `json:"mood,omitempty" yaml:"mood"`
+	// Decor: the room's accessories (plant, plants, rug, sofa, armchair, bookshelf, books,
+	// floor-lamp, side-table, coffee-table, bin), in the order they take the free corners.
+	Decor []string `json:"decor,omitempty" yaml:"decor"`
+	// Frames: pictures on the room's walls, images in the instance (relative paths, .png or .jpg),
+	// at most MaxFrames; served at /office/frames/<unit>/<n>.
+	Frames []string `json:"frames,omitempty" yaml:"frames"`
+}
+
+// MaxFrames is how many pictures one room's walls hold.
+const MaxFrames = 6
+
+// FramePath is a room's n-th picture as a path inside the instance, "" when there is none.
+func (i *Instance) FramePath(unit string, n int) string {
+	u, ok := i.OfficeUnits[unit]
+	if !ok || n < 0 || n >= len(u.Frames) {
+		return ""
+	}
+	return filepath.Join(i.Root, filepath.FromSlash(u.Frames[n]))
+}
+
+// officeFrames checks every room's pictures: relative paths inside the instance, images, few.
+func officeFrames(units map[string]OfficeUnit) error {
+	for unit, u := range units {
+		if len(u.Frames) > MaxFrames {
+			return fmt.Errorf("office.units.%s.frames: at most %d pictures", unit, MaxFrames)
+		}
+		for _, f := range u.Frames {
+			clean := filepath.ToSlash(filepath.Clean(f))
+			ext := strings.ToLower(filepath.Ext(clean))
+			if f == "" || filepath.IsAbs(f) || clean == ".." || strings.HasPrefix(clean, "../") || (ext != ".png" && ext != ".jpg" && ext != ".jpeg") {
+				return fmt.Errorf("office.units.%s.frames: %q is not a .png or .jpg path inside the instance", unit, f)
+			}
+		}
+	}
+	return nil
 }
 
 // ScrubRule is an instance PII rule: every match of Pattern (RE2) for which each Require pattern
@@ -368,6 +406,9 @@ func Parse(root string, body []byte) (*Instance, error) {
 	}
 	floors, err := officeFloors(raw.Office.Floors)
 	if err != nil {
+		return nil, &Error{fmt.Sprintf("%s: %v", path, err)}
+	}
+	if err := officeFrames(raw.Office.Units); err != nil {
 		return nil, &Error{fmt.Sprintf("%s: %v", path, err)}
 	}
 	if r := raw.Core.Returns; r != "" && r != "on" && r != "drain" && r != "stop" {

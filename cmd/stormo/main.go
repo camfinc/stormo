@@ -1012,6 +1012,11 @@ func check(inst *instance.Instance, ids []string) ([]checked, error) {
 		}
 	}
 	for unit, look := range inst.OfficeUnits {
+		for n, f := range look.Frames {
+			if st, err := os.Stat(inst.FramePath(unit, n)); err != nil || st.IsDir() {
+				return nil, fmt.Errorf("stormo.yaml office.units.%s.frames: %s is not a file in the instance", unit, f)
+			}
+		}
 		if look.Head == "" {
 			continue
 		}

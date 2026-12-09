@@ -73,6 +73,12 @@ office:
       floor: wood                 # wood | carpet | concrete | library
       head: ana                   # the unit's lead (one of its agents): their own office, "Head of Sales",
                                   # beside the unit's on its floor, in its look (stormo check: an agent of sales)
+      mood: social                # the room styled as one: focus | creative | calm | library | social picks its
+                                  # floor, wall, accent colours and decor; what is set here wins over it
+      decor: [sofa, rug, plants]  # accessories, taking the free corners in order: plant, plants, rug, sofa,
+                                  # armchair, bookshelf, books, floor-lamp, side-table, coffee-table, bin
+      frames: [office/sales/team.jpg]  # pictures on its walls: .png/.jpg in the instance, up to 6
+                                  # (served at /office/frames/<unit>/<n>; stormo check: the files exist)
   floors:                         # storeys, ground floor first: the unit ids on each. Every floor has a
     - [sales, support]            # lobby and a server room; the ground floor's keep the clocks, the core's
     - [research]                  # rack and the robot. Without it: one floor with every unit; a unit on no
