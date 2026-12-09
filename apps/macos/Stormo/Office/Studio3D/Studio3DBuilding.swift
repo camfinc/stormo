@@ -267,6 +267,7 @@ extension Studio3DRenderView {
                 lamp.position = world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: 1.1)
                 stage.addChild(lamp)
             }
+            guard Studio3DSpike.env["STORMO_3D_NOPEOPLE"] == nil else { continue }
             guard let a = agent, let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
             e.position = world(ws.seat, y: 0.1)
             e.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0])
@@ -281,7 +282,9 @@ extension Studio3DRenderView {
         sun.light.color = day ? NSColor(calibratedRed: 1, green: 0.9, blue: 0.75, alpha: 1) : NSColor(calibratedRed: 0.55, green: 0.62, blue: 0.9, alpha: 1)
         sun.light.intensity = day ? 3600 : 700
         let distance = Float(Studio3DSpike.env["STORMO_3D_DISTANCE"] ?? "") ?? 45
-        sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: distance + 20, depthBias: 1)
+        if Studio3DSpike.env["STORMO_3D_NOSHADOW"] == nil {
+            sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: distance + 20, depthBias: 1)
+        }
         sun.look(at: center, from: center + (day ? [-2.5, 8.5, -3.2] : [2, 6, 3]), relativeTo: nil)
         stage.addChild(sun)
 
@@ -297,10 +300,12 @@ extension Studio3DRenderView {
 
         guard isCurrent(generation) else { return }
         self.live = live
-        onFrame = { [weak self] _ in
+        if Studio3DSpike.env["STORMO_3D_NOANIM"] != nil {
+            for (e, _) in live.people.values { e.stopAllAnimations() }
+        } else { onFrame = { [weak self] _ in
             guard let self, let fleet = self.latestFleet, let live = self.live else { return }
             live.tick(fleet: fleet, now: Int64(Date().timeIntervalSince1970 * 1000) + self.clockOffset)
-        }
+        } }
         sky(day: day)
         root.addChild(stage)
         for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }

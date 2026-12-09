@@ -63,6 +63,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         metal.enableSetNeedsDisplay = false
         metal.delegate = self
         metal.autoresizingMask = [.width, .height]
+        if let scale = Double(Studio3DSpike.env["STORMO_3D_SCALE"] ?? "") { renderScale = scale }
         addSubview(metal)
         renderer.entities.append(root)
         root.addChild(camera)
@@ -122,6 +123,10 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
 
     // MARK: Frames
 
+    /// Pixels drawn per point: the screen's scale by default; less draws fewer and lets the layer
+    /// scale the frame up.
+    private var renderScale: Double?
+
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { target = nil }
 
     func draw(in view: MTKView) {
@@ -130,6 +135,11 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         last = now
         onFrame?(dt)
         followPlates()
+        if let renderScale {
+            view.autoResizeDrawable = false
+            let want = CGSize(width: (view.bounds.width * renderScale).rounded(), height: (view.bounds.height * renderScale).rounded())
+            if view.drawableSize != want { view.drawableSize = want }
+        }
         guard let drawable = view.currentDrawable else { return }
         let size = (drawable.texture.width, drawable.texture.height)
         if target == nil || target!.width != size.0 || target!.height != size.1 {
