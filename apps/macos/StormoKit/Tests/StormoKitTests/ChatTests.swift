@@ -50,6 +50,14 @@ import Testing
         #expect(list[2].trustExplanation(agent: "Atlas").contains("it waits for you"))
     }
 
+    @Test func channelsFromCLI() throws {
+        let line = #"{"event":"result","data":{"agent":"atlas","conversations":[{"id":"swarm-local","source":"api_server","messages":2,"ended":false,"channel":"direct"},{"id":"whatsapp-9","source":"api_server","messages":2,"ended":false,"channel":"whatsapp"},{"id":"swarm-bus-3","source":"api_server","messages":2,"ended":false,"channel":"swarm"},{"id":"c","source":"cron","messages":1,"ended":true,"channel":"schedule"},{"id":"o","source":"cli","messages":1,"ended":true,"channel":"cli"}]}}"#
+        let list = try #require(try CLIEvent(line: line)?.decode(ConversationsResult.self)).conversations
+        #expect(list.map(\.place) == [.direct, .whatsapp, .swarm, .schedule, .other])
+        #expect(list.map(\.isDirect) == [true, false, false, false, false])
+        #expect(list[1].sourceLabel == "WhatsApp" && list[2].sourceLabel == "Between agents")
+    }
+
     @Test func olderCLIWithoutFlags() throws {
         // A stormo from before the flags: nothing is flagged.
         let line = #"{"event":"result","data":{"agent":"atlas","conversations":[{"id":"a","source":"slack","messages":4,"ended":false}]}}"#
@@ -132,6 +140,11 @@ actor FakeChat: ChatBackend {
 
     func send(_ agent: String, session: String, message: String) async throws -> ChatReply {
         try check()
+        if sessions[session] == nil {
+            // The engines create a conversation sent to before it exists (the ongoing chat).
+            sessions[session] = Transcript(agent: agent, id: session, tip: session, compacted: false, messages: [])
+            list.insert(Conversation(id: session, channel: "direct"), at: 0)
+        }
         sessions[session]?.messages += [ChatMessage(id: "u\(message)", role: "user", content: message),
                                         ChatMessage(id: "a\(message)", role: "assistant", content: "echo \(message)")]
         // "say …" answers with a voice note alone, "tell …" with a note whose transcript reads apart.
@@ -175,24 +188,67 @@ actor FakeChat: ChatBackend {
         for _ in 0..<200 where store.isSending { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
-    @Test func firstMessageStartsAConversation() async {
-        let fake = FakeChat([Conversation(id: "slack1", source: "slack", messages: 3)])
+    @Test func choosingAnAgentOpensItsOngoingChat() async {
+        let fake = FakeChat([Conversation(id: "wa", channel: "whatsapp"), Conversation(id: "slack1", source: "slack", messages: 3)])
         let store = ChatStore(backend: fake)
         await store.selectAgent("ada")
-        #expect(store.selection == "slack1" && !store.canSend)
+        // Not started yet: open and empty, and the first message starts it.
+        #expect(store.isOngoing && store.canSend && store.problem == nil)
+        #expect(store.transcript?.messages == [] && store.selected?.isDirect == true)
 
-        await store.open(nil)
-        #expect(store.canSend)
         store.send("Hello there")
         #expect(store.visiblePending?.text == "Hello there")
         await waitForTurn(store)
-        #expect(store.selection == "api_1")
+        #expect(store.isOngoing && store.conversations.first?.id == ChatStore.ongoing)
         #expect(store.transcript?.messages.map(\.content) == ["Hello there", "echo Hello there"])
-        #expect(store.conversations.first?.id == "api_1" && store.conversations.first?.title == "Hello there")
+        #expect(await fake.next == 0, "the ongoing chat is not a new conversation")
+
+        // Another conversation, then back: the agent again opens the ongoing chat.
+        await store.open("slack1")
+        #expect(!store.isOngoing && !store.canSend)
+        await store.selectAgent("ada")
+        #expect(store.isOngoing && store.transcript?.messages.count == 2)
+    }
+
+    @Test func aNewConversationIsItsOwn() async {
+        let fake = FakeChat()
+        let store = ChatStore(backend: fake)
+        await store.selectAgent("ada")
+        await store.open(nil)
+        #expect(store.canSend && store.selection == nil)
+        store.send("A side question")
+        await waitForTurn(store)
+        #expect(store.selection == "api_1")
+        #expect(store.transcript?.messages.map(\.content) == ["A side question", "echo A side question"])
+        #expect(store.conversations.first?.id == "api_1" && store.conversations.first?.title == "A side question")
 
         store.send("Again")
         await waitForTurn(store)
         #expect(store.transcript?.messages.count == 4 && store.selection == "api_1")
+    }
+
+    @Test func channelConversationsTakeNoMessages() async {
+        let fake = FakeChat([Conversation(id: "whatsapp-1", channel: "whatsapp"), Conversation(id: "swarm-bus-4", channel: "swarm"),
+                             Conversation(id: "whatsapp-old")])
+        let store = ChatStore(backend: fake)
+        await store.selectAgent("ada")
+        await store.open("whatsapp-1")
+        #expect(!store.canSend && store.selected?.sourceLabel == "WhatsApp")
+        await store.open("swarm-bus-4")
+        #expect(!store.canSend && store.selected?.sourceLabel == "Between agents")
+        // An older stormo gives no channel: its source decides.
+        await store.open("whatsapp-old")
+        #expect(store.canSend)
+    }
+
+    @Test func showingAnotherAgentsConversation() async {
+        let fake = FakeChat([Conversation(id: "s", source: "slack")])
+        let store = ChatStore(backend: fake)
+        await store.selectAgent("ada")
+        await store.show(agent: "bob", conversation: "s")
+        #expect(store.agent == "bob" && store.selection == "s" && store.conversations.map(\.id) == ["s"])
+        await store.selectAgent("bob")
+        #expect(store.isOngoing)
     }
 
     @Test func aVoiceNoteStaysWithItsReply() async throws {
@@ -214,10 +270,10 @@ actor FakeChat: ChatBackend {
 
         await store.open(nil)
         #expect(store.voiceNote(for: rows[1]) == nil)
-        await store.open("api_1")
+        await store.open(ChatStore.ongoing)
         #expect(store.voiceNote(for: rows[1]) != nil)
-        await store.clear("api_1")
-        #expect(store.voiceNotes.isEmpty)
+        await store.clear(ChatStore.ongoing)
+        #expect(store.voiceNotes.isEmpty && store.isOngoing && store.transcript?.messages == [])
     }
 
     @Test func notRunningIsReported() async {
@@ -252,11 +308,13 @@ actor FakeChat: ChatBackend {
         let fake = FakeChat([Conversation(id: "a"), Conversation(id: "b"), Conversation(id: "s", source: "slack")])
         let store = ChatStore(backend: fake)
         await store.selectAgent("ada")
-        #expect(store.selection == "a")
+        await store.open("a")
         await store.clear("a")
-        #expect(store.selection == nil && store.conversations.map(\.id) == ["b", "s"])
+        // Back to the ongoing chat.
+        #expect(store.isOngoing && store.conversations.map(\.id) == ["b", "s"])
+        await store.open("b")
         await store.clearAll()
-        #expect(store.conversations.map(\.id) == ["s"])
+        #expect(store.isOngoing && store.conversations.map(\.id) == ["s"])
     }
 }
 
@@ -320,7 +378,7 @@ actor FakeChat: ChatBackend {
     }
 
     @Test func aFollowUpAppearsWithoutReopening() async {
-        let fake = FakeChat([Conversation(id: "api_1")])
+        let fake = FakeChat([Conversation(id: ChatStore.ongoing)])
         let store = store(fake)
         await store.selectAgent("ada")
         store.observe(running())
@@ -330,17 +388,17 @@ actor FakeChat: ChatBackend {
         try? await Task.sleep(for: .milliseconds(120))
         #expect(store.transcript == before, "nothing changed, nothing replaced")
 
-        await fake.append("api_1", ChatMessage(id: "9", role: "user", content: "Say hola", source: "follow_up"))
-        await fake.append("api_1", ChatMessage(id: "10", role: "assistant", content: "hola"))
+        await fake.append(ChatStore.ongoing, ChatMessage(id: "9", role: "user", content: "Say hola", source: "follow_up"))
+        await fake.append(ChatStore.ongoing, ChatMessage(id: "10", role: "assistant", content: "hola"))
         await wait { store.transcript?.messages.count == 2 }
         #expect(store.transcript?.messages.map(\.content) == ["Say hola", "hola"])
         #expect(store.transcript?.messages.first?.isFollowUp == true)
     }
 
     @Test func aReadWithTheSameRowsIsNotShown() async throws {
-        let fake = FakeChat([Conversation(id: "api_1")])
+        let fake = FakeChat([Conversation(id: ChatStore.ongoing)])
         let store = ChatStore(backend: fake)
-        await fake.append("api_1", ChatMessage(id: "1", role: "user", content: "hi"))
+        await fake.append(ChatStore.ongoing, ChatMessage(id: "1", role: "user", content: "hi"))
         await store.selectAgent("ada")
         let shown = try #require(store.transcript)
         #expect(!store.apply(shown), "the same rows")
@@ -351,7 +409,7 @@ actor FakeChat: ChatBackend {
     }
 
     @Test func noReadsWhileHiddenOrStopped() async {
-        let fake = FakeChat([Conversation(id: "api_1")])
+        let fake = FakeChat([Conversation(id: ChatStore.ongoing)])
         let store = store(fake)
         await store.selectAgent("ada")
         store.isVisible = false
@@ -391,5 +449,74 @@ actor FakeChat: ChatBackend {
         #expect(store.nudged)
         store.observe(running("bob"))
         #expect(!store.agentRunning)
+    }
+}
+
+/// Agents' conversations in memory, by agent; an agent not listed is not running.
+actor FakeFleetChat: ChatBackend {
+    var lists: [String: [Conversation]]
+
+    init(_ lists: [String: [Conversation]]) { self.lists = lists }
+
+    func set(_ agent: String, _ list: [Conversation]?) { lists[agent] = list }
+
+    func conversations(_ agent: String) async throws -> [Conversation] {
+        guard let l = lists[agent] else { throw CLIError(code: "not_running", message: "\(agent): not running locally", status: 1, stderr: "") }
+        return l
+    }
+
+    func transcript(_ agent: String, _ id: String) async throws -> Transcript { throw CLIError(code: "not_found", message: "", status: 1, stderr: "") }
+    func newConversation(_ agent: String, title: String?) async throws -> Transcript { throw CLIError(code: "unsupported", message: "", status: 1, stderr: "") }
+    func send(_ agent: String, session: String, message: String) async throws -> ChatReply { throw CLIError(code: "unsupported", message: "", status: 1, stderr: "") }
+    func clearConversation(_ agent: String, _ id: String) async throws -> ClearResult { throw CLIError(code: "unsupported", message: "", status: 1, stderr: "") }
+    func clearConversations(_ agent: String) async throws -> ClearResult { throw CLIError(code: "unsupported", message: "", status: 1, stderr: "") }
+    func trust(agent: String, id: String) async throws -> TrustResult { throw CLIError(code: "unsupported", message: "", status: 1, stderr: "") }
+}
+
+@MainActor @Suite struct ChatMonitorTests {
+    let fake = FakeFleetChat([
+        "ada": [Conversation(id: "swarm-local", title: "Plans", lastActive: "2026-10-09T10:00:00Z", channel: "direct"),
+                Conversation(id: "whatsapp-1", preview: "Quote for Lisbon", lastActive: "2026-10-09T12:00:00Z", marked: true, channel: "whatsapp")],
+        "bob": [Conversation(id: "swarm-bus-2", preview: "Need a cover", lastActive: "2026-10-09T11:00:00Z", channel: "swarm"),
+                Conversation(id: "cron_1", source: "cron", lastActive: "2026-10-09T09:00:00Z")],
+    ])
+
+    @Test func everyAgentNewestFirst() async {
+        let monitor = ChatMonitor(backend: fake)
+        await monitor.refresh(agents: ["ada", "bob", "cy"])
+        #expect(monitor.rows.map(\.id) == ["ada/whatsapp-1", "bob/swarm-bus-2", "ada/swarm-local", "bob/cron_1"])
+        #expect(monitor.unread == ["cy"] && monitor.flagged == 1)
+
+        // An agent that stops answering keeps what it had; one no longer in the fleet goes.
+        await fake.set("bob", nil)
+        await monitor.refresh(agents: ["bob"])
+        #expect(monitor.rows.map(\.id) == ["bob/swarm-bus-2", "bob/cron_1"] && monitor.unread == ["bob"])
+    }
+
+    @Test func filters() async {
+        let monitor = ChatMonitor(backend: fake)
+        await monitor.refresh(agents: ["ada", "bob"])
+        let names = ["ada": "Ada", "bob": "Bob"]
+        monitor.filter = ChatFilter(agent: "ada")
+        #expect(monitor.filtered(names: names).map(\.id) == ["ada/whatsapp-1", "ada/swarm-local"])
+        monitor.filter = ChatFilter(place: .swarm)
+        #expect(monitor.filtered(names: names).map(\.id) == ["bob/swarm-bus-2"])
+        monitor.filter = ChatFilter(place: .schedule)
+        #expect(monitor.filtered(names: names).map(\.id) == ["bob/cron_1"], "an older stormo's cron row")
+        monitor.filter = ChatFilter(flaggedOnly: true)
+        #expect(monitor.filtered(names: names).map(\.id) == ["ada/whatsapp-1"])
+        monitor.filter = ChatFilter(text: "lisbon quote")
+        #expect(monitor.filtered(names: names).map(\.id) == ["ada/whatsapp-1"])
+        monitor.filter = ChatFilter(text: "bob cover")
+        #expect(monitor.filtered(names: names).map(\.id) == ["bob/swarm-bus-2"], "the agent's name counts")
+        monitor.filter = ChatFilter()
+        #expect(monitor.filtered(names: names).count == 4)
+    }
+
+    @Test func theOpenAgentsListIsTakenIn() async {
+        let monitor = ChatMonitor(backend: fake)
+        await monitor.refresh(agents: ["ada", "bob"])
+        monitor.merge(agent: "ada", conversations: [Conversation(id: "swarm-local", lastActive: "2026-10-09T13:00:00Z", channel: "direct")])
+        #expect(monitor.rows.map(\.id) == ["ada/swarm-local", "bob/swarm-bus-2", "bob/cron_1"] && monitor.flagged == 0)
     }
 }

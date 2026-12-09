@@ -117,9 +117,15 @@ public struct PendingTurn: Equatable, Sendable {
     public var started: Date
 }
 
-/// The Chat section: one agent's conversations, the open one's transcript, a turn in flight.
+/// The Chat section: one agent's conversations, the open one's transcript, a turn in flight. Each
+/// agent has one ongoing chat with the owner (`ongoing`), opened when the agent is chosen; other
+/// conversations are opened on purpose.
 @MainActor @Observable
 public final class ChatStore {
+    /// The owner's ongoing chat with an agent: `stormo chat`'s default session (docs/api.md), so the
+    /// app and the CLI continue the same conversation. Sending to it creates it.
+    public static let ongoing = "swarm-local"
+
     public var backend: (any ChatBackend)?
     public private(set) var agent: String?
     public private(set) var conversations: [Conversation] = []
@@ -181,7 +187,14 @@ public final class ChatStore {
 
     public var isSending: Bool { pending != nil }
 
-    public var selected: Conversation? { conversations.first { $0.id == selection } }
+    /// The open conversation's row; the ongoing chat has one before its first message too.
+    public var selected: Conversation? {
+        if let c = conversations.first(where: { $0.id == selection }) { return c }
+        return selection == Self.ongoing ? Conversation(id: Self.ongoing, channel: "direct") : nil
+    }
+
+    /// The agent's ongoing chat is open.
+    public var isOngoing: Bool { selection == Self.ongoing }
 
     /// The open conversation takes messages: a new one, or one started through the API.
     public var canSend: Bool { selection == nil || (selected?.isDirect ?? true) }
@@ -192,17 +205,36 @@ public final class ChatStore {
         return p
     }
 
+    /// Chooses an agent and opens its ongoing chat (the same agent again: back to that chat).
     public func selectAgent(_ id: String?) async {
-        guard id != agent else { return }
+        guard id != agent else {
+            if id != nil, !isOngoing { await open(Self.ongoing) }
+            return
+        }
+        switchAgent(id)
+        guard id != nil else { return }
+        selection = Self.ongoing
+        await refreshList()
+        await open(Self.ongoing)
+    }
+
+    /// Opens conversation id of agent (from the overview of all chats): the agent's ongoing chat
+    /// only when that is the one asked for.
+    public func show(agent id: String, conversation: String) async {
+        if id != agent {
+            switchAgent(id)
+            selection = conversation
+        }
+        await open(conversation)
+        await refreshList()
+    }
+
+    private func switchAgent(_ id: String?) {
         agent = id
         conversations = []
         selection = nil
         transcript = nil
         problem = nil
-        await refreshList()
-        if let first = conversations.first(where: \.isDirect) ?? conversations.first {
-            await open(first.id)
-        }
     }
 
     /// Reads the agent's conversations; a quiet read (the background refresh) shows no progress
@@ -246,7 +278,11 @@ public final class ChatStore {
         } catch {
             guard agent == self.agent, selection == id else { return false }
             let p = ChatProblem(error)
-            if p.kind == .notFound {
+            if p.kind == .notFound && id == Self.ongoing {
+                // Not started yet, or cleared: the first message creates it.
+                conversations.removeAll { $0.id == id }
+                return apply(Transcript(agent: agent, id: id, tip: id, compacted: false, messages: []))
+            } else if p.kind == .notFound {
                 // Cleared elsewhere.
                 conversations.removeAll { $0.id == id }
                 selection = nil
@@ -458,8 +494,8 @@ public final class ChatStore {
         voiceNotes["\(agent)/\(id)"] = nil
         conversations.removeAll { $0.id == id }
         if selection == id {
-            selection = nil
-            transcript = nil
+            // Back to the ongoing chat (empty, when that was the one cleared).
+            await open(Self.ongoing)
         }
     }
 
@@ -500,8 +536,7 @@ public final class ChatStore {
         }
         guard agent == self.agent else { return }
         if let s = selected, s.isDirect {
-            selection = nil
-            transcript = nil
+            await open(Self.ongoing)
         }
         await refreshList()
     }

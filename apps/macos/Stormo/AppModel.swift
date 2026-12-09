@@ -29,6 +29,8 @@ final class AppModel {
     let tables: TablesStore
     /// The Chat section's conversations (in memory only: they hold client data).
     let chat = ChatStore()
+    /// The Chat section's overview of every agent's conversations (in memory only, like chat).
+    let chatMonitor = ChatMonitor()
 
     /// The environment every stormo command gets (ShellEnvironment), nil until captured.
     private(set) var environment: [String: String]?

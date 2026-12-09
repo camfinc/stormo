@@ -2,11 +2,20 @@ import AppKit
 import StormoKit
 import SwiftUI
 
-/// Chat with an agent: its conversations (Slack threads and schedules read-only, direct ones to talk
-/// in), clearing them, trusting a flagged one, and the engine's automatic compaction shown where it
-/// happened.
+/// What the Chat section shows: one agent's chat, or every agent's conversations to look through.
+enum ChatPane: Hashable {
+    case all
+    case agent(String)
+}
+
+/// Chat with an agent: choosing one opens your ongoing chat with it (ChatStore.ongoing). Its other
+/// conversations (yours, its channels', its threads with other agents, its scheduled runs) open from
+/// its Conversations menu, a new one from the compose button; All Chats lists every agent's at once,
+/// filtered by agent, kind, flag and words. Clearing, trusting a flagged one, and the engine's
+/// automatic compaction shown where it happened.
 struct ChatView: View {
     @Environment(AppModel.self) private var model
+    @State private var pane: ChatPane?
 
     private var store: ChatStore { model.chat }
     private var agents: [FleetAgent] { model.fleet.fleet?.agents ?? [] }
@@ -20,12 +29,18 @@ struct ChatView: View {
                                        description: Text("Agents appear here once the core has polled the fleet."))
             } else {
                 HSplitView {
-                    ChatAgentList(agents: agents)
-                        .frame(minWidth: 170, idealWidth: 200, maxWidth: 260, maxHeight: .infinity)
-                    ConversationList()
-                        .frame(minWidth: 220, idealWidth: 260, maxWidth: 360, maxHeight: .infinity)
-                    TranscriptPane()
-                        .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    ChatSidebar(agents: agents, pane: $pane)
+                        .frame(minWidth: 180, idealWidth: 210, maxWidth: 260, maxHeight: .infinity)
+                    switch pane {
+                    case .all:
+                        AllChatsPane(pane: $pane)
+                    case .agent:
+                        TranscriptPane(context: .agent, pane: $pane)
+                            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                    case nil:
+                        ContentUnavailableView("Choose an agent", systemImage: "person.crop.circle")
+                            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -33,28 +48,77 @@ struct ChatView: View {
         .navigationTitle("Chat")
         .task(id: model.instances.active?.root) {
             store.use(model.cli, scope: model.instances.active?.root)
-            await pickAgent()
+            model.chatMonitor.use(model.cli, scope: model.instances.active?.root)
+            pickPane()
+            // Once, for the sidebar's count of flagged conversations; All Chats keeps it current.
+            await model.chatMonitor.refresh(agents: agents.map(\.id), quiet: true)
         }
-        .onChange(of: model.pinned?.url) { store.backend = model.cli }
-        .onChange(of: agents.map(\.id)) { Task { await pickAgent() } }
+        .onChange(of: model.pinned?.url) {
+            store.backend = model.cli
+            model.chatMonitor.backend = model.cli
+        }
+        .onChange(of: agents.map(\.id)) { pickPane() }
+        .onChange(of: pane) {
+            if case .agent(let id) = pane { Task { await store.selectAgent(id) } }
+        }
+        // What the open agent's chat reads of its conversations (a clear, a trust) shows in All Chats too.
+        .onChange(of: store.conversations) {
+            if let a = store.agent { model.chatMonitor.merge(agent: a, conversations: store.conversations) }
+        }
     }
 
-    /// Opens the first agent on shift once the fleet is known, if none is chosen.
-    private func pickAgent() async {
-        guard store.agent == nil, let first = agents.first(where: { $0.state == "running" }) ?? agents.first else { return }
-        await store.selectAgent(first.id)
+    /// Opens the agent already chosen, else the first one on shift, once the fleet is known.
+    private func pickPane() {
+        guard pane == nil, !agents.isEmpty else { return }
+        #if DEBUG
+        // STORMO_CHAT: all, an agent, or agent/conversation (opened once the agent's chat is up).
+        if let s = ProcessInfo.processInfo.environment["STORMO_CHAT"], !s.isEmpty {
+            let parts = s.split(separator: "/", maxSplits: 1).map(String.init)
+            pane = parts[0] == "all" ? .all : .agent(parts[0])
+            if parts.count == 2 {
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    await store.open(parts[1])
+                }
+            }
+            return
+        }
+        #endif
+        if let id = store.agent, agents.contains(where: { $0.id == id }) {
+            pane = .agent(id)
+        } else if let first = agents.first(where: { $0.state == "running" }) ?? agents.first {
+            pane = .agent(first.id)
+        }
     }
 }
 
-// MARK: Agents
+// MARK: Sidebar
 
-private struct ChatAgentList: View {
+private struct ChatSidebar: View {
     @Environment(AppModel.self) private var model
     let agents: [FleetAgent]
+    @Binding var pane: ChatPane?
 
     var body: some View {
-        let store = model.chat
-        List(selection: Binding(get: { store.agent }, set: { id in Task { await store.selectAgent(id) } })) {
+        List(selection: $pane) {
+            HStack(spacing: 8) {
+                Image(systemName: "tray.full")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26)
+                Text("All Chats").fontWeight(.medium)
+                Spacer()
+                if model.chatMonitor.flagged > 0 {
+                        Text("\(model.chatMonitor.flagged)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.2), in: Capsule())
+                            .foregroundStyle(.orange)
+                            .help("Flagged conversations across the agents")
+                }
+            }
+            .padding(.vertical, 3)
+            .tag(ChatPane.all)
+
             Section("Agents") {
                 ForEach(agents) { a in
                     HStack(spacing: 8) {
@@ -68,7 +132,7 @@ private struct ChatAgentList: View {
                         }
                     }
                     .padding(.vertical, 2)
-                    .tag(Optional(a.id))
+                    .tag(ChatPane.agent(a.id))
                 }
             }
         }
@@ -76,148 +140,196 @@ private struct ChatAgentList: View {
     }
 }
 
-// MARK: Conversations
+// MARK: All chats
 
-private struct ConversationList: View {
+/// Every agent's conversations, newest first, with filters; the chosen one opens beside the list.
+private struct AllChatsPane: View {
     @Environment(AppModel.self) private var model
-    @State private var clearing: Conversation?
-    @State private var clearingAll = false
-    @State private var trusting: Conversation?
+    @Binding var pane: ChatPane?
+
+    private var monitor: ChatMonitor { model.chatMonitor }
+    private var agents: [FleetAgent] { model.fleet.fleet?.agents ?? [] }
 
     var body: some View {
-        let store = model.chat
-        VStack(spacing: 0) {
-            HStack {
-                Text(agentName).font(.headline).lineLimit(1)
-                Spacer()
-                if store.loadingList { ProgressView().controlSize(.small) }
-                Menu {
-                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refreshList() } }
+        HSplitView {
+            VStack(spacing: 0) {
+                filters
+                Divider()
+                list
+                if !monitor.unread.isEmpty {
                     Divider()
-                    Button("Clear All Direct Conversations…", systemImage: "trash", role: .destructive) { clearingAll = true }
-                        .disabled(!store.conversations.contains(where: \.isDirect))
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Text("Not read: \(monitor.unread.map(name).formatted(.list(type: .and))) (not running or not answering)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(store.agent == nil)
-                Button("New Conversation", systemImage: "square.and.pencil") { Task { await store.open(nil) } }
+            }
+            .frame(minWidth: 280, idealWidth: 340, maxWidth: 460, maxHeight: .infinity)
+            TranscriptPane(context: .all, pane: $pane)
+                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task {
+            await monitor.refresh(agents: agents.map(\.id))
+            monitor.startRefreshing { [model] in model.fleet.fleet?.agents.map(\.id) ?? [] }
+        }
+        .onDisappear { monitor.stopRefreshing() }
+    }
+
+    private var filters: some View {
+        @Bindable var monitor = monitor
+        return VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                TextField("Search conversations", text: $monitor.filter.text)
+                    .textFieldStyle(.roundedBorder)
+                if monitor.loading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Refresh", systemImage: "arrow.clockwise") {
+                        Task { await monitor.refresh(agents: agents.map(\.id)) }
+                    }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .help("New conversation (⇧⌘N)")
-                    .disabled(store.agent == nil)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 38)
-            Divider()
-            list(store)
-        }
-        .confirmationDialog("Clear this conversation?", isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } }), presenting: clearing) { c in
-            Button("Clear Conversation", role: .destructive) { Task { await store.clear(c.id) } }
-        } message: { c in
-            Text(c.isDirect
-                 ? "“\(c.displayTitle)” and its messages are deleted from \(agentName). What it learned stays."
-                 : "This \(c.sourceLabel) conversation is deleted from \(agentName)'s memory of it; the channel itself keeps its messages. A thread that continues starts with no history.")
-        }
-        .confirmationDialog("Clear all direct conversations with \(agentName)?", isPresented: $clearingAll) {
-            Button("Clear All", role: .destructive) { Task { await store.clearAll() } }
-        } message: {
-            Text("Every conversation started from Stormo is deleted. Slack threads and scheduled runs are kept.")
-        }
-        .trustConfirmation($trusting, agentName: agentName)
-    }
-
-    private var agentName: String {
-        guard let id = model.chat.agent else { return "Conversations" }
-        return model.fleet.fleet?.agents.first { $0.id == id }?.name ?? id
-    }
-
-    @ViewBuilder
-    private func list(_ store: ChatStore) -> some View {
-        if store.agent == nil {
-            ContentUnavailableView("Choose an agent", systemImage: "person.crop.circle")
-        } else if store.conversations.isEmpty && !store.loadingList {
-            ContentUnavailableView {
-                Label("No conversations", systemImage: "bubble.left.and.bubble.right")
-            } description: {
-                Text(store.problem?.kind == .notRunning ? "Start the agent to see its conversations." : "Write a message to start one.")
-            }
-        } else {
-            List(selection: Binding(get: { store.selection }, set: { id in Task { await store.open(id) } })) {
-                ForEach(store.conversations) { c in
-                    ConversationRow(conversation: c, sending: store.pending?.conversation == c.id || store.trusting == c.id)
-                        .tag(Optional(c.id))
-                        .contextMenu {
-                            if c.isFlagged {
-                                Button("Trust…", systemImage: "checkmark.shield") { trusting = c }
-                                    .disabled(store.trusting != nil)
-                                Divider()
-                            }
-                            Button("Clear Conversation…", systemImage: "trash", role: .destructive) { clearing = c }
-                        }
-                }
-            }
-            .listStyle(.inset)
-            .onDeleteCommand { if let c = store.selected { clearing = c } }
-        }
-    }
-}
-
-private struct ConversationRow: View {
-    let conversation: Conversation
-    let sending: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(conversation.displayTitle).fontWeight(.medium).lineLimit(1)
-                Spacer(minLength: 4)
-                if sending {
-                    ProgressView().controlSize(.mini)
-                } else if let d = conversation.activeDate {
-                    Text(d, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                        .font(.caption).foregroundStyle(.secondary)
+                    .help("Read every agent's conversations again")
                 }
             }
             HStack(spacing: 6) {
-                Label(conversation.sourceLabel, systemImage: symbol)
-                    .labelStyle(.titleAndIcon)
-                Text("\(conversation.messages) message\(conversation.messages == 1 ? "" : "s")")
-                if conversation.compacted == true {
-                    Image(systemName: "rectangle.compress.vertical")
-                        .help("Compacted automatically: older turns are kept as a summary")
+                Picker("Agent", selection: $monitor.filter.agent) {
+                    Text("All agents").tag(String?.none)
+                    Divider()
+                    ForEach(agents) { a in Text(a.name).tag(Optional(a.id)) }
                 }
-                if conversation.isFlagged {
-                    Spacer(minLength: 0)
-                    FlagLabel(conversation: conversation)
+                Picker("Kind", selection: $monitor.filter.place) {
+                    Text("All kinds").tag(ChatPlace?.none)
+                    Divider()
+                    ForEach(ChatPlace.allCases, id: \.self) { p in
+                        Label(p.label, systemImage: p.symbol).tag(Optional(p))
+                    }
+                }
+                Toggle(isOn: $monitor.filter.flaggedOnly) {
+                    Image(systemName: "flag.fill")
+                }
+                .toggleStyle(.button)
+                .help("Flagged conversations only")
+                Spacer(minLength: 0)
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+    }
+
+    @ViewBuilder
+    private var list: some View {
+        let names = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let rows = monitor.filtered(names: names)
+        if rows.isEmpty {
+            ContentUnavailableView {
+                Label(monitor.loading ? "Reading conversations…" : "No conversations", systemImage: "tray")
+            } description: {
+                if !monitor.filter.isEmpty && !monitor.loading {
+                    Text("Nothing matches these filters.")
+                }
+            } actions: {
+                if !monitor.filter.isEmpty && !monitor.loading {
+                    Button("Clear Filters") { monitor.filter = ChatFilter() }
                 }
             }
-            .lineLimit(1)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .frame(maxHeight: .infinity)
+        } else {
+            List(selection: selection) {
+                ForEach(rows) { r in
+                    MonitorRow(row: r, agent: model.fleet.agent(r.agent), sending: model.chat.pending?.agent == r.agent && model.chat.pending?.conversation == r.conversation.id)
+                        .tag(Optional(r.id))
+                }
+            }
+            .listStyle(.inset)
+        }
+    }
+
+    /// The open conversation, as a row id ("agent/conversation").
+    private var selection: Binding<String?> {
+        Binding(get: {
+            guard let a = model.chat.agent, let c = model.chat.selection else { return nil }
+            return "\(a)/\(c)"
+        }, set: { id in
+            guard let id, let r = monitor.rows.first(where: { $0.id == id }) else { return }
+            Task { await model.chat.show(agent: r.agent, conversation: r.conversation.id) }
+        })
+    }
+
+    private func name(_ id: String) -> String { model.fleet.agent(id)?.name ?? id }
+}
+
+private struct MonitorRow: View {
+    let row: MonitoredConversation
+    let agent: FleetAgent?
+    let sending: Bool
+
+    private var c: Conversation { row.conversation }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if let agent {
+                AgentBadge(agent: agent, size: 24)
+            } else {
+                Image(systemName: "person.crop.circle").font(.title2).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(agent?.name ?? row.agent).font(.caption.weight(.semibold))
+                    Label(c.sourceLabel, systemImage: c.place.symbol)
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if sending {
+                        ProgressView().controlSize(.mini)
+                    } else if let d = c.activeDate {
+                        Text(d, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text(title).lineLimit(2)
+                HStack(spacing: 6) {
+                    Text("\(c.messages) message\(c.messages == 1 ? "" : "s")")
+                    if c.compacted == true {
+                        Image(systemName: "rectangle.compress.vertical")
+                            .help("Compacted automatically: older turns are kept as a summary")
+                    }
+                    if c.isFlagged {
+                        Spacer(minLength: 0)
+                        FlagLabel(conversation: c)
+                    }
+                }
+                .lineLimit(1)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 3)
     }
 
-    private var symbol: String {
-        switch conversation.source {
-        case nil, "api_server": "bubble.left"
-        case "cron": "clock"
-        case "slack": "number"
-        default: "antenna.radiowaves.left.and.right"
-        }
+    private var title: String {
+        c.id == ChatStore.ongoing && c.title?.isEmpty != false ? "Ongoing chat" : c.displayTitle
     }
 }
 
 // MARK: Transcript
 
+/// Where the transcript is shown: an agent's own chat, or beside All Chats.
+enum TranscriptContext { case agent, all }
+
 private struct TranscriptPane: View {
     @Environment(AppModel.self) private var model
+    let context: TranscriptContext
+    @Binding var pane: ChatPane?
     @State private var draft = ""
     @State private var trusting: Conversation?
+    @State private var clearing: Conversation?
+    @State private var clearingAll = false
     @FocusState private var composing: Bool
 
     var body: some View {
@@ -225,13 +337,19 @@ private struct TranscriptPane: View {
         VStack(spacing: 0) {
             header(store)
             Divider()
+            if context == .agent, store.agent != nil, !store.isOngoing {
+                sideBar(store)
+                Divider()
+            }
             if let problem = store.problem {
                 ProblemBanner(problem: problem, agent: store.agent)
                 Divider()
             }
             messages(store)
-            Divider()
-            composer(store)
+            if store.agent != nil {
+                Divider()
+                composer(store)
+            }
         }
         .background(.background)
         .onChange(of: store.selection) { composing = true }
@@ -245,19 +363,39 @@ private struct TranscriptPane: View {
         }
         .onChange(of: openAgent, initial: true) { store.observe(openAgent) }
         .trustConfirmation($trusting, agentName: agentName)
+        .confirmationDialog(clearing?.id == ChatStore.ongoing ? "Start your chat with \(agentName) over?" : "Clear this conversation?",
+                            isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } }), presenting: clearing) { c in
+            Button(c.id == ChatStore.ongoing ? "Start Over" : "Clear Conversation", role: .destructive) { Task { await store.clear(c.id) } }
+        } message: { c in
+            Text(clearMessage(c))
+        }
+        .confirmationDialog("Clear all your conversations with \(agentName)?", isPresented: $clearingAll) {
+            Button("Clear All", role: .destructive) { Task { await store.clearAll() } }
+        } message: {
+            Text("Your ongoing chat and every other conversation you started from Stormo are deleted. WhatsApp chats, Slack threads, threads between agents and scheduled runs are kept. What \(agentName) learned stays.")
+        }
     }
 
     /// The fleet's row for the open agent (polled every 2.5 s anyway).
     private var openAgent: FleetAgent? { model.chat.agent.flatMap { model.fleet.agent($0) } }
 
+    private func clearMessage(_ c: Conversation) -> String {
+        if c.id == ChatStore.ongoing {
+            return "Your ongoing chat with \(agentName) is deleted and the next message starts it afresh. What it learned stays."
+        }
+        return c.isDirect
+            ? "“\(c.displayTitle)” and its messages are deleted from \(agentName). What it learned stays."
+            : "This \(c.sourceLabel) conversation is deleted from \(agentName)'s memory of it; the channel itself keeps its messages. A thread that continues starts with no history."
+    }
+
+    // MARK: Header
+
     private func header(_ store: ChatStore) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
+            if let a = openAgent { AgentBadge(agent: a, size: 30) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(store.selected?.displayTitle ?? "New conversation").font(.headline).lineLimit(1)
-                if let c = store.selected, let d = c.startedAt.flatMap(Date.init(chatTime:)) {
-                    Text("\(c.sourceLabel) · started \(d.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Text(title(store)).font(.headline).lineLimit(1)
+                subtitle(store).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             if store.transcript?.compacted == true {
@@ -267,29 +405,176 @@ private struct TranscriptPane: View {
                     .background(.quaternary, in: Capsule())
                     .help("The conversation grew past the model's context threshold, so the agent automatically folded its older turns into a summary and carried on. Only the turns since then are shown.")
             }
-            if let c = store.selected, c.isFlagged {
-                FlagLabel(conversation: c)
-                    .font(.caption)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Color.orange.opacity(0.12), in: Capsule())
-                if store.trusting == c.id {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button("Trust…") { trusting = c }
-                        .controlSize(.small)
-                        .disabled(store.trusting != nil)
-                        .help("Clear the flag on this conversation")
-                }
+            if context == .all || store.isOngoing { flag(store) }
+            if store.loadingList || store.loadingTranscript { ProgressView().controlSize(.small) }
+            if context == .agent {
+                conversationsMenu(store)
+                Button("New Conversation", systemImage: "square.and.pencil") { Task { await store.open(nil) } }
+                    .labelStyle(.iconOnly)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .help("Start a separate conversation (⇧⌘N), apart from your ongoing chat")
+                    .disabled(store.agent == nil)
+            } else if let id = store.agent {
+                Button("Chat with \(agentName)", systemImage: "bubble.left.and.bubble.right") { pane = .agent(id) }
+                    .help("Open your ongoing chat with \(agentName)")
+            }
+            moreMenu(store)
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+    }
+
+    private func title(_ store: ChatStore) -> String {
+        guard store.agent != nil else { return "Chat" }
+        if context == .agent { return agentName }
+        if store.isOngoing { return "\(agentName) · Ongoing chat" }
+        return "\(agentName) · \(store.selected?.displayTitle ?? "New conversation")"
+    }
+
+    @ViewBuilder
+    private func subtitle(_ store: ChatStore) -> some View {
+        if context == .agent, let a = openAgent {
+            HStack(spacing: 4) {
+                StateDot(agent: a)
+                Text(store.isOngoing ? "\(a.statusLine) · your ongoing chat" : a.statusLine)
+            }
+        } else if let c = store.selected {
+            Text(origin(c))
+        }
+    }
+
+    /// Where a conversation is and when it began.
+    private func origin(_ c: Conversation) -> String {
+        guard let d = c.startedAt.flatMap(Date.init(chatTime:)) else { return c.sourceLabel }
+        return "\(c.sourceLabel) · started \(d.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    /// The bar above a conversation other than the ongoing chat: the way back, and what this one is.
+    private func sideBar(_ store: ChatStore) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                Task { await store.open(ChatStore.ongoing) }
+            } label: {
+                Label("Ongoing chat", systemImage: "chevron.backward")
+            }
+            .help("Back to your ongoing chat with \(agentName)")
+            Divider().frame(height: 14)
+            if let c = store.selected {
+                Image(systemName: c.place.symbol).foregroundStyle(.secondary)
+                Text(c.displayTitle).fontWeight(.medium).lineLimit(1)
+                Text(origin(c)).foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                Image(systemName: "square.and.pencil").foregroundStyle(.secondary)
+                Text("New conversation").fontWeight(.medium)
+                Text("separate from your ongoing chat").foregroundStyle(.secondary)
+            }
+            Spacer()
+            flag(store)
+        }
+        .font(.callout)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background(.quaternary.opacity(0.35))
+    }
+
+    @ViewBuilder
+    private func flag(_ store: ChatStore) -> some View {
+        if let c = store.selected, c.isFlagged {
+            FlagLabel(conversation: c)
+                .font(.caption)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Color.orange.opacity(0.12), in: Capsule())
+            if store.trusting == c.id {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Trust…") { trusting = c }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(store.trusting != nil)
+                    .help("Clear the flag on this conversation")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 38)
     }
+
+    /// The agent's other conversations, by kind, newest first; All Chats has them all.
+    private func conversationsMenu(_ store: ChatStore) -> some View {
+        let others = store.conversations.filter { $0.id != ChatStore.ongoing }
+        let groups: [(String, [Conversation])] = [
+            ("Your other conversations", others.filter(\.isDirect)),
+            ("Channels", others.filter { [.whatsapp, .slack, .telegram, .other].contains($0.place) }),
+            ("Between agents", others.filter { $0.place == .swarm }),
+            ("Scheduled", others.filter { $0.place == .schedule }),
+        ]
+        return Menu {
+            Toggle(isOn: Binding(get: { store.isOngoing }, set: { _ in Task { await store.open(ChatStore.ongoing) } })) {
+                Label("Ongoing Chat with \(agentName)", systemImage: "bubble.left.and.bubble.right")
+            }
+            ForEach(groups, id: \.0) { name, list in
+                if !list.isEmpty {
+                    Section(name) {
+                        ForEach(list.prefix(12)) { c in
+                            Toggle(isOn: Binding(get: { store.selection == c.id }, set: { _ in Task { await store.open(c.id) } })) {
+                                Label(menuTitle(c), systemImage: c.isFlagged ? "flag.fill" : c.place.symbol)
+                            }
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Show All of \(agentName)'s Conversations", systemImage: "tray.full") {
+                model.chatMonitor.filter = ChatFilter(agent: store.agent)
+                pane = .all
+            }
+        } label: {
+            Label("Conversations", systemImage: "list.bullet.below.rectangle")
+        }
+        .menuIndicator(.visible)
+        .fixedSize()
+        .help("Open another of \(agentName)'s conversations: yours, its channels', its threads with other agents, its scheduled runs")
+        .disabled(store.agent == nil)
+    }
+
+    private func menuTitle(_ c: Conversation) -> String {
+        let title = c.displayTitle.count > 48 ? String(c.displayTitle.prefix(47)) + "…" : c.displayTitle
+        guard let d = c.activeDate else { return title }
+        return "\(title) — \(d.formatted(.relative(presentation: .numeric, unitsStyle: .narrow)))"
+    }
+
+    private func moreMenu(_ store: ChatStore) -> some View {
+        Menu {
+            Button("Refresh", systemImage: "arrow.clockwise") {
+                Task {
+                    await store.refreshList()
+                    if let id = store.selection { await store.open(id) }
+                }
+            }
+            if let c = store.selected, c.isFlagged {
+                Button("Trust…", systemImage: "checkmark.shield") { trusting = c }
+                    .disabled(store.trusting != nil)
+            }
+            Divider()
+            if let c = store.selected, store.conversations.contains(where: { $0.id == c.id }) {
+                Button(c.id == ChatStore.ongoing ? "Start Over…" : "Clear Conversation…", systemImage: "trash", role: .destructive) { clearing = c }
+            }
+            Button("Clear All Your Conversations…", systemImage: "trash", role: .destructive) { clearingAll = true }
+                .disabled(!store.conversations.contains(where: \.isDirect))
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(store.agent == nil)
+    }
+
+    // MARK: Messages
 
     @ViewBuilder
     private func messages(_ store: ChatStore) -> some View {
         if store.agent == nil {
-            ContentUnavailableView("Choose an agent", systemImage: "person.crop.circle")
+            ContentUnavailableView(context == .all ? "Choose a conversation" : "Choose an agent",
+                                   systemImage: context == .all ? "tray" : "person.crop.circle")
                 .frame(maxHeight: .infinity)
         } else if store.loadingTranscript && store.transcript == nil {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -298,9 +583,9 @@ private struct TranscriptPane: View {
             let pending = store.visiblePending
             if rows.isEmpty && pending == nil {
                 ContentUnavailableView {
-                    Label(store.selection == nil ? "New conversation" : "No messages", systemImage: "bubble.left.and.text.bubble.right")
+                    Label(emptyTitle(store), systemImage: "bubble.left.and.text.bubble.right")
                 } description: {
-                    Text(store.selection == nil ? "Write to \(agentName) below. The conversation is kept by the agent until you clear it, and compacted automatically when it grows long." : "Nothing to show in this conversation yet.")
+                    Text(emptyDescription(store))
                 }
                 .frame(maxHeight: .infinity)
             } else {
@@ -332,6 +617,23 @@ private struct TranscriptPane: View {
         }
     }
 
+    private func emptyTitle(_ store: ChatStore) -> String {
+        if store.isOngoing { return "Talk to \(agentName)" }
+        return store.selection == nil ? "New conversation" : "No messages"
+    }
+
+    private func emptyDescription(_ store: ChatStore) -> String {
+        if store.isOngoing {
+            return "This is your ongoing chat with \(agentName): pick it up any time, here or with stormo chat. It compacts itself when it grows long. For a separate topic, start a new conversation (⇧⌘N)."
+        }
+        if store.selection == nil {
+            return "A separate conversation with \(agentName), apart from your ongoing chat. It is kept until you clear it."
+        }
+        return "Nothing to show in this conversation yet."
+    }
+
+    // MARK: Composer
+
     @ViewBuilder
     private func composer(_ store: ChatStore) -> some View {
         if store.canSend {
@@ -356,13 +658,30 @@ private struct TranscriptPane: View {
         } else {
             HStack {
                 Image(systemName: "lock")
-                Text("This \(store.selected?.sourceLabel ?? "") conversation belongs to its channel. Reply there, or start a new conversation here.")
+                Text(lockedLine(store.selected))
                 Spacer()
-                Button("New Conversation") { Task { await store.open(nil) } }
+                if let id = store.agent {
+                    Button("Chat with \(agentName)") {
+                        if pane == .agent(id) {
+                            Task { await store.open(ChatStore.ongoing) }
+                        } else {
+                            pane = .agent(id)
+                        }
+                    }
+                }
             }
             .font(.callout)
             .foregroundStyle(.secondary)
             .padding(12)
+        }
+    }
+
+    private func lockedLine(_ c: Conversation?) -> String {
+        switch c?.place {
+        case .swarm?: "\(agentName) and another agent talk here; you can read along."
+        case .schedule?: "A scheduled run of \(agentName)'s; you can read it here."
+        case let p?: "This \(p.label) conversation belongs to its channel: \(agentName) answers there."
+        case nil: "This conversation belongs to its channel."
         }
     }
 

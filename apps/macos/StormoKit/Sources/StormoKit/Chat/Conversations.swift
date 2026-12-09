@@ -23,18 +23,32 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable {
     public var markedOutside: Bool?
     /// The first reason it was flagged, when one was recorded (often none for markedOutside).
     public var why: String?
+    /// Where it happens (docs/api.md: direct, swarm, whatsapp, slack, schedule, …). Absent from an
+    /// older stormo: told from the source alone.
+    public var channel: String?
 
     public init(id: String, title: String? = nil, source: String? = "api_server", preview: String? = nil,
                 startedAt: String? = nil, lastActive: String? = nil, messages: Int = 0, ended: Bool = false,
-                marked: Bool? = nil, markedOutside: Bool? = nil, why: String? = nil) {
+                marked: Bool? = nil, markedOutside: Bool? = nil, why: String? = nil, channel: String? = nil) {
         self.id = id; self.title = title; self.source = source; self.preview = preview
         self.startedAt = startedAt; self.lastActive = lastActive; self.messages = messages; self.ended = ended
-        self.marked = marked; self.markedOutside = markedOutside; self.why = why
+        self.marked = marked; self.markedOutside = markedOutside; self.why = why; self.channel = channel
     }
 
-    /// Started through the engine's API (stormo, this app): the ones the app can talk in. A Slack
-    /// thread's or a schedule's conversation belongs to that channel.
-    public var isDirect: Bool { source == nil || source == "api_server" }
+    /// Where it happens: the CLI's channel, else (an older stormo) its source.
+    public var place: ChatPlace {
+        if let channel, !channel.isEmpty { return ChatPlace(channel) }
+        switch source {
+        case nil, "api_server": return .direct
+        case "cron": return .schedule
+        case let s?: return ChatPlace(s)
+        }
+    }
+
+    /// The owner's own, started through the engine's API (stormo, this app): the ones the app can
+    /// talk in. A Slack thread's, a WhatsApp chat's, a swarm thread's or a schedule's belongs to
+    /// that channel.
+    public var isDirect: Bool { place == .direct }
 
     public var displayTitle: String {
         if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
@@ -42,13 +56,7 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable {
         return "New conversation"
     }
 
-    public var sourceLabel: String {
-        switch source {
-        case nil, "api_server": "Direct"
-        case "cron": "Scheduled"
-        case let s?: s.prefix(1).uppercased() + s.dropFirst()
-        }
-    }
+    public var sourceLabel: String { place.label }
 
     public var activeDate: Date? { (lastActive ?? startedAt).flatMap(Date.init(chatTime:)) }
 
@@ -96,6 +104,57 @@ public struct Conversation: Codable, Sendable, Equatable, Identifiable {
     private static func sentence(_ s: String) -> String {
         guard let last = s.last, !".!?…".contains(last) else { return s }
         return s + "."
+    }
+}
+
+/// Where a conversation happens (Conversation.place).
+public enum ChatPlace: Hashable, Sendable, CaseIterable {
+    /// The owner's own, from stormo or this app.
+    case direct
+    /// Agents talking among themselves (the core's bus).
+    case swarm
+    case whatsapp, slack, telegram
+    /// A scheduled job's run.
+    case schedule
+    /// A oneshot, or a source this app does not know.
+    case other
+
+    public static let allCases: [ChatPlace] = [.direct, .whatsapp, .slack, .telegram, .swarm, .schedule, .other]
+
+    public init(_ channel: String) {
+        self = switch channel {
+        case "direct", "api_server": .direct
+        case "swarm": .swarm
+        case "whatsapp": .whatsapp
+        case "slack": .slack
+        case "telegram": .telegram
+        case "schedule", "cron": .schedule
+        default: .other
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .direct: "Direct"
+        case .swarm: "Between agents"
+        case .whatsapp: "WhatsApp"
+        case .slack: "Slack"
+        case .telegram: "Telegram"
+        case .schedule: "Scheduled"
+        case .other: "Other"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .direct: "bubble.left"
+        case .swarm: "person.2"
+        case .whatsapp: "phone.bubble"
+        case .slack: "number"
+        case .telegram: "paperplane"
+        case .schedule: "clock"
+        case .other: "antenna.radiowaves.left.and.right"
+        }
     }
 }
 
