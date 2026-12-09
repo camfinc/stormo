@@ -15,6 +15,7 @@ extension Studio3DRenderView {
         let stage = Entity()
         let generation = beginBuild()
         var plates: [(String, Entity, Float)] = []
+        let live = Studio3DLive(plan: plan, k: Self.k)
         let hour = Int(Studio3DSpike.env["STORMO_OFFICE_HOUR"] ?? "") ?? Calendar.current.component(.hour, from: Date())
         let day = (7..<19).contains(hour)
 
@@ -189,6 +190,7 @@ extension Studio3DRenderView {
             robot.name = "robot"
             robot.generateCollisionShapes(recursive: true)
             stage.addChild(robot)
+            live.robot = robot
         }
 
         // The lobby: terrazzo, a low back wall with the world clocks, the kitchen and the lounge.
@@ -270,6 +272,7 @@ extension Studio3DRenderView {
             e.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0])
             stage.addChild(e)
             plates.append((a.name, e, height + 0.15))
+            live.people[a.id] = (e, Self.model(for: look.sprite(for: a)))
         }
 
         // Light.
@@ -282,7 +285,22 @@ extension Studio3DRenderView {
         sun.look(at: center, from: center + (day ? [-2.5, 8.5, -3.2] : [2, 6, 3]), relativeTo: nil)
         stage.addChild(sun)
 
+        // Every clip each model needs, loaded once (a clip plays on any entity of its skeleton).
+        for model in Set(live.people.values.map(\.model)) {
+            for clip in ["sit", "walk", "idle", "holding-right"] {
+                if let e = await load("people/\(model)-\(clip).usdz"), let a = e.availableAnimations.first { live.clips["\(model)/\(clip)"] = a }
+            }
+        }
+        for clip in ["idle", "walk"] {
+            if let e = await load("people/robot-\(clip).usdz"), let a = e.availableAnimations.first { live.clips["robot/\(clip)"] = a }
+        }
+
         guard isCurrent(generation) else { return }
+        self.live = live
+        onFrame = { [weak self] _ in
+            guard let self, let fleet = self.latestFleet, let live = self.live else { return }
+            live.tick(fleet: fleet, now: Int64(Date().timeIntervalSince1970 * 1000) + self.clockOffset)
+        }
         sky(day: day)
         root.addChild(stage)
         for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }

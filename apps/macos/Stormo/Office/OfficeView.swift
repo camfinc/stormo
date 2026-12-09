@@ -41,7 +41,7 @@ struct OfficeView: View {
                         #if DEBUG
                         if style == .studio, Studio3DSpike.assets != nil {
                             // The Studio 3D spike (debug builds, STORMO_OFFICE_3D=<assets dir>).
-                            Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.fleet.look))
+                            Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.fleet.look), clockOffset: model.fleet.clockOffset)
                         } else {
                             floor(fleet)
                         }

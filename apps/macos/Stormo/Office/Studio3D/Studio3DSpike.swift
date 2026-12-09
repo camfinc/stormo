@@ -22,6 +22,7 @@ enum Studio3DSpike {
 struct Studio3DSpikeView: NSViewRepresentable {
     let fleet: Fleet
     let look: OfficeLook
+    var clockOffset: Int64 = 0
 
     /// What the built scene depends on: a change rebuilds it (the instance's look can arrive after
     /// the first frame, as OfficeScene's rosterKey handles).
@@ -35,6 +36,8 @@ struct Studio3DSpikeView: NSViewRepresentable {
     }
 
     func updateNSView(_ v: Studio3DRenderView, context: Context) {
+        v.latestFleet = fleet
+        v.clockOffset = clockOffset
         let key = self.key
         guard v.builtKey != key else { return }
         v.builtKey = key

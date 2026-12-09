@@ -3,6 +3,7 @@ import AppKit
 import Metal
 import MetalKit
 import RealityKit
+import StormoKit
 
 /// The spike's host: RealityKit's offscreen RealityRenderer drawing into a Metal view on our own
 /// clock (STORMO_3D_FPS, default 30), not the display's (ARView drew at 120–140 fps and has no cap).
@@ -28,6 +29,10 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     private var plates: [(label: NSTextField, entity: Entity, lift: Float)] = []
     /// The data the scene was built from (Studio3DSpikeView rebuilds when it changes).
     var builtKey: String?
+    /// The latest fleet and the server's clock offset, for live playback each frame.
+    var latestFleet: Fleet?
+    var clockOffset: Int64 = 0
+    var live: Studio3DLive?
 
     private var generation = 0
     /// Starts a build: a later one makes this one stale.
@@ -43,6 +48,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         for p in plates { p.label.removeFromSuperview() }
         plates = []
         onFrame = nil
+        live = nil
     }
 
     override init(frame: NSRect) {

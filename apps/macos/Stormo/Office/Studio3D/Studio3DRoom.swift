@@ -212,9 +212,14 @@ extension Studio3DRenderView {
         "female-a": ["hair": [(3, 7)], "skin": [(2, 3), (2, 5)], "shirt": [(1, 5)], "pants": [(1, 1)]],
     ]
 
+    /// The model for a hair style.
+    static func model(for sprite: ResolvedSprite) -> String {
+        ["long", "updo", "curly"].contains(sprite.hairStyle) ? "female-a" : "male-a"
+    }
+
     /// A person: the model for their hair style, in their colours, playing `clip`.
     func person(_ id: String, sprite: ResolvedSprite, clip: String, height: Float) async -> Entity? {
-        let model = ["long", "updo", "curly"].contains(sprite.hairStyle) ? "female-a" : "male-a"
+        let model = Self.model(for: sprite)
         guard let e = await load("people/\(model)-\(clip).usdz") else { return nil }
         let b = e.visualBounds(relativeTo: nil)
         e.scale = .init(repeating: b.extents.y > 0 ? height / b.extents.y : 1)
