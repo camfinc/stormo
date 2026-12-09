@@ -71,9 +71,10 @@ office:
       hue: "#2dd4bf"
       wall: map                   # map | board | moodboard | shelves: the back wall, and the zone that goes with it
       floor: wood                 # wood | carpet | concrete | library
-  floors:                         # storeys, ground floor first (it keeps the lobby and the server room):
-    - [sales, support]            # the unit ids on each. Without it: one floor with every unit; a unit
-    - [research]                  # on no floor sits on the ground floor; a unit on two is an error
+  floors:                         # storeys, ground floor first: the unit ids on each. Every floor has a
+    - [sales, support]            # lobby and a server room; the ground floor's keep the clocks, the core's
+    - [research]                  # rack and the robot. Without it: one floor with every unit; a unit on no
+                                  # floor sits on the ground floor; a unit on two is an error
 
 capabilities:                     # heavy or shared calls the core runs for agents (docs/capabilities.md): granted in agent.yaml capabilities:
   # audio.transcribe: {template: transcribe}   # a bundled template (transcribe, browser, video): a service booted on demand, asleep when idle

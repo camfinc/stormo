@@ -33,7 +33,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     private(set) var orthoHeight: Float?
     var fovDegrees: Float = 50
     /// Name plates (AppKit labels) that follow an entity's head.
-    private var plates: [(label: NSTextField, entity: Entity, lift: Float)] = []
+    private(set) var plates: [(label: NSTextField, entity: Entity, lift: Float)] = []
     /// The data the scene was built from (Studio3DSpikeView rebuilds when it changes).
     var builtKey: String?
     /// The latest fleet and the server's clock offset, for live playback each frame.
@@ -106,6 +106,14 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         e.load(root: root, day: day, people: live.people, robot: live.robot, clips: live.clips)
         engine = e
         needsFrame = true
+        #if DEBUG
+        if Studio3DSpike.env["STORMO_3D_EVENTTEST"] != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                self?.eventTest()
+            }
+        }
+        #endif
         if Studio3DSpike.env["STORMO_3D_PICKTEST"] != nil {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(4))
@@ -163,6 +171,42 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override var acceptsFirstResponder: Bool { true }
+    /// A click acts even while the window is not key (no click spent only on bringing it forward).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Every event over the floor is the floor's: the Metal view and the name labels above it
+    /// would otherwise take presses (a label would swallow a click or the start of a drag).
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    /// The person whose name label is under a view point (a click on a label is a click on them).
+    func plateAgent(at point: CGPoint) -> String? {
+        for p in plates where !p.label.isHidden && p.label.frame.contains(point) && p.entity.name.hasPrefix("agent:") {
+            return String(p.entity.name.dropFirst(6))
+        }
+        return nil
+    }
+
+    /// A new size keeps the zoom the user chose; at the fit it fits again.
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        let wasFit = !isZoomed
+        super.setFrameSize(newSize)
+        if changed, cam.placed, sceneBounds != nil { refit(keepView: !wasFit) }
+    }
+
+    /// A build waiting for the view to reach a window (SwiftUI can make a view it never shows).
+    private var pendingBuild: (@MainActor () async -> Void)?
+
+    /// Runs `build` now if the view is in a window, else when it gets there (the latest wins).
+    func whenInWindow(_ build: @escaping @MainActor () async -> Void) {
+        if window != nil {
+            Task { @MainActor in await build() }
+        } else {
+            pendingBuild = build
+        }
+    }
 
     /// The clock runs while the view is in a window (and comes back with it).
     override func viewDidMoveToWindow() {
@@ -170,6 +214,10 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         timer?.invalidate()
         timer = nil
         guard window != nil else { return }
+        if let build = pendingBuild {
+            pendingBuild = nil
+            Task { @MainActor in await build() }
+        }
         let fps = Double(Studio3DSpike.env["STORMO_3D_FPS"] ?? "") ?? 30
         timer = Timer.scheduledTimer(withTimeInterval: 1 / max(1, fps), repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -236,7 +284,9 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     /// changed (someone moved, or a pose's frame turned) and the window can be seen.
     private func tick() {
         guard let engine else {
-            metal.draw()
+            // RealityKit draws only when it is the engine (or a debug stage asks for it); while
+            // our renderer is (re)loading nothing is drawn, and RealityKit is never created.
+            if !Studio3DSpike.metal || Studio3DSpike.stage != "building" { metal.draw() }
             return
         }
         if let w = window, !w.occlusionState.contains(.visible), !Studio3DSpike.snapshotting {
@@ -305,6 +355,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             countFrame(now)
             return
         }
+        guard !Studio3DSpike.metal || Studio3DSpike.stage != "building" else { return }
         guard let output = try? RealityRenderer.CameraOutput(.singleProjection(colorTexture: target)) else { return }
         let queue = self.queue
         try? renderer.updateAndRender(deltaTime: dt, cameraOutput: output, onComplete: { _ in
@@ -365,7 +416,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     /// What is under a view point: a person, the robot or the core rack (by our own ray, since
     /// RealityKit's collision world does not move with them when our renderer draws).
     func thing(at point: CGPoint) -> OfficeSelection? {
-        if let id = agent(at: point) { return .agent(id) }
+        if let id = plateAgent(at: point) ?? agent(at: point) { return .agent(id) }
         guard let live else { return nil }
         let r = ray(through: point)
         func near(_ e: Entity?, radius: Float, height: Float) -> Bool {

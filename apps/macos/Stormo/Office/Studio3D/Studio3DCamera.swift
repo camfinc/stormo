@@ -285,3 +285,46 @@ extension Studio3DRenderView {
     func zoom(by factor: CGFloat) { view?.zoom(by: factor) }
     func fit() { view?.home() }
 }
+
+#if DEBUG
+extension Studio3DRenderView {
+    /// STORMO_3D_EVENTTEST: real AppKit events through the window, as a mouse and a wheel send
+    /// them: a click on a person's name label, a drag on open floor, a wheel turn.
+    func eventTest() {
+        guard let window else { print("3d-events: no window"); return }
+        func send(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1) {
+            let w = convert(p, to: nil)
+            if let e = NSEvent.mouseEvent(with: type, location: w, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1) {
+                window.sendEvent(e)
+            }
+        }
+        // A click on the first visible person's label.
+        if let p = plates.first(where: { !$0.label.isHidden && $0.entity.name.hasPrefix("agent:") }) {
+            let c = CGPoint(x: p.label.frame.midX, y: p.label.frame.midY)
+            send(.leftMouseDown, c)
+            send(.leftMouseUp, c)
+            print("3d-events: label \(p.entity.name) clicked → selection \(String(describing: selection))")
+        }
+        // A drag on open floor.
+        let start = stride(from: 0.1, through: 0.9, by: 0.1).lazy.map { CGPoint(x: self.bounds.width * $0, y: self.bounds.height * 0.5) }
+            .first { self.thing(at: $0) == nil && self.ground(at: $0) != nil } ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        let before = cam.target
+        send(.leftMouseDown, start)
+        for i in 1...6 { send(.leftMouseDragged, CGPoint(x: start.x + CGFloat(i) * 20, y: start.y + CGFloat(i) * 8)) }
+        send(.leftMouseUp, CGPoint(x: start.x + 120, y: start.y + 48))
+        print("3d-events: drag moved the target by \(cam.target - before)")
+        // A wheel turn (three lines) over the middle.
+        let half = cam.halfHeight
+        let w = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)
+        if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0) {
+            cg.location = CGPoint(x: window.frame.minX + w.x, y: (NSScreen.screens.first?.frame.height ?? 0) - (window.frame.minY + w.y))
+            // Routed as the window routes it: to whatever its hit test finds under the pointer.
+            let target = window.contentView?.hitTest(window.contentView!.convert(w, from: nil))
+            print("3d-events: the wheel goes to \(target.map { String(describing: type(of: $0)) } ?? "nothing")")
+            if let e = NSEvent(cgEvent: cg) { target?.scrollWheel(with: e) }
+        }
+        print("3d-events: wheel zoomed half-height \(half) → \(cam.halfHeight)")
+    }
+}
+#endif

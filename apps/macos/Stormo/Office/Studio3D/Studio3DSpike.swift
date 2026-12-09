@@ -37,6 +37,9 @@ enum Studio3DSpike {
         return AppModel.defaults.integer(forKey: "office.studio3d.floor")
     }
 
+    /// What is built: the office (building), or a debug stage (STORMO_3D_STAGE).
+    static let stage = ProcessInfo.processInfo.environment["STORMO_3D_STAGE"] ?? "building"
+
     /// Debug snapshots draw even when their window is covered.
     static let snapshotting = ProcessInfo.processInfo.environment["STORMO_SNAPSHOT"] != nil
     /// The hour the floor is lit for (STORMO_OFFICE_HOUR pins it) and whether that is day.
@@ -98,9 +101,10 @@ struct Studio3DSpikeView: NSViewRepresentable {
         guard v.builtKey != key else { return }
         v.builtKey = key
         let fleet = self.fleet, look = self.look
-        Task { @MainActor in
+        v.whenInWindow { [weak v] in
+            guard let v else { return }
             v.reset()
-            switch Studio3DSpike.env["STORMO_3D_STAGE"] ?? "building" {
+            switch Studio3DSpike.stage {
             case "probe": await v.probe()
             case "character": await v.characterTest()
             case "floor": await v.floorProbe()

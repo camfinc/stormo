@@ -219,7 +219,7 @@ extension Studio3DRenderView {
         stage.addChild(box([sw + t, fullH, t], slateWall, at: [sc.x, fullH / 2, sc.z - sd / 2 - t / 2]))
         for x in [sc.x - sw / 2 - t / 2, sc.x + sw / 2 + t / 2] { wallZ(sc.z - sd / 2, sc.z + sd / 2, x: x, h: fullH, slateWall) }
         let tallest = plan.racks.map(\.rect.height).max() ?? 1
-        for rack in plan.racks {
+        for rack in plan.racks where index == 0 || rack.kind != .core {  // one core: on the ground floor
             let rw = Float(rack.rect.width) * k, rh = 1.45 * Float(rack.rect.height / tallest), rd: Float = 0.55
             let p = world(CGPoint(x: rack.rect.midX, y: rack.rect.maxY), y: 0) + [0, rh / 2, -rd / 2]
             let body = box([rw, rh, rd], flat("#22272e", roughness: 0.4), at: p)
@@ -276,7 +276,7 @@ extension Studio3DRenderView {
             wallZ(lc.z - ld / 2, lc.z + ld / 2, x: x, h: cap, walnut, gaps: gap)
         }
         wallX(lc.x - lw / 2, lc.x + lw / 2, z: lc.z + ld / 2 + t / 2, h: cap, walnut, gaps: [Float(plan.entrance.minX) * k...Float(plan.entrance.maxX) * k])
-        for (i, cr) in plan.clocks.enumerated() {
+        for (i, cr) in plan.clocks.enumerated() where index == 0 {  // the world clocks: the ground floor's lobby
             guard let clock = look.instance?.clocks[safe: i] else { continue }
             var cal = Calendar(identifier: .gregorian)
             cal.timeZone = TimeZone(identifier: clock.tz) ?? .current
