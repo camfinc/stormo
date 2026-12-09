@@ -19,6 +19,13 @@ enum Studio3DSpike {
     static let forcedClip = ProcessInfo.processInfo.environment["STORMO_3D_CLIP"]
     /// Drawn by our own Metal renderer (Studio3DMetal) unless STORMO_3D_ENGINE=reality.
     static let metal = ProcessInfo.processInfo.environment["STORMO_3D_ENGINE"] != "reality"
+    /// Debug snapshots draw even when their window is covered.
+    static let snapshotting = ProcessInfo.processInfo.environment["STORMO_SNAPSHOT"] != nil
+    /// The hour the floor is lit for (STORMO_OFFICE_HOUR pins it) and whether that is day.
+    static let hourOverride = Int(ProcessInfo.processInfo.environment["STORMO_OFFICE_HOUR"] ?? "")
+    static func hour() -> Int { hourOverride ?? Calendar.current.component(.hour, from: Date()) }
+    static func isDay() -> Bool { (7..<19).contains(hour()) }
+
     /// Where the models are: the app's Office3D.bundle, or STORMO_OFFICE_3D.
     static let assets: URL? = {
         if let dir = ProcessInfo.processInfo.environment["STORMO_OFFICE_3D"], !dir.isEmpty { return URL(filePath: dir) }
@@ -31,6 +38,12 @@ struct Studio3DSpikeView: NSViewRepresentable {
     let fleet: Fleet
     let look: OfficeLook
     var clockOffset: Int64 = 0
+    var angle: Studio3DAngle = .cutaway
+    var selection: OfficeSelection?
+    var controller: Studio3DController?
+    var onSelect: (OfficeSelection?) -> Void = { _ in }
+    var onOpen: (String) -> Void = { _ in }
+    var menuForAgent: (String) -> NSMenu? = { _ in nil }
 
     /// What the built scene depends on: a change rebuilds it (the instance's look can arrive after
     /// the first frame, as OfficeScene's rosterKey handles).
@@ -46,6 +59,15 @@ struct Studio3DSpikeView: NSViewRepresentable {
     func updateNSView(_ v: Studio3DRenderView, context: Context) {
         v.latestFleet = fleet
         v.clockOffset = clockOffset
+        controller?.view = v
+        v.onSelect = onSelect
+        v.onOpen = onOpen
+        v.menuForAgent = menuForAgent
+        if v.selection != selection { v.selection = selection }
+        if v.angle != angle {
+            v.angle = angle
+            v.home()
+        }
         let key = self.key
         guard v.builtKey != key else { return }
         v.builtKey = key

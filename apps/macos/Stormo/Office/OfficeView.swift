@@ -14,6 +14,10 @@ struct OfficeView: View {
     @State private var opened: OpenedAgent?
     @State private var mode = OfficeViewMode.saved
     @State private var style = OfficeStyle.saved
+    /// Studio 3D: the angle it is seen from, and its camera for the toolbar.
+    @State private var angle3D = Studio3DAngle.saved
+    @State private var camera3D = Studio3DController()
+    private var shows3D: Bool { style == .studio3D && Studio3DSpike.assets != nil }
 
     private func floor(_ fleet: Fleet) -> some View {
         OfficeSpriteView(scene: scene)
@@ -38,8 +42,13 @@ struct OfficeView: View {
                 VStack(spacing: 0) {
                     switch mode {
                     case .floor:
-                        if style == .studio3D, Studio3DSpike.assets != nil {
-                            Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.fleet.look), clockOffset: model.fleet.clockOffset)
+                        if shows3D {
+                            Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.fleet.look), clockOffset: model.fleet.clockOffset,
+                                              angle: angle3D, selection: selection, controller: camera3D,
+                                              onSelect: { select($0) }, onOpen: { opened = OpenedAgent(id: $0) }, menuForAgent: { agentMenu($0) })
+                                .accessibilityElement(children: .contain)
+                                .accessibilityLabel("Office floor in 3D")
+                                .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.fleet.look), select: { select(.agent($0)) }) }
                         } else {
                             floor(fleet)
                         }
@@ -98,14 +107,27 @@ struct OfficeView: View {
                     scene.style = style.sprites
                 }
             }
+            if shows3D, mode == .floor {
+                ToolbarItem {
+                    Menu {
+                        Picker("Angle", selection: $angle3D) {
+                            ForEach(Studio3DAngle.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                        }
+                    } label: {
+                        Label(angle3D.title, systemImage: angle3D.symbol)
+                    }
+                    .help("The angle the 3D floor is seen from. Drag to move, scroll or pinch to zoom, right-drag or twist to turn")
+                    .onChange(of: angle3D) { angle3D.save() }
+                }
+            }
             ToolbarItemGroup {
                 // The floor's camera: nothing to zoom on the timeline.
                 Group {
-                    Button("Zoom Out", systemImage: "minus.magnifyingglass") { scene.zoom(by: 1 / 1.25) }
+                    Button("Zoom Out", systemImage: "minus.magnifyingglass") { shows3D ? camera3D.zoom(by: 1 / 1.25) : scene.zoom(by: 1 / 1.25) }
                         .keyboardShortcut("-")
-                    Button("Fit", systemImage: "arrow.up.left.and.arrow.down.right") { scene.resetZoom() }
+                    Button("Fit", systemImage: "arrow.up.left.and.arrow.down.right") { shows3D ? camera3D.fit() : scene.resetZoom() }
                         .keyboardShortcut("0")
-                    Button("Zoom In", systemImage: "plus.magnifyingglass") { scene.zoom(by: 1.25) }
+                    Button("Zoom In", systemImage: "plus.magnifyingglass") { shows3D ? camera3D.zoom(by: 1.25) : scene.zoom(by: 1.25) }
                         .keyboardShortcut("=")
                 }
                 .disabled(mode != .floor)

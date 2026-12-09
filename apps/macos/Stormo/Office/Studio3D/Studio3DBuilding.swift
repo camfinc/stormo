@@ -15,8 +15,8 @@ extension Studio3DRenderView {
         let generation = beginBuild()
         var plates: [(String, Entity, Float)] = []
         let live = Studio3DLive(plan: plan, k: Self.k)
-        let hour = Int(Studio3DSpike.env["STORMO_OFFICE_HOUR"] ?? "") ?? Calendar.current.component(.hour, from: Date())
-        let day = (7..<19).contains(hour)
+        let hour = Studio3DSpike.hour()
+        let day = Studio3DSpike.isDay()
 
         let fullH: Float = 1.6, innerH: Float = 0.9, cap: Float = 0.16, t: Float = 0.1
         let plaster = flat("#f1e7d4"), walnut = flat("#4a3424", roughness: 0.6), trim = flat("#8f6a47", roughness: 0.6)
@@ -310,8 +310,10 @@ extension Studio3DRenderView {
         if Studio3DSpike.metal { startMetal(day: day) }
         for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }
         let pw = Float(plan.size.width) * k, pd = Float(plan.size.height) * k
-        let aspect = Float(max(1, bounds.height) / max(1, bounds.width))
-        aimTelephoto(at: center + [0, 0.3, 0], halfHeight: max(pw * 0.52 * aspect, pd * 0.5), pitch: [0, 6, 3.5], distance: distance)
+        _ = distance
+        builtDay = day
+        latestLook = look
+        frameScene((min: [0, 0, -0.2], max: [pw, fullH, pd]))
         print("3d-building: \(plan.offices.count) offices, \(plan.workstations.count) desks, \(fleet.agents.count) people, \(stage.children.count) top-level entities, built in \(String(format: "%.2f", Date().timeIntervalSince(started))) s, hour \(hour)")
     }
 }

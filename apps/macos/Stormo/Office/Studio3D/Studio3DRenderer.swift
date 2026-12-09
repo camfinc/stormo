@@ -4,11 +4,19 @@ import MetalKit
 import RealityKit
 import StormoKit
 
-/// The spike's host: RealityKit's offscreen RealityRenderer drawing into a Metal view on our own
-/// clock (STORMO_3D_FPS, default 30), not the display's (ARView drew at 120–140 fps and has no cap).
-/// The camera is ours, so projection, picking and snapshots are exact.
+/// The Studio 3D floor's view: a Metal view drawn by our renderer (Studio3DMetal) on our own clock
+/// (STORMO_3D_FPS, default 30) and only when something changed; with STORMO_3D_ENGINE=reality by
+/// RealityKit's offscreen RealityRenderer instead (created only then). The camera is ours
+/// (Studio3DCamera.swift), so projection, picking and snapshots are exact.
 final class Studio3DRenderView: NSView, MTKViewDelegate {
-    let renderer: RealityRenderer
+    /// RealityKit's renderer: only made when it draws (its threads and memory are not free).
+    private(set) lazy var renderer: RealityRenderer = {
+        let r = try! RealityRenderer()
+        r.entities.append(root)
+        r.activeCamera = camera
+        r.cameraSettings.colorBackground = .color(CGColor(srgbRed: 0.17, green: 0.14, blue: 0.12, alpha: 1))
+        return r
+    }()
     let root = Entity()
     let camera = Entity()
     private let metal: MTKView
@@ -23,7 +31,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     var onFrame: ((TimeInterval) -> Void)?
     /// Orthographic: the view's height in world metres. Perspective when nil.
     private(set) var orthoHeight: Float?
-    private(set) var fovDegrees: Float = 50
+    var fovDegrees: Float = 50
     /// Name plates (AppKit labels) that follow an entity's head.
     private var plates: [(label: NSTextField, entity: Entity, lift: Float)] = []
     /// The data the scene was built from (Studio3DSpikeView rebuilds when it changes).
@@ -33,7 +41,31 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     var clockOffset: Int64 = 0
     var live: Studio3DLive?
     /// Our own renderer, when it draws instead of RealityKit (Studio3DSpike.metal).
-    private var engine: Studio3DMetal?
+    private(set) var engine: Studio3DMetal?
+    /// The look the floor was last built with, and whether it was built by day (the sun, the
+    /// lamps): when the hour crosses dawn or dusk it is built again.
+    var latestLook: OfficeLook?
+    var builtDay: Bool?
+    private var nextDayCheck = CACurrentMediaTime() + 30
+
+    // Selection, set from the Office (OfficeView) and reported back to it.
+    var onSelect: ((OfficeSelection?) -> Void)?
+    var onOpen: ((String) -> Void)?
+    var menuForAgent: ((String) -> NSMenu?)?
+    var selection: OfficeSelection? {
+        didSet { if oldValue != selection { stylePlates() } }
+    }
+
+    // The camera (Studio3DCamera.swift).
+    var cam = Studio3DCamera()
+    var angle: Studio3DAngle = .saved
+    /// What the camera frames: the built floor's bounds (nil before the first build).
+    var sceneBounds: (min: SIMD3<Float>, max: SIMD3<Float>)?
+    var fitHalfHeight: Float = 5
+    var groundY: Float = 0
+    var pressOnFloor = false
+    var dragging = false
+    var lastDrag: CGPoint = .zero
 
     /// Hands the built scene to the Metal renderer: from here RealityKit only holds it.
     func startMetal(day: Bool) {
@@ -48,6 +80,13 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
                 for (id, p) in live.people.sorted(by: { $0.key < $1.key }) where p.entity.isEnabled {
                     let at = self.project(p.entity.position(relativeTo: nil) + [0, 0.5, 0])
                     print("3d-pick: \(id) -> \(at.map { self.agent(at: $0) ?? "nothing" } ?? "offscreen")")
+                }
+                // The click itself, on the first person: the Office's inspector should follow.
+                if let (_, p) = live.people.sorted(by: { $0.key < $1.key }).first(where: { $0.value.entity.isEnabled }),
+                   let at = self.project(p.entity.position(relativeTo: nil) + [0, 0.5, 0]) {
+                    self.selection = self.thing(at: at)
+                    self.onSelect?(self.selection)
+                    print("3d-pick: clicked \(String(describing: self.selection))")
                 }
             }
         }
@@ -74,7 +113,6 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     override init(frame: NSRect) {
         device = MTLCreateSystemDefaultDevice()!
         queue = device.makeCommandQueue()!
-        renderer = try! RealityRenderer()
         metal = MTKView(frame: frame, device: device)
         super.init(frame: frame)
         metal.colorPixelFormat = .bgra8Unorm_srgb
@@ -85,21 +123,25 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         metal.autoresizingMask = [.width, .height]
         if let scale = Double(Studio3DSpike.env["STORMO_3D_SCALE"] ?? "") { renderScale = scale }
         addSubview(metal)
-        renderer.entities.append(root)
         root.addChild(camera)
-        renderer.activeCamera = camera
-        renderer.cameraSettings.colorBackground = .color(CGColor(srgbRed: 0.17, green: 0.14, blue: 0.12, alpha: 1))
-        let fps = Double(Studio3DSpike.env["STORMO_3D_FPS"] ?? "") ?? 30
-        timer = Timer.scheduledTimer(withTimeInterval: 1 / max(1, fps), repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
+        if !Studio3DSpike.metal { _ = renderer }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { timer?.invalidate() }
+    override var acceptsFirstResponder: Bool { true }
+
+    /// The clock runs while the view is in a window (and comes back with it).
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        timer?.invalidate()
+        timer = nil
+        guard window != nil else { return }
+        let fps = Double(Studio3DSpike.env["STORMO_3D_FPS"] ?? "") ?? 30
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / max(1, fps), repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        needsFrame = true
     }
 
     // MARK: Camera and light
@@ -127,6 +169,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
 
     /// The sky's light: a soft gradient (warm by day, blue at night) so shade is never black.
     func sky(day: Bool) {
+        guard !Studio3DSpike.metal else { return }  // our renderer lights from its own sky
         let w = 256, h = 128
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
@@ -163,11 +206,23 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             metal.draw()
             return
         }
-        if let w = window, !w.occlusionState.contains(.visible) {
+        if let w = window, !w.occlusionState.contains(.visible), !Studio3DSpike.snapshotting {
             needsFrame = true
             return
         }
         let now = CACurrentMediaTime()
+        if now > nextDayCheck {
+            nextDayCheck = now + 30
+            if let built = builtDay, built != Studio3DSpike.isDay(), let fleet = latestFleet, let look = latestLook {
+                // Dawn or dusk: build again in the new light (the camera stays where it is).
+                builtDay = nil
+                Task { @MainActor in
+                    reset()
+                    await building(fleet: fleet, look: look)
+                }
+                return
+            }
+        }
         onFrame?(now - lastTick)
         lastTick = now
         if engine.changed(clipState: live?.clipState ?? [:], now: now) || needsFrame {
@@ -274,6 +329,28 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         return (b.pos, simd_normalize(b.fwd + b.right * nx * t * w / max(1, h) + b.up * ny * t))
     }
 
+    /// What is under a view point: a person, the robot or the core rack (by our own ray, since
+    /// RealityKit's collision world does not move with them when our renderer draws).
+    func thing(at point: CGPoint) -> OfficeSelection? {
+        if let id = agent(at: point) { return .agent(id) }
+        guard let live else { return nil }
+        let r = ray(through: point)
+        func near(_ e: Entity?, radius: Float, height: Float) -> Bool {
+            guard let e, e.isEnabled else { return false }
+            let base = e.position(relativeTo: nil)
+            for h in stride(from: Float(0.05), through: height, by: 0.05) {
+                let c = base + [0, h, 0]
+                let t = simd_dot(c - r.origin, r.direction)
+                let q = r.origin + r.direction * t
+                if t > 0, simd_length(SIMD2(q.x - c.x, q.z - c.z)) < radius, abs(q.y - c.y) < 0.04 { return true }
+            }
+            return false
+        }
+        if near(live.robot, radius: 0.35, height: 0.6) { return .robot }
+        if near(root.findEntity(named: "core"), radius: 0.45, height: 1.6) { return .core }
+        return nil
+    }
+
     func entity(at point: CGPoint) -> Entity? {
         let r = ray(through: point)
         return root.scene?.raycast(origin: r.origin, direction: r.direction, length: 400).first?.entity
@@ -281,7 +358,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
 
     /// The agent under a view point: a click's answer.
     func agent(at point: CGPoint) -> String? {
-        if engine != nil, let live {
+        if Studio3DSpike.metal, let live {
             // RealityKit no longer updates, so its collision world is where people were built.
             // A person is a 0.3 m upright cylinder 1 m tall at their entity.
             let r = ray(through: point)
@@ -306,9 +383,6 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         return nil
     }
 
-    override func mouseDown(with event: NSEvent) {
-        print("3d-click: \(agent(at: convert(event.locationInWindow, from: nil)) ?? "nothing")")
-    }
 
     func addPlate(_ text: String, on entity: Entity, lift: Float) {
         guard Studio3DSpike.env["STORMO_3D_NOPLATES"] == nil else { return }
@@ -324,6 +398,17 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         label.alignment = .center
         addSubview(label)
         plates.append((label, entity, lift))
+        stylePlates()
+    }
+
+    /// The chosen person's plate in the accent colour, the rest in paper.
+    func stylePlates() {
+        let chosen: String? = if case .agent(let id)? = selection { "agent:" + id } else { nil }
+        for p in plates {
+            let on = p.entity.name == chosen
+            p.label.backgroundColor = on ? .controlAccentColor : NSColor(calibratedRed: 0.98, green: 0.96, blue: 0.92, alpha: 0.95)
+            p.label.textColor = on ? .white : NSColor(calibratedRed: 0.16, green: 0.13, blue: 0.11, alpha: 1)
+        }
     }
 
     private func followPlates() {
