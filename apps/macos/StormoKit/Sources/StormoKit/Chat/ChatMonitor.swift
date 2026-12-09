@@ -59,6 +59,8 @@ public final class ChatMonitor {
     public var filter = ChatFilter()
     /// How often the overview is read again while it is on screen.
     public var refreshInterval: Duration = .seconds(20)
+    /// The overview is in a window someone can see (set by the view): no reads otherwise.
+    @ObservationIgnored public var isVisible = true
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var scope: String?
 
@@ -127,6 +129,7 @@ public final class ChatMonitor {
             while !Task.isCancelled {
                 try? await Task.sleep(for: every)
                 guard !Task.isCancelled, let self else { return }
+                guard self.isVisible else { continue }
                 await self.refresh(agents: agents(), quiet: true)
             }
         }

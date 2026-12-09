@@ -213,9 +213,9 @@ public final class ChatStore {
         }
         switchAgent(id)
         guard id != nil else { return }
-        selection = Self.ongoing
-        await refreshList()
+        // The chat first; a pick made while the list loads is not overridden.
         await open(Self.ongoing)
+        await refreshList()
     }
 
     /// Opens conversation id of agent (from the overview of all chats): the agent's ongoing chat

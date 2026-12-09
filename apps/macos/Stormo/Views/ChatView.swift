@@ -49,7 +49,10 @@ struct ChatView: View {
         .task(id: model.instances.active?.root) {
             store.use(model.cli, scope: model.instances.active?.root)
             model.chatMonitor.use(model.cli, scope: model.instances.active?.root)
+            // Another instance: its agents, not the last one's.
+            if store.agent == nil, pane != .all { pane = nil }
             pickPane()
+            await openPane()
             // Once, for the sidebar's count of flagged conversations; All Chats keeps it current.
             await model.chatMonitor.refresh(agents: agents.map(\.id), quiet: true)
         }
@@ -57,7 +60,10 @@ struct ChatView: View {
             store.backend = model.cli
             model.chatMonitor.backend = model.cli
         }
-        .onChange(of: agents.map(\.id)) { pickPane() }
+        .onChange(of: agents.map(\.id)) {
+            pickPane()
+            Task { await openPane() }
+        }
         .onChange(of: pane) {
             if case .agent(let id) = pane { Task { await store.selectAgent(id) } }
         }
@@ -67,8 +73,16 @@ struct ChatView: View {
         }
     }
 
-    /// Opens the agent already chosen, else the first one on shift, once the fleet is known.
+    /// The chosen agent's chat, when the store holds another (a pane set again to the same value
+    /// is no change onChange sees).
+    private func openPane() async {
+        if case .agent(let id) = pane, store.agent != id { await store.selectAgent(id) }
+    }
+
+    /// Opens the agent already chosen, else the first one on shift, once the fleet is known; an
+    /// agent no longer in the fleet is let go.
     private func pickPane() {
+        if case .agent(let id) = pane, !agents.contains(where: { $0.id == id }) { pane = nil }
         guard pane == nil, !agents.isEmpty else { return }
         #if DEBUG
         // STORMO_CHAT: all, an agent, or agent/conversation (opened once the agent's chat is up).
@@ -170,6 +184,7 @@ private struct AllChatsPane: View {
             TranscriptPane(context: .all, pane: $pane)
                 .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(WindowVisibility { monitor.isVisible = $0 })
         .task {
             await monitor.refresh(agents: agents.map(\.id))
             monitor.startRefreshing { [model] in model.fleet.fleet?.agents.map(\.id) ?? [] }
@@ -557,8 +572,12 @@ private struct TranscriptPane: View {
             if let c = store.selected, store.conversations.contains(where: { $0.id == c.id }) {
                 Button(c.id == ChatStore.ongoing ? "Start Over…" : "Clear Conversation…", systemImage: "trash", role: .destructive) { clearing = c }
             }
-            Button("Clear All Your Conversations…", systemImage: "trash", role: .destructive) { clearingAll = true }
-                .disabled(!store.conversations.contains(where: \.isDirect))
+            // Only a stormo that tells channels apart keeps WhatsApp chats and swarm threads on a
+            // clear of all (docs/api.md); an older one would delete them too.
+            if store.conversations.contains(where: { $0.channel != nil }) {
+                Button("Clear All Your Conversations…", systemImage: "trash", role: .destructive) { clearingAll = true }
+                    .disabled(!store.conversations.contains(where: \.isDirect))
+            }
         } label: {
             Image(systemName: "ellipsis.circle")
         }
