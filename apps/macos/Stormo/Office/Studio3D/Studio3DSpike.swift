@@ -59,7 +59,7 @@ struct Studio3DSpikeView: NSViewRepresentable {
     let fleet: Fleet
     let look: OfficeLook
     var clockOffset: Int64 = 0
-    var angle: Studio3DAngle = .cutaway
+    var angle: Studio3DAngle = .isometric
     /// The storey shown (all of them at Exploded Floors).
     var floor = 0
     var frames: [String: NSImage] = [:]

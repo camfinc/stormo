@@ -53,7 +53,7 @@ enum Studio3DAngle: String, CaseIterable, Identifiable {
         #if DEBUG
         if let raw = ProcessInfo.processInfo.environment["STORMO_3D_ANGLE"], let a = Studio3DAngle(rawValue: raw) { return a }
         #endif
-        return AppModel.defaults.string(forKey: key).flatMap(Studio3DAngle.init(rawValue:)) ?? .cutaway
+        return AppModel.defaults.string(forKey: key).flatMap(Studio3DAngle.init(rawValue:)) ?? .isometric
     }
     func save() { AppModel.defaults.set(rawValue, forKey: Self.key) }
 }
