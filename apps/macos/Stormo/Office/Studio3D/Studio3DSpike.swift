@@ -7,7 +7,7 @@ import SwiftUI
 /// Debug builds only: the Studio 3D spike. With STORMO_OFFICE_3D=<assets dir> the Studio floor is
 /// drawn by RealityKit (Studio3DRenderView) instead of SpriteKit. Nothing here ships in Release,
 /// and its models are read from that directory, not the app bundle.
-///   STORMO_3D_STAGE   probe | character | floor | room (default)
+///   STORMO_3D_STAGE   probe | character | floor | room | building (default)
 ///   STORMO_3D_FPS     frames a second (default 30)
 ///   STORMO_3D_CROWD   extra walkers in the room, for cost numbers
 ///   STORMO_OFFICE_HOUR the sun's hour (as in Studio)
@@ -41,11 +41,12 @@ struct Studio3DSpikeView: NSViewRepresentable {
         let fleet = self.fleet, look = self.look
         Task { @MainActor in
             v.reset()
-            switch Studio3DSpike.env["STORMO_3D_STAGE"] ?? "room" {
+            switch Studio3DSpike.env["STORMO_3D_STAGE"] ?? "building" {
             case "probe": await v.probe()
             case "character": await v.characterTest()
             case "floor": await v.floorProbe()
-            default: await v.room(fleet: fleet, look: look)
+            case "room": await v.room(fleet: fleet, look: look)
+            default: await v.building(fleet: fleet, look: look)
             }
         }
     }

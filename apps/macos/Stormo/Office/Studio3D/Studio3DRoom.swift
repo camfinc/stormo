@@ -6,24 +6,24 @@ import StormoKit
 /// The spike's room: one office (the first with two or more people, else the first) built from the
 /// FloorPlan, with its people. Floor points map to world metres at `k`.
 extension Studio3DRenderView {
-    private static let k: Float = 0.01
+    static let k: Float = 0.01
 
     /// Furniture models and their footprint's longer side in metres (one table, not literals).
-    private static let catalog: [String: Float] = [
+    static let catalog: [String: Float] = [
         "desk": 1.48, "chairDesk": 0.5, "computerScreen": 0.62, "computerKeyboard": 0.42,
         "lampRoundTable": 0.2, "trashcan": 0.26, "pottedPlant": 0.42, "plantSmall1": 0.26,
         "bookcaseOpen": 0.9, "loungeSofa": 1.4, "tableCoffee": 0.7, "sideTable": 0.4,
     ]
 
     /// A floor point (y down) in the world (x right, z toward the viewer).
-    private func world(_ p: CGPoint, y: Float = 0) -> SIMD3<Float> {
+    func world(_ p: CGPoint, y: Float = 0) -> SIMD3<Float> {
         [Float(p.x) * Self.k, y, Float(p.y) * Self.k]
     }
 
     // MARK: Materials
 
     /// A tiling texture drawn in Core Graphics (y down), `size` pixels square.
-    private func texture(_ size: Int = 512, _ draw: (CGContext) -> Void) -> TextureResource? {
+    func texture(_ size: Int = 512, _ draw: (CGContext) -> Void) -> TextureResource? {
         guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.translateBy(x: 0, y: CGFloat(size))
@@ -33,10 +33,10 @@ extension Studio3DRenderView {
         return try? TextureResource(image: image, options: .init(semantic: .color))
     }
 
-    private static func hash(_ i: Int) -> CGFloat { CGFloat((i &* 2654435761) & 0xffff) / 65535 }
+    static func hash(_ i: Int) -> CGFloat { CGFloat((i &* 2654435761) & 0xffff) / 65535 }
 
     /// Oak planks (one tile is 2 × 2 m), parquet staves, carpet weave or polished concrete.
-    private func floorMaterial(_ kind: String, tiles: SIMD2<Float>) -> RealityKit.Material {
+    func floorMaterial(_ kind: String, tiles: SIMD2<Float>) -> RealityKit.Material {
         let tex = texture { ctx in
             switch kind {
             case "library":
@@ -48,6 +48,29 @@ extension Studio3DRenderView {
                         let r = row.isMultiple(of: 2) ? CGRect(x: col * 32, y: row * 16, width: 32, height: 16) : CGRect(x: col * 32 + 16, y: row * 16, width: 32, height: 16)
                         ctx.fill(r.insetBy(dx: 0.6, dy: 0.6))
                     }
+                }
+            case "slate", "server":
+                // Stone slabs in a running bond (halls), darker and finer for the server room.
+                let dark = kind == "server"
+                ctx.setFillColor(Art.color(dark ? "#1d2127" : "#2f2c29"))
+                ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+                let tones = dark ? ["#2a3038", "#262b33", "#2e353e"] : ["#3d3935", "#45403b", "#383430"]
+                let size = dark ? 64 : 128
+                for row in 0..<(512 / size) {
+                    for col in -1..<(512 / size) {
+                        let x = col * size + (row.isMultiple(of: 2) ? 0 : size / 2)
+                        ctx.setFillColor(Art.color(tones[(row * 3 + col + 3) % 3]))
+                        ctx.fill(CGRect(x: x, y: row * size, width: size, height: size).insetBy(dx: 1.5, dy: 1.5))
+                    }
+                }
+            case "terrazzo":
+                ctx.setFillColor(Art.color("#d9ccb2"))
+                ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+                let chips = ["#a7865c", "#80634a", "#5b554f", "#fff6e1"]
+                for i in 0..<5000 {
+                    ctx.setFillColor(Art.color(chips[i % 4], 0.55))
+                    let s = 1.5 + Self.hash(i * 13) * 3
+                    ctx.fillEllipse(in: CGRect(x: Self.hash(i * 3) * 512, y: Self.hash(i * 7) * 512, width: s, height: s * 0.8))
                 }
             case "carpet":
                 ctx.setFillColor(Art.color("#4a4c50"))
@@ -95,7 +118,7 @@ extension Studio3DRenderView {
         return m
     }
 
-    private func flat(_ hex: String, roughness: Float = 0.85) -> RealityKit.Material {
+    func flat(_ hex: String, roughness: Float = 0.85) -> RealityKit.Material {
         var m = PhysicallyBasedMaterial()
         m.baseColor = .init(tint: Art.nsColor(hex))
         m.roughness = .init(floatLiteral: roughness)
@@ -104,7 +127,7 @@ extension Studio3DRenderView {
 
     /// Studio's own wall art (map, board, moodboard, shelves) drawn by its Core Graphics code onto a
     /// plane on the back wall: the 3D room keeps the 2D style's illustrations.
-    private func wallArt(_ kind: String, hue: String, size: CGSize) -> ModelEntity? {
+    func wallArt(_ kind: String, hue: String, size: CGSize) -> ModelEntity? {
         let sk = Art.texture(size) { ctx in StudioFurnitureArt.wallArt(ctx, kind, wallRect: CGRect(origin: .zero, size: size), hue: hue) }
         guard let cg = sk.cgImage() as CGImage?, let tex = try? TextureResource(image: cg, options: .init(semantic: .color)) else { return nil }
         var m = PhysicallyBasedMaterial()
@@ -116,7 +139,7 @@ extension Studio3DRenderView {
     }
 
     /// Every material of a model set to one flat colour (Kenney's pastel chairs to office charcoal).
-    private func tint(_ e: Entity, _ hex: String) {
+    func tint(_ e: Entity, _ hex: String) {
         if var model = e.components[ModelComponent.self] {
             model.materials = model.materials.map { _ in flat(hex, roughness: 0.6) }
             e.components.set(model)
@@ -124,7 +147,7 @@ extension Studio3DRenderView {
         for c in e.children { tint(c, hex) }
     }
 
-    private func box(_ size: SIMD3<Float>, _ material: RealityKit.Material, at p: SIMD3<Float>) -> ModelEntity {
+    func box(_ size: SIMD3<Float>, _ material: RealityKit.Material, at p: SIMD3<Float>) -> ModelEntity {
         let m = ModelEntity(mesh: .generateBox(size: size), materials: [material])
         m.position = p
         return m
@@ -133,7 +156,7 @@ extension Studio3DRenderView {
     // MARK: Furniture and people
 
     /// A catalog model, loaded once and cloned, scaled to its catalog width.
-    private func place(_ name: String, cache: inout [String: Entity], in parent: Entity, at p: SIMD3<Float>, turn: Float = 0, width: Float? = nil) async -> Entity? {
+    func place(_ name: String, cache: inout [String: Entity], in parent: Entity, at p: SIMD3<Float>, turn: Float = 0, width: Float? = nil) async -> Entity? {
         if Studio3DSpike.env["STORMO_3D_NOFURNITURE"] != nil { return nil }
         if cache[name] == nil { cache[name] = await load("furniture/\(name).usdz") }
         guard let proto = cache[name] else { return nil }
@@ -149,7 +172,7 @@ extension Studio3DRenderView {
     }
 
     /// The palette with this person's colours painted into the cells their model uses.
-    private func palette(for sprite: ResolvedSprite, cells: [String: [(Int, Int)]]) -> TextureResource? {
+    func palette(for sprite: ResolvedSprite, cells: [String: [(Int, Int)]]) -> TextureResource? {
         guard let dir = Studio3DSpike.assets, let base = NSImage(contentsOf: dir.appending(path: "people/colormap.png")),
               let cg = base.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let w = cg.width, h = cg.height
@@ -171,7 +194,7 @@ extension Studio3DRenderView {
         return try? TextureResource(image: out, options: .init(semantic: .color))
     }
 
-    private func retexture(_ e: Entity, _ texture: TextureResource) {
+    func retexture(_ e: Entity, _ texture: TextureResource) {
         if var model = e.components[ModelComponent.self] {
             model.materials = model.materials.map { m in
                 guard var pbr = m as? PhysicallyBasedMaterial else { return m }
@@ -184,13 +207,13 @@ extension Studio3DRenderView {
     }
 
     /// Palette cells per model (found with tools/cells.py: the faces' cell and height).
-    private static let cells: [String: [String: [(Int, Int)]]] = [
+    static let cells: [String: [String: [(Int, Int)]]] = [
         "male-a": ["hair": [(3, 7)], "skin": [(2, 3)], "shirt": [(2, 9)], "pants": [(1, 1)]],
         "female-a": ["hair": [(3, 7)], "skin": [(2, 3), (2, 5)], "shirt": [(1, 5)], "pants": [(1, 1)]],
     ]
 
     /// A person: the model for their hair style, in their colours, playing `clip`.
-    private func person(_ id: String, sprite: ResolvedSprite, clip: String, height: Float) async -> Entity? {
+    func person(_ id: String, sprite: ResolvedSprite, clip: String, height: Float) async -> Entity? {
         let model = ["long", "updo", "curly"].contains(sprite.hairStyle) ? "female-a" : "male-a"
         guard let e = await load("people/\(model)-\(clip).usdz") else { return nil }
         let b = e.visualBounds(relativeTo: nil)

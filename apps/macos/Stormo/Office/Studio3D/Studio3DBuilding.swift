@@ -1,0 +1,299 @@
+#if DEBUG
+import AppKit
+import RealityKit
+import StormoKit
+
+/// The whole floor in 3D, from the FloorPlan: every office, the halls, the server room behind glass
+/// and the lobby, with everyone at their desk. Inner back walls are lower than the building's own:
+/// in a cutaway a room's back wall hides the south strip of the room above it.
+extension Studio3DRenderView {
+    func building(fleet: Fleet, look: OfficeLook) async {
+        let started = Date()
+        let plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, fitting: 1.8,
+                             shapes: OfficeStyle.studio.shapes, wallReserve: OfficeStyle.studio.wallReserve, racksAtBackWall: true)
+        var cache: [String: Entity] = [:]
+        let stage = Entity()
+        let generation = beginBuild()
+        var plates: [(String, Entity, Float)] = []
+        let hour = Int(Studio3DSpike.env["STORMO_OFFICE_HOUR"] ?? "") ?? Calendar.current.component(.hour, from: Date())
+        let day = (7..<19).contains(hour)
+
+        let fullH: Float = 1.6, innerH: Float = 0.9, cap: Float = 0.16, t: Float = 0.1
+        let plaster = flat("#f1e7d4"), walnut = flat("#4a3424", roughness: 0.6), trim = flat("#8f6a47", roughness: 0.6)
+        let slateWall = flat("#2d3138")
+        let k = Self.k
+        func rect3(_ r: CGRect) -> (c: SIMD3<Float>, w: Float, d: Float) {
+            (world(CGPoint(x: r.midX, y: r.midY)), Float(r.width) * k, Float(r.height) * k)
+        }
+        func floorPlane(_ r: CGRect, _ kind: String) {
+            let (c, w, d) = rect3(r)
+            let f = ModelEntity(mesh: .generatePlane(width: w, depth: d), materials: [floorMaterial(kind, tiles: [w / 2, d / 2])])
+            f.position = c
+            stage.addChild(f)
+        }
+        /// A wall along x at depth z (the run from x0 to x1), with gaps; height h.
+        func wallX(_ x0: Float, _ x1: Float, z: Float, h: Float, _ m: RealityKit.Material, gaps: [ClosedRange<Float>] = []) {
+            var x = x0
+            for g in gaps.sorted(by: { $0.lowerBound < $1.lowerBound }) + [x1...x1] {
+                let end = min(g.lowerBound, x1)
+                if end - x > 0.01 { stage.addChild(box([end - x, h, t], m, at: [(x + end) / 2, h / 2, z])) }
+                x = max(x, g.upperBound)
+            }
+        }
+        /// A wall along z at x (from z0 to z1), with gaps.
+        func wallZ(_ z0: Float, _ z1: Float, x: Float, h: Float, _ m: RealityKit.Material, gaps: [ClosedRange<Float>] = []) {
+            var z = z0
+            for g in gaps.sorted(by: { $0.lowerBound < $1.lowerBound }) + [z1...z1] {
+                let end = min(g.lowerBound, z1)
+                if end - z > 0.01 { stage.addChild(box([t, h, end - z], m, at: [x, h / 2, (z + end) / 2])) }
+                z = max(z, g.upperBound)
+            }
+        }
+        /// The building's own back wall: open windows, a bright ground behind seen through them.
+        func windowWall(_ r: CGRect, panes: Int) {
+            let (c, w, d) = rect3(r)
+            let back = c.z - d / 2 - t / 2
+            let sill: Float = 0.75, head: Float = 1.35, paneW = min(0.7, w * 0.13), gap = w * 0.05
+            let start = c.x - w * 0.36
+            var x = c.x - w / 2 - t / 2
+            for i in 0..<panes {
+                let px = start + Float(i) * (paneW + gap)
+                stage.addChild(box([px - x, fullH, t], plaster, at: [(x + px) / 2, fullH / 2, back]))
+                stage.addChild(box([paneW, sill, t], plaster, at: [px + paneW / 2, sill / 2, back]))
+                stage.addChild(box([paneW, fullH - head, t], plaster, at: [px + paneW / 2, (head + fullH) / 2, back]))
+                stage.addChild(box([paneW + 0.06, 0.04, t + 0.04], trim, at: [px + paneW / 2, sill, back]))
+                x = px + paneW
+            }
+            stage.addChild(box([c.x + w / 2 + t / 2 - x, fullH, t], plaster, at: [(x + c.x + w / 2 + t / 2) / 2, fullH / 2, back]))
+            stage.addChild(box([w + t, 0.04, t + 0.02], walnut, at: [c.x, fullH, back]))
+            let outside = ModelEntity(mesh: .generatePlane(width: w, depth: 1.1), materials: [UnlitMaterial(color: day ? NSColor(calibratedRed: 1, green: 0.95, blue: 0.82, alpha: 1) : NSColor(calibratedRed: 0.12, green: 0.15, blue: 0.28, alpha: 1))])
+            outside.position = [c.x, -0.02, back - t / 2 - 0.55]
+            outside.components.set(DynamicLightShadowComponent(castsShadow: false))
+            stage.addChild(outside)
+        }
+        /// A room name as a plate at the top-left of its back wall.
+        func roomLabel(_ name: String, _ r: CGRect, wallHeight: Float) {
+            let anchor = Entity()
+            anchor.position = world(CGPoint(x: r.minX + 60, y: r.minY), y: 0)
+            stage.addChild(anchor)
+            plates.append((name.uppercased(), anchor, wallHeight + 0.05))
+        }
+
+        // The building's ground and halls.
+        for hall in plan.halls.values { floorPlane(hall, "slate") }
+
+        // Offices.
+        for o in plan.offices {
+            let r = o.rect
+            let (c, w, d) = rect3(r)
+            floorPlane(r, look.floor(unit: o.unit.id))
+            let top = o.row == 0
+            if top { windowWall(r, panes: 3) } else {
+                stage.addChild(box([w + t, innerH, t], plaster, at: [c.x, innerH / 2, c.z - d / 2 - t / 2]))
+                stage.addChild(box([w + t, 0.03, t + 0.02], walnut, at: [c.x, innerH, c.z - d / 2 - t / 2]))
+            }
+            let wallH = top ? fullH : innerH
+            if let art = wallArt(o.wall, hue: o.hue, size: CGSize(width: 112, height: 56)) {
+                art.position = [c.x + w * 0.27, min(wallH - 0.36, 1.05), c.z - d / 2 + 0.004]
+                stage.addChild(art)
+            }
+            // The outer side wall is full height; the hall side a low cap with the door.
+            let outerX = o.side == .left ? c.x - w / 2 - t / 2 : c.x + w / 2 + t / 2
+            let hallX = o.side == .left ? c.x + w / 2 + t / 2 : c.x - w / 2 - t / 2
+            wallZ(c.z - d / 2, c.z + d / 2, x: outerX, h: wallH, plaster)
+            let door = Float(o.door.minY) * k...Float(o.door.maxY) * k
+            wallZ(c.z - d / 2, c.z + d / 2, x: hallX, h: cap, walnut, gaps: [door])
+            if o.row + o.span == (plan.offices.filter { $0.side == o.side }.map { $0.row + $0.span }.max() ?? 1) {
+                stage.addChild(box([w + t, cap, t], walnut, at: [c.x, cap / 2, c.z + d / 2 + t / 2]))
+            }
+            roomLabel(look.shortName(o.unit.name), r, wallHeight: wallH)
+            _ = await place("pottedPlant", cache: &cache, in: stage, at: world(CGPoint(x: r.maxX - 36, y: r.minY + 30)))
+        }
+
+        // Zones: a reading corner, a huddle table, a lounge, a photo studio.
+        for z in plan.zones {
+            let p = world(CGPoint(x: z.rect.midX, y: z.rect.midY))
+            switch z.kind {
+            case .library:
+                _ = await place("bookcaseClosedWide", cache: &cache, in: stage, at: p + [0, 0, -0.35], width: 1.2)
+                if let e = await place("chairCushion", cache: &cache, in: stage, at: p + [0.35, 0, 0.3], turn: .pi * 0.8, width: 0.55) { tint(e, "#9a5b34") }
+                _ = await place("lampRoundFloor", cache: &cache, in: stage, at: p + [-0.4, 0, 0.25], width: 0.3)
+            case .huddle:
+                _ = await place("tableRound", cache: &cache, in: stage, at: p, width: 0.9)
+                for (i, a) in [Float(0), .pi / 2, .pi, .pi * 1.5].enumerated() where i < 3 {
+                    _ = await place("chair", cache: &cache, in: stage, at: p + [sin(a) * 0.6, 0, cos(a) * 0.6], turn: a + .pi, width: 0.42)
+                }
+            case .lounge:
+                if let e = await place("rugRectangle", cache: &cache, in: stage, at: p, width: 1.9) { tint(e, "#8d3b2f") }
+                if let e = await place("loungeSofaLong", cache: &cache, in: stage, at: p + [0, 0, -0.3], width: 1.6) { tint(e, "#7b4a30") }
+                _ = await place("tableCoffee", cache: &cache, in: stage, at: p + [0, 0, 0.35])
+            case .studio:
+                // A paper backdrop sweep and a softbox on a stand.
+                let paper = flat("#f6f2ea", roughness: 0.95)
+                stage.addChild(box([1.2, 1.3, 0.04], paper, at: p + [-0.1, 0.65, -0.45]))
+                stage.addChild(box([1.2, 0.02, 0.8], paper, at: p + [-0.1, 0.01, -0.05]))
+                stage.addChild(box([0.03, 1.4, 0.03], flat("#3a3d40"), at: p + [0.75, 0.7, 0.1]))
+                stage.addChild(box([0.36, 0.3, 0.12], flat("#2a2c2e"), at: p + [0.75, 1.35, 0.1]))
+                let glow = ModelEntity(mesh: .generatePlane(width: 0.3, height: 0.24), materials: [UnlitMaterial(color: NSColor(calibratedRed: 1, green: 0.97, blue: 0.9, alpha: 1))])
+                glow.position = p + [0.75, 1.35, 0.165]
+                stage.addChild(glow)
+            }
+        }
+
+        // The server room: dark stone, its racks at the back wall with live lights, a glass front.
+        let s = plan.server
+        let (sc, sw, sd) = rect3(s)
+        floorPlane(s, "server")
+        stage.addChild(box([sw + t, fullH, t], slateWall, at: [sc.x, fullH / 2, sc.z - sd / 2 - t / 2]))
+        for x in [sc.x - sw / 2 - t / 2, sc.x + sw / 2 + t / 2] { wallZ(sc.z - sd / 2, sc.z + sd / 2, x: x, h: fullH, slateWall) }
+        let tallest = plan.racks.map(\.rect.height).max() ?? 1
+        for rack in plan.racks {
+            let rw = Float(rack.rect.width) * k, rh = 1.45 * Float(rack.rect.height / tallest), rd: Float = 0.55
+            let p = world(CGPoint(x: rack.rect.midX, y: rack.rect.maxY), y: 0) + [0, rh / 2, -rd / 2]
+            let body = box([rw, rh, rd], flat("#22272e", roughness: 0.4), at: p)
+            body.name = rack.kind == .core ? "core" : ""
+            body.generateCollisionShapes(recursive: false)
+            stage.addChild(body)
+            let rows = max(3, Int(rh / 0.12))
+            for i in 0..<rows {
+                let y = rh - 0.1 - Float(i) * (rh - 0.18) / Float(max(1, rows - 1))
+                for j in 0..<3 {
+                    let colors: [NSColor] = [.systemGreen, .systemTeal, j == 2 && i % 3 == 0 ? .systemOrange : .systemGreen]
+                    let led = ModelEntity(mesh: .generateBox(size: [0.03, 0.02, 0.005]), materials: [UnlitMaterial(color: colors[j])])
+                    led.position = [p.x - rw / 2 + 0.06 + Float(j) * 0.05, y, p.z + rd / 2 + 0.003]
+                    stage.addChild(led)
+                }
+                stage.addChild(box([max(0.05, rw - 0.26), 0.015, 0.005], flat("#3a4450"), at: [p.x + 0.07, y, p.z + rd / 2 + 0.003]))
+            }
+        }
+        // Glass across the server room's front, open at its door.
+        var glass = PhysicallyBasedMaterial()
+        glass.baseColor = .init(tint: NSColor(calibratedRed: 0.62, green: 0.8, blue: 0.86, alpha: 1))
+        glass.roughness = .init(floatLiteral: 0.05)
+        glass.blending = .transparent(opacity: .init(floatLiteral: 0.22))
+        let front = sc.z + sd / 2 - 0.02
+        let doorX = Float(plan.serverDoor.minX) * k...Float(plan.serverDoor.maxX) * k
+        for (x0, x1) in [(sc.x - sw / 2, doorX.lowerBound), (doorX.upperBound, sc.x + sw / 2)] where x1 - x0 > 0.05 {
+            let pane = ModelEntity(mesh: .generateBox(size: [x1 - x0, 1.1, 0.02]), materials: [glass])
+            pane.position = [(x0 + x1) / 2, 0.55, front]
+            pane.components.set(DynamicLightShadowComponent(castsShadow: false))
+            stage.addChild(pane)
+            stage.addChild(box([x1 - x0, 0.03, 0.04], flat("#647280", roughness: 0.3), at: [(x0 + x1) / 2, 1.1, front]))
+        }
+        roomLabel("Server room", s, wallHeight: fullH)
+        if let robot = await load("people/robot-idle.usdz") {
+            let b = robot.visualBounds(relativeTo: nil)
+            robot.scale = .init(repeating: b.extents.y > 0 ? 0.55 / b.extents.y : 1)
+            robot.position = world(plan.dock)
+            if let a = robot.availableAnimations.first { robot.playAnimation(a.repeat()) }
+            robot.name = "robot"
+            robot.generateCollisionShapes(recursive: true)
+            stage.addChild(robot)
+        }
+
+        // The lobby: terrazzo, a low back wall with the world clocks, the kitchen and the lounge.
+        let l = plan.lobby
+        let (lc, lw, ld) = rect3(l)
+        floorPlane(l, "terrazzo")
+        let lobbyBack = lc.z - ld / 2 - t / 2
+        wallX(lc.x - lw / 2, lc.x + lw / 2, z: lobbyBack, h: innerH, plaster, gaps: [doorX])
+        for side in [FloorPlan.Side.left, .right] {
+            let x = side == .left ? lc.x - lw / 2 - t / 2 : lc.x + lw / 2 + t / 2
+            let gap = plan.lobbyDoors[side].map { [Float($0.minY) * k...Float($0.maxY) * k] } ?? []
+            wallZ(lc.z - ld / 2, lc.z + ld / 2, x: x, h: cap, walnut, gaps: gap)
+        }
+        wallX(lc.x - lw / 2, lc.x + lw / 2, z: lc.z + ld / 2 + t / 2, h: cap, walnut, gaps: [Float(plan.entrance.minX) * k...Float(plan.entrance.maxX) * k])
+        for (i, cr) in plan.clocks.enumerated() {
+            guard let clock = look.instance?.clocks[safe: i] else { continue }
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: clock.tz) ?? .current
+            let now = Date()
+            let time = String(format: "%02d:%02d", cal.component(.hour, from: now), cal.component(.minute, from: now))
+            let sk = LabelArt.clock(city: clock.city, time: time, night: !day, colon: true, size: cr.size, studio: true)
+            guard let cg = sk.cgImage() as CGImage?, let tex = try? await TextureResource(image: cg, options: .init(semantic: .color)) else { continue }
+            var m = PhysicallyBasedMaterial()
+            m.baseColor = .init(texture: .init(tex))
+            m.blending = .transparent(opacity: .init(floatLiteral: 1))
+            let plane = ModelEntity(mesh: .generatePlane(width: Float(cr.width) * k * 1.4, height: Float(cr.height) * k * 1.4), materials: [m])
+            plane.position = [Float(cr.midX) * k, innerH - 0.3, lobbyBack + t / 2 + 0.004]
+            stage.addChild(plane)
+        }
+        roomLabel("Lobby", l, wallHeight: innerH)
+        let counter = plan.counter
+        let segments = max(1, Int((Float(counter.width) * k / 0.6).rounded()))
+        for i in 0..<segments {
+            let x = counter.minX + (CGFloat(i) + 0.5) * counter.width / CGFloat(segments)
+            _ = await place("kitchenBar", cache: &cache, in: stage, at: world(CGPoint(x: x, y: counter.midY)), width: Float(counter.width) * k / Float(segments))
+        }
+        _ = await place("kitchenCoffeeMachine", cache: &cache, in: stage, at: world(CGPoint(x: plan.espresso.midX, y: counter.midY), y: 0.9), width: 0.3)
+        _ = await place("kitchenFridge", cache: &cache, in: stage, at: world(CGPoint(x: plan.fridge.midX, y: plan.fridge.midY)), width: 0.6)
+        _ = await place("plantSmall2", cache: &cache, in: stage, at: world(CGPoint(x: plan.cooler.midX, y: plan.cooler.midY)), width: 0.3)
+        if let e = await place("rugRounded", cache: &cache, in: stage, at: world(CGPoint(x: plan.sofa.midX, y: plan.sofa.midY + 10)), width: 2.2) { tint(e, "#b9a48a") }
+        if let e = await place("loungeSofaLong", cache: &cache, in: stage, at: world(CGPoint(x: plan.sofa.midX, y: plan.sofa.midY - 6)), width: Float(plan.sofa.width) * k * 1.4) { tint(e, "#8a5638") }
+        _ = await place("tableCoffee", cache: &cache, in: stage, at: world(CGPoint(x: plan.coffeeTable.midX, y: plan.coffeeTable.midY)))
+        for t in plan.cafeTables {
+            let p = world(CGPoint(x: t.midX, y: t.midY))
+            if let e = await place("tableRound", cache: &cache, in: stage, at: p, width: 0.6) { tint(e, "#a6774c") }
+            for a in [Float.pi / 2, -.pi / 2] {
+                if let e = await place("chair", cache: &cache, in: stage, at: p + [sin(a) * 0.45, 0, cos(a) * 0.45], turn: a + .pi, width: 0.4) { tint(e, "#6b4428") }
+            }
+        }
+        for x in [l.minX + 24, l.maxX - 24] {
+            _ = await place("pottedPlant", cache: &cache, in: stage, at: world(CGPoint(x: x, y: l.maxY - 30)))
+        }
+
+        // Desks and people.
+        let deskTop: Float = 0.74
+        let height: Float = Float(Studio3DSpike.env["STORMO_3D_HEIGHT"] ?? "") ?? 0.8
+        for ws in plan.workstations {
+            let desk = CGRect(x: ws.rect.minX + 4, y: ws.rect.minY + 8, width: 148, height: 62)
+            _ = await place("desk", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY)))
+            let agent = ws.agent.flatMap { id in fleet.agents.first { $0.id == id } }
+            let apps = agent.map { look.desk(for: $0).apps.count } ?? 1
+            for (i, m) in OfficeGeometry.monitors(ws, count: apps).enumerated() {
+                _ = await place("computerScreen", cache: &cache, in: stage, at: world(CGPoint(x: m.rect.midX, y: desk.minY + 14), y: deskTop),
+                                turn: Float(i == 0 ? 1 : -1) * (apps > 1 ? 0.12 : 0), width: Float(m.rect.width) * k * 1.1)
+            }
+            _ = await place("computerKeyboard", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY + 6), y: deskTop))
+            _ = await place("lampRoundTable", cache: &cache, in: stage, at: world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: deskTop))
+            if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(ws.seat), turn: .pi) { tint(chair, "#3a3d40") }
+            if !day {
+                let lamp = PointLight()
+                lamp.light.color = NSColor(calibratedRed: 1, green: 0.78, blue: 0.5, alpha: 1)
+                lamp.light.intensity = 7000
+                lamp.light.attenuationRadius = 2
+                lamp.position = world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: 1.1)
+                stage.addChild(lamp)
+            }
+            guard let a = agent, let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
+            e.position = world(ws.seat, y: 0.1)
+            e.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0])
+            stage.addChild(e)
+            plates.append((a.name, e, height + 0.15))
+        }
+
+        // Light.
+        let center = world(CGPoint(x: plan.size.width / 2, y: plan.size.height / 2))
+        let sun = DirectionalLight()
+        sun.light.color = day ? NSColor(calibratedRed: 1, green: 0.9, blue: 0.75, alpha: 1) : NSColor(calibratedRed: 0.55, green: 0.62, blue: 0.9, alpha: 1)
+        sun.light.intensity = day ? 3600 : 700
+        let distance = Float(Studio3DSpike.env["STORMO_3D_DISTANCE"] ?? "") ?? 45
+        sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: distance + 20, depthBias: 1)
+        sun.look(at: center, from: center + (day ? [-2.5, 8.5, -3.2] : [2, 6, 3]), relativeTo: nil)
+        stage.addChild(sun)
+
+        guard isCurrent(generation) else { return }
+        sky(day: day)
+        root.addChild(stage)
+        for (text, e, lift) in plates { addPlate(text, on: e, lift: lift) }
+        let pw = Float(plan.size.width) * k, pd = Float(plan.size.height) * k
+        let aspect = Float(max(1, bounds.height) / max(1, bounds.width))
+        aimTelephoto(at: center + [0, 0.3, 0], halfHeight: max(pw * 0.52 * aspect, pd * 0.5), pitch: [0, 6, 3.5], distance: distance)
+        print("3d-building: \(plan.offices.count) offices, \(plan.workstations.count) desks, \(fleet.agents.count) people, \(stage.children.count) top-level entities, built in \(String(format: "%.2f", Date().timeIntervalSince(started))) s, hour \(hour)")
+    }
+}
+
+private extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+#endif
