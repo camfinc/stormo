@@ -2,15 +2,17 @@ import Foundation
 import SwiftUI
 import StormoKit
 
-/// Visual style for the live Office floor: Studio (#1 default), Blueprint (#3), or Classic (dark 2.5D).
+/// Visual style for the live Office floor: Studio (#1 default), Studio 3D (the same floor built in
+/// 3D, Office/Studio3D), Blueprint (#3), or Classic (dark 2.5D).
 enum OfficeStyle: String, CaseIterable, Identifiable {
-    case studio, blueprint, classic
+    case studio, studio3D = "studio3d", blueprint, classic
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .studio: "Studio"
+        case .studio3D: "Studio 3D"
         case .blueprint: "Blueprint"
         case .classic: "Classic"
         }
@@ -19,6 +21,7 @@ enum OfficeStyle: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .studio: "sun.max"
+        case .studio3D: "cube"
         case .blueprint: "ruler"
         case .classic: "moon.stars"
         }
@@ -29,18 +32,21 @@ enum OfficeStyle: String, CaseIterable, Identifiable {
     /// stretching them into tall, empty slabs; Classic fills any window.
     var shapes: ClosedRange<CGFloat> {
         switch self {
-        case .studio, .blueprint: 1.6...2.4
+        case .studio, .studio3D, .blueprint: 1.6...2.4
         case .classic: FloorPlan.aspectRange
         }
     }
 
     /// How deep each office's back wall is: Studio draws it as a tall face in elevation.
     var wallReserve: CGFloat {
-        self == .studio ? StudioArt.wallFaceHeight : FloorPlan.wallFaceHeight
+        sprites == .studio ? StudioArt.wallFaceHeight : FloorPlan.wallFaceHeight
     }
 
+    /// The style the 2D (SpriteKit) floor draws in: Studio 3D's 2D counterpart is Studio.
+    var sprites: OfficeStyle { self == .studio3D ? .studio : self }
+
     /// Whether the server racks stand at the back wall (drawn in elevation) or mid-room.
-    var racksAtBackWall: Bool { self == .studio }
+    var racksAtBackWall: Bool { sprites == .studio }
 
     private static let key = "office.style"
 

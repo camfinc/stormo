@@ -302,7 +302,7 @@ final class RobotNode: SKNode {
         self.style = style
         body.texture = switch style {
         case .classic: RobotArt.body
-        case .studio: StudioFurnitureArt.robotTexture
+        case .studio, .studio3D: StudioFurnitureArt.robotTexture
         case .blueprint: BlueprintLabelArt.robotTexture
         }
         if style == .studio {

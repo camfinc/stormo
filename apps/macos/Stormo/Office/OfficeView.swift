@@ -38,16 +38,11 @@ struct OfficeView: View {
                 VStack(spacing: 0) {
                     switch mode {
                     case .floor:
-                        #if DEBUG
-                        if style == .studio, Studio3DSpike.assets != nil {
-                            // The Studio 3D spike (debug builds, STORMO_OFFICE_3D=<assets dir>).
+                        if style == .studio3D, Studio3DSpike.assets != nil {
                             Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.fleet.look), clockOffset: model.fleet.clockOffset)
                         } else {
                             floor(fleet)
                         }
-                        #else
-                        floor(fleet)
-                        #endif
                     case .timeline:
                         OfficeTimelineView(fleet: fleet, selection: chosenAgent, open: { opened = OpenedAgent(id: $0) })
                     }
@@ -100,7 +95,7 @@ struct OfficeView: View {
                 .help("Choose the office visual style")
                 .onChange(of: style) {
                     style.save()
-                    scene.style = style
+                    scene.style = style.sprites
                 }
             }
             ToolbarItemGroup {
@@ -119,7 +114,7 @@ struct OfficeView: View {
     }
 
     private func configure() {
-        scene.style = style
+        scene.style = style.sprites
         scene.reduceMotion = reduceMotion
         scene.onSelect = { selection = $0 }
         scene.onOpen = { opened = OpenedAgent(id: $0) }

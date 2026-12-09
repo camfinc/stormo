@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import Metal
 import MetalKit
@@ -360,4 +359,3 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         return out
     }
 }
-#endif

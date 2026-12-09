@@ -1,0 +1,8 @@
+Office 3D models
+
+The furniture (furniture/) is from Kenney's Furniture Kit 2.0, and the people and the robot
+(people/) are from Kenney's Mini Characters 2.0, both created and distributed by Kenney
+(www.kenney.nl) under Creative Commons Zero (CC0):
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Converted to USDZ (Y up, clips split per file) for Stormo. Thank you, Kenney.

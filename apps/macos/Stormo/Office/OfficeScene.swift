@@ -71,7 +71,7 @@ final class OfficeScene: SKScene {
     private var floorBackground: NSColor {
         switch style {
         case .classic: Art.nsColor(OfficeTheme.wallCap)
-        case .studio: Art.nsColor(StudioArt.wallColor)
+        case .studio, .studio3D: Art.nsColor(StudioArt.wallColor)
         case .blueprint: Art.nsColor(BlueprintArt.paperColor)
         }
     }
@@ -247,7 +247,7 @@ final class OfficeScene: SKScene {
 
         let input = BuildingArt.Input(plan: plan, look: look, agents: byID, groupName: groupName)
         let texture = switch style {
-        case .studio: StudioArt.texture(input)
+        case .studio, .studio3D: StudioArt.texture(input)
         case .blueprint: BlueprintArt.texture(input)
         case .classic: BuildingArt.texture(input)
         }
@@ -422,7 +422,7 @@ final class OfficeScene: SKScene {
         for room in rooms {
             let scrimColor = switch style {
             case .blueprint: BlueprintArt.paperColor
-            case .studio: StudioArt.wallColor
+            case .studio, .studio3D: StudioArt.wallColor
             case .classic: "#0b1117"
             }
             let scrim = SKSpriteNode(color: Art.nsColor(scrimColor, 0.5), size: room.rect.size)

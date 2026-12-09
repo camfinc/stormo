@@ -1,4 +1,3 @@
-#if DEBUG
 /// The Office renderer's shaders, compiled at run time (a .metal file would build into Release too).
 enum Studio3DMetalShaders {
     static let source = """
@@ -101,4 +100,3 @@ enum Studio3DMetalShaders {
     }
     """
 }
-#endif

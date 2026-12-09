@@ -1,12 +1,11 @@
-#if DEBUG
 import AppKit
 import RealityKit
 import StormoKit
 import SwiftUI
 
-/// Debug builds only: the Studio 3D spike. With STORMO_OFFICE_3D=<assets dir> the Studio floor is
-/// drawn by RealityKit (Studio3DRenderView) instead of SpriteKit. Nothing here ships in Release,
-/// and its models are read from that directory, not the app bundle.
+/// The Studio 3D style: the floor built in 3D (RealityKit loads and assembles it) and drawn by our
+/// own Metal renderer (Studio3DMetal). Its models are Kenney's CC0 kits in Office3D.bundle
+/// (LICENSE.txt there); STORMO_OFFICE_3D=<dir> reads them from a directory instead. For working on it:
 ///   STORMO_3D_STAGE   probe | character | floor | room | building (default)
 ///   STORMO_3D_FPS     frames a second (default 30)
 ///   STORMO_3D_ENGINE  metal (default: Studio3DMetal) | reality (RealityKit draws, ~3× the CPU)
@@ -16,13 +15,15 @@ import SwiftUI
 ///   STORMO_OFFICE_HOUR the sun's hour (as in Studio)
 enum Studio3DSpike {
     static var env: [String: String] { ProcessInfo.processInfo.environment }
-    /// Drawn by our own Metal renderer (Studio3DMetal) unless STORMO_3D_ENGINE=reality.
     /// STORMO_3D_CLIP: every person plays this clip (to look at skinning).
     static let forcedClip = ProcessInfo.processInfo.environment["STORMO_3D_CLIP"]
+    /// Drawn by our own Metal renderer (Studio3DMetal) unless STORMO_3D_ENGINE=reality.
     static let metal = ProcessInfo.processInfo.environment["STORMO_3D_ENGINE"] != "reality"
-    static var assets: URL? {
-        env["STORMO_OFFICE_3D"].flatMap { $0.isEmpty ? nil : URL(filePath: $0) }
-    }
+    /// Where the models are: the app's Office3D.bundle, or STORMO_OFFICE_3D.
+    static let assets: URL? = {
+        if let dir = ProcessInfo.processInfo.environment["STORMO_OFFICE_3D"], !dir.isEmpty { return URL(filePath: dir) }
+        return Bundle.main.url(forResource: "Office3D", withExtension: "bundle")
+    }()
 }
 
 /// The spike's view in the Office.
@@ -134,4 +135,3 @@ extension Studio3DRenderView {
         }
     }
 }
-#endif

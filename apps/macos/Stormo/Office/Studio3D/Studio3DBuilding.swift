@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import RealityKit
 import StormoKit
@@ -320,4 +319,3 @@ extension Studio3DRenderView {
 private extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
-#endif

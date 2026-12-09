@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import RealityKit
 import StormoKit
@@ -401,4 +400,3 @@ extension Studio3DRenderView {
         }
     }
 }
-#endif

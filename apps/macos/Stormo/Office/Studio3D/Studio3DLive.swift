@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import QuartzCore
 import RealityKit
@@ -73,4 +72,3 @@ import StormoKit
         }
     }
 }
-#endif
