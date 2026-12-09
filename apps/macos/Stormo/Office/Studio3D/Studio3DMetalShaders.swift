@@ -121,5 +121,19 @@ enum Studio3DMetalShaders {
         }
         return float4(c, base.a);
     }
+
+    // A storey switch: the old storey's frame over the new one, fading out.
+    struct Full { float4 position [[position]]; float2 uv; };
+    vertex Full vfull(uint vid [[vertex_id]]) {
+        float2 p = float2((vid << 1) & 2, vid & 2);
+        Full out;
+        out.position = float4(p * 2.0 - 1.0, 0, 1);
+        out.uv = float2(p.x, 1.0 - p.y);
+        return out;
+    }
+    fragment float4 ffade(Full in [[stage_in]], texture2d<float> tex [[texture(0)]], constant float& alpha [[buffer(0)]]) {
+        constexpr sampler s(filter::nearest);
+        return float4(tex.sample(s, in.uv).rgb, alpha);
+    }
     """
 }

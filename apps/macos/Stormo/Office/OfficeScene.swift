@@ -179,6 +179,7 @@ final class OfficeScene: SKScene {
 
     func apply(fleet: Fleet, look: OfficeLook, clockOffset: Int64, avatars: [String: NSImage], storey: FloorPlan.Storey? = nil) {
         let avatarsChanged = Set(avatars.keys) != Set(self.avatars.keys)
+        let from = self.storey
         self.storey = storey
         self.fleet = fleet
         self.look = look
@@ -189,12 +190,41 @@ final class OfficeScene: SKScene {
         let key = Self.rosterKey(fleet, look) + "|\(storey.map { "\($0.index)/\($0.count)" } ?? "")"
         if key != rosterKey {
             rosterKey = key
+            // Another storey: the old one slides away and fades as the new one arrives.
+            let leaving = from.flatMap { f in storey.flatMap { $0.index != f.index ? snapshotFloor() : nil } }
             rebuild()
+            if let leaving, let from, let storey { switchFloor(leaving, up: storey.index > from.index) }
             if !revealed, view != nil, action(forKey: "relayout") == nil {
                 run(.sequence([.wait(forDuration: 0.1), .run { [weak self] in self?.settle() }]), withKey: "relayout")
             }
         }
         refresh(force: avatarsChanged)
+    }
+
+    /// The floor as drawn now, as a sprite to lay over the next one (nil when it is not shown yet).
+    private func snapshotFloor() -> SKSpriteNode? {
+        guard revealed, let view, let plan, let texture = view.texture(from: world, crop: CGRect(origin: .zero, size: plan.size)) else { return nil }
+        let sprite = SKSpriteNode(texture: texture, size: plan.size)
+        sprite.anchorPoint = .zero
+        sprite.zPosition = 1000
+        return sprite
+    }
+
+    /// Going up, the old storey sinks away and the new one comes down into place (going down, the
+    /// other way round), crossfading. With Reduce Motion they only crossfade.
+    private func switchFloor(_ leaving: SKSpriteNode, up: Bool) {
+        let d = reduceMotion ? 0 : (plan?.size.height ?? 600) * 0.06
+        let time: TimeInterval = reduceMotion ? 0.2 : 0.45
+        addChild(leaving)
+        let out = SKAction.group([.moveBy(x: 0, y: up ? -d : d, duration: time), .fadeOut(withDuration: time)])
+        out.timingMode = .easeInEaseOut
+        leaving.run(.sequence([out, .removeFromParent()]))
+        world.removeAction(forKey: "storey")
+        world.position = CGPoint(x: 0, y: up ? d : -d)
+        world.alpha = 0
+        let into = SKAction.group([.move(to: .zero, duration: time), .fadeIn(withDuration: time)])
+        into.timingMode = .easeInEaseOut
+        world.run(into, withKey: "storey")
     }
 
     /// Everything the building texture and the nodes' make-up depend on.

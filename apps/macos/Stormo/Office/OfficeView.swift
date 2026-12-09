@@ -45,15 +45,26 @@ struct OfficeView: View {
                 VStack(spacing: 0) {
                     switch mode {
                     case .floor:
-                        if shows3D {
-                            Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.officeLook), clockOffset: model.fleet.clockOffset,
-                                              angle: angle3D, floor: floor3D, frames: model.frames, selection: selection, controller: camera3D,
-                                              onSelect: { select($0) }, onOpen: { opened = OpenedAgent(id: $0) }, menuForAgent: { agentMenu($0) })
-                                .accessibilityElement(children: .contain)
-                                .accessibilityLabel("Office floor in 3D")
-                                .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.officeLook), select: { select(.agent($0)) }) }
-                        } else {
-                            floor(fleet)
+                        Group {
+                            if shows3D {
+                                Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.officeLook), clockOffset: model.fleet.clockOffset,
+                                                  angle: angle3D, floor: floor3D, frames: model.frames, selection: selection, controller: camera3D,
+                                                  onSelect: { select($0) }, onOpen: { opened = OpenedAgent(id: $0) }, menuForAgent: { agentMenu($0) })
+                                    .accessibilityElement(children: .contain)
+                                    .accessibilityLabel("Office floor in 3D")
+                                    .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.officeLook), select: { select(.agent($0)) }) }
+                            } else {
+                                floor(fleet)
+                            }
+                        }
+                        // The storeys (stormo.yaml office.floors), on the floor itself: the one
+                        // chosen is shown, the others greyed.
+                        .overlay(alignment: .trailing) {
+                            let floors = storeys(fleet)
+                            if floors.count > 1 {
+                                OfficeFloorSwitch(titles: floors.indices.map { storeyTitle($0, floors[$0], fleet) }, floor: $floor3D)
+                                    .padding(.trailing, 14)
+                            }
                         }
                     case .timeline:
                         OfficeTimelineView(fleet: fleet, selection: chosenAgent, open: { opened = OpenedAgent(id: $0) })
@@ -69,6 +80,11 @@ struct OfficeView: View {
                     .onChange(of: model.frames.count) { push() }
                     .onChange(of: model.avatars.count) { push() }
                     .onChange(of: reduceMotion) { scene.reduceMotion = reduceMotion }
+                    // Studio 3D switches storeys itself; the 2D floor catches up when shown.
+                    .onChange(of: floor3D) {
+                        AppModel.defaults.set(floor3D, forKey: "office.studio3d.floor")
+                        if !shows3D { push() }
+                    }
             } else {
                 CoreNotRunningView()
             }
@@ -124,26 +140,9 @@ struct OfficeView: View {
                 .onChange(of: style) {
                     style.save()
                     scene.style = style.sprites
+                    push()
                 }
                 .onChange(of: angle3D) { angle3D.save() }
-            }
-            // The storeys (stormo.yaml office.floors): the one chosen is shown, the others greyed.
-            if mode == .floor, let fleet = model.fleet.fleet, storeys(fleet).count > 1 {
-                ToolbarItem {
-                    let floors = storeys(fleet)
-                    Picker("Floor", selection: $floor3D) {
-                        ForEach(Array(floors.enumerated()), id: \.offset) { i, units in
-                            Text(i == 0 ? "Ground" : "Floor \(i + 1)").tag(i)
-                                .help(storeyTitle(i, units, fleet))
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .help(floors.enumerated().map { storeyTitle($0.offset, $0.element, fleet) }.joined(separator: "\n"))
-                    .onChange(of: floor3D) {
-                        AppModel.defaults.set(floor3D, forKey: "office.studio3d.floor")
-                        push()
-                    }
-                }
             }
             ToolbarItemGroup {
                 // The floor's camera: nothing to zoom on the timeline.
@@ -375,6 +374,47 @@ struct OfficeHUD: View {
 
 struct OpenedAgent: Identifiable, Equatable {
     let id: String
+}
+
+/// The storeys on the floor's edge, as a lift's panel: the top floor at the top, the one shown lit.
+/// Glass over the floor, the light gliding from one to the next.
+struct OfficeFloorSwitch: View {
+    /// Each storey's title ("Floor 2 · Research, Media"), ground floor first.
+    let titles: [String]
+    @Binding var floor: Int
+    @Namespace private var lit
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(titles.indices.reversed(), id: \.self) { i in
+                let on = floor == i
+                Button {
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.78)) { floor = i }
+                } label: {
+                    Text(i == 0 ? "G" : "\(i + 1)")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                        .frame(width: 32, height: 32)
+                        .background {
+                            if on {
+                                Circle().fill(.tint).matchedGeometryEffect(id: "lit", in: lit)
+                            }
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(titles[i])
+                .accessibilityLabel(titles[i])
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Floors")
+    }
 }
 
 /// The floor for VoiceOver: each room with its counts, then its people as buttons.

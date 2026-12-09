@@ -69,21 +69,103 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     var visibleFloors: Set<Int>? { angle == .exploded ? nil : activeFloor.map { [$0] } }
 
     /// Shows the active storey in full and the others greyed (labels only on the active one) and
-    /// frames them: a new floor keeps the view and moves it up or down to it; `reframe` fits anew.
+    /// frames them: a new floor keeps the view and glides up or down to it while the old storey
+    /// fades into the new one; `reframe` fits anew.
     func applyFloors(reframe: Bool) {
         guard !floorBounds.isEmpty else { return }
         let visible = visibleFloors
+        let before = engine?.activeFloor
+        let switches = engine != nil && before != nil && before != activeFloor && cam.placed && !reframe
         engine?.activeFloor = activeFloor
         engine?.ghostAbove = angle != .top
-        for p in plates { p.label.isHidden = !isActive(Self.floorIndex(of: p.entity)) }
+        showPlates(fading: switches)
         let shown = visible.map { $0.map { floorBounds[$0] } } ?? floorBounds
         let b = (min: shown.map(\.min).reduce(SIMD3<Float>(repeating: .infinity)) { simd_min($0, $1) },
                  max: shown.map(\.max).reduce(SIMD3<Float>(repeating: -.infinity)) { simd_max($0, $1) })
         let ground = visible?.first.map { Float($0) * Self.storey } ?? 0
-        if cam.placed, !reframe { cam.target.y += ground - groundY }
+        let rise = ground - groundY
+        if switches {
+            // A switch already under way glides on from where it is.
+            let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if !reduce {
+                floorSwitch = FloorSwitch(rise: rise + (floorSwitch.map { $0.rise - $0.risen } ?? 0))
+            } else {
+                cam.target.y += rise
+                floorSwitch = FloorSwitch(rise: 0, duration: 0.2)
+            }
+            engine?.switching = (before, 0)
+            if window != nil { startClock(fast: true) }
+        } else {
+            if cam.placed, !reframe { cam.target.y += rise }
+            if let f = floorSwitch {
+                cam.target.y += f.rise - f.risen
+                if window != nil { startClock() }
+            }
+            floorSwitch = nil
+            engine?.switching = nil
+        }
         if reframe { cam.placed = false }
         frameScene(b, ground: ground)
         needsFrame = true
+    }
+
+    /// A storey switch under way: the camera rises (or falls) `rise` metres over `duration`, the
+    /// old storey fading out over the new one. Its clock starts at the first frame it draws.
+    struct FloorSwitch {
+        var rise: Float
+        var risen: Float = 0
+        var duration: TimeInterval = 0.5
+        var start: TimeInterval?
+    }
+    private var floorSwitch: FloorSwitch?
+
+    /// Moves a storey switch on: the camera's share of the rise, the fade. False when none is under way.
+    private func stepSwitch(_ now: TimeInterval) -> Bool {
+        guard var f = floorSwitch else { return false }
+        let start = f.start ?? now
+        f.start = start
+        let t = Float(min(1, (now - start) / f.duration))
+        let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+        let to = f.rise * eased
+        cam.target.y += to - f.risen
+        f.risen = to
+        applyCamera()
+        engine?.switching?.progress = eased
+        if t >= 1 {
+            floorSwitch = nil
+            engine?.switching = nil
+            if window != nil { startClock() }
+        } else {
+            floorSwitch = f
+        }
+        return true
+    }
+
+    /// Name plates show on the active storey only; on a switch they fade across.
+    private func showPlates(fading: Bool) {
+        for p in plates {
+            let show = isActive(Self.floorIndex(of: p.entity))
+            guard fading, show == p.label.isHidden else {
+                p.label.isHidden = !show
+                p.label.alphaValue = 1
+                continue
+            }
+            let label = p.label
+            if show {
+                label.alphaValue = 0
+                label.isHidden = false
+            }
+            NSAnimationContext.runAnimationGroup { c in
+                c.duration = 0.35
+                label.animator().alphaValue = show ? 1 : 0
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let p = self.plates.first(where: { $0.label === label }) else { return }
+                    label.isHidden = !self.isActive(Self.floorIndex(of: p.entity))
+                    label.alphaValue = 1
+                }
+            }
+        }
     }
 
     /// The storey an entity stands on (its ancestor named floor:<n>), 0 when none.
@@ -225,11 +307,19 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             pendingBuild = nil
             Task { @MainActor in await build() }
         }
-        let fps = Double(Studio3DSpike.env["STORMO_3D_FPS"] ?? "") ?? 30
+        startClock()
+        needsFrame = true
+    }
+
+    /// The clock at its usual beat (STORMO_3D_FPS, default 30), or at 60 while a storey switch
+    /// glides.
+    private func startClock(fast: Bool = false) {
+        timer?.invalidate()
+        let fps = fast ? 60 : Double(Studio3DSpike.env["STORMO_3D_FPS"] ?? "") ?? 30
         timer = Timer.scheduledTimer(withTimeInterval: 1 / max(1, fps), repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        needsFrame = true
+        timer?.tolerance = 0
     }
 
     // MARK: Camera and light
@@ -315,6 +405,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         }
         onFrame?(now - lastTick)
         lastTick = now
+        if stepSwitch(now) { needsFrame = true }
         if let live, let fleet = latestFleet {
             // Who is in, per floor (as the timeline shows them): the rooms' lights follow.
             var present: [Int: Set<String>] = [:]

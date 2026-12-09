@@ -17,6 +17,9 @@ import simd
     private var shadowPipeline: MTLRenderPipelineState!
     /// The greyed storeys: their depth first (colour off), then their nearest surface blended once.
     private var depthOnlyPipeline: MTLRenderPipelineState!
+    /// A switch of storey: the frame as the old one was shown, laid over the new one and faded.
+    private var fadePipeline: MTLRenderPipelineState!
+    private var fadeFrom: MTLTexture?
     private var depthWrite: MTLDepthStencilState!
     private var depthRead: MTLDepthStencilState!
     private var ghostDepth: MTLDepthStencilState!
@@ -46,6 +49,9 @@ import simd
         return floor < a || ghostAbove
     }
     private func showsFloor(_ floor: Int) -> Bool { solid(floor) || ghost(floor) }
+    /// A storey switch under way: the storey that was active and how far the new one has faded in
+    /// (0…1). Both are drawn from the same moving camera, so the dissolve never doubles the image.
+    var switching: (from: Int?, progress: Float)?
 
     /// People and the robot: each drawn at its entity's place with its clip's pose.
     private var movers: [Mover] = []
@@ -172,6 +178,16 @@ import simd
             s.vertexFunction = lib.makeFunction(name: "vshadow")
             s.depthAttachmentPixelFormat = .depth32Float
             shadowPipeline = try device.makeRenderPipelineState(descriptor: s)
+            let f = MTLRenderPipelineDescriptor()
+            f.vertexFunction = lib.makeFunction(name: "vfull")
+            f.fragmentFunction = lib.makeFunction(name: "ffade")
+            f.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
+            f.colorAttachments[0].isBlendingEnabled = true
+            f.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+            f.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+            f.colorAttachments[0].sourceAlphaBlendFactor = .one
+            f.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            fadePipeline = try device.makeRenderPipelineState(descriptor: f)
         } catch {
             print("3d-metal: shaders failed: \(error)")
             return nil
@@ -470,8 +486,43 @@ import simd
         return draw
     }
 
-    /// Draws one frame into `target` (resolved from 4× MSAA), on `cb`.
+    /// Draws one frame into `target` (resolved from 4× MSAA), on `cb`. While the storey switches,
+    /// the old storey's frame is drawn too and laid over the new one, fading out.
     func encode(into target: MTLTexture, cb: MTLCommandBuffer, camera: Entity, fovDegrees: Float, clipState: [String: (clip: String, start: TimeInterval)], now: TimeInterval) {
+        guard let switching, switching.from != activeFloor, switching.progress < 1 else {
+            fadeFrom = nil
+            encodeScene(into: target, cb: cb, camera: camera, fovDegrees: fovDegrees, clipState: clipState, now: now)
+            return
+        }
+        if fadeFrom == nil || fadeFrom!.width != target.width || fadeFrom!.height != target.height {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: target.pixelFormat, width: target.width, height: target.height, mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead]
+            d.storageMode = .private
+            fadeFrom = device.makeTexture(descriptor: d)
+        }
+        guard let fadeFrom else {
+            encodeScene(into: target, cb: cb, camera: camera, fovDegrees: fovDegrees, clipState: clipState, now: now)
+            return
+        }
+        let active = activeFloor
+        activeFloor = switching.from
+        encodeScene(into: fadeFrom, cb: cb, camera: camera, fovDegrees: fovDegrees, clipState: clipState, now: now)
+        activeFloor = active
+        encodeScene(into: target, cb: cb, camera: camera, fovDegrees: fovDegrees, clipState: clipState, now: now)
+        let rp = MTLRenderPassDescriptor()
+        rp.colorAttachments[0].texture = target
+        rp.colorAttachments[0].loadAction = .load
+        rp.colorAttachments[0].storeAction = .store
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+        var alpha = 1 - switching.progress
+        enc.setRenderPipelineState(fadePipeline)
+        enc.setFragmentTexture(fadeFrom, index: 0)
+        enc.setFragmentBytes(&alpha, length: MemoryLayout<Float>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+    }
+
+    private func encodeScene(into target: MTLTexture, cb: MTLCommandBuffer, camera: Entity, fovDegrees: Float, clipState: [String: (clip: String, start: TimeInterval)], now: TimeInterval) {
         if colorMSAA == nil || colorMSAA!.width != target.width || colorMSAA!.height != target.height {
             let c = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: target.width, height: target.height, mipmapped: false)
             c.textureType = samples > 1 ? .type2DMultisample : .type2D
