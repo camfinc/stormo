@@ -148,15 +148,50 @@ public struct OfficeLook: Sendable {
         return OfficePalette.unitHues[Int(Self.hash(unit) % UInt32(OfficePalette.unitHues.count))]
     }
 
+    /// A room's mood: a preset that styles it as one, under what the unit sets itself.
+    public struct Mood: Sendable, Equatable {
+        public var floor: String
+        public var wall: String
+        /// Rugs, sofas and armchairs take this colour.
+        public var accent: String
+        public var decor: [String]
+    }
+
+    public static let moods: [String: Mood] = [
+        "focus": Mood(floor: "carpet", wall: "shelves", accent: "#4f6478", decor: ["bookshelf", "floor-lamp", "plant"]),
+        "creative": Mood(floor: "concrete", wall: "moodboard", accent: "#b5523a", decor: ["rug", "armchair", "plants", "side-table"]),
+        "calm": Mood(floor: "wood", wall: "map", accent: "#6d8a5c", decor: ["plants", "rug", "armchair", "plant"]),
+        "library": Mood(floor: "library", wall: "shelves", accent: "#7a4e33", decor: ["bookshelf", "books", "armchair", "floor-lamp"]),
+        "social": Mood(floor: "wood", wall: "board", accent: "#a8733a", decor: ["sofa", "coffee-table", "rug", "plant"]),
+    ]
+    public static let decorItems: Set<String> = ["plant", "plants", "rug", "sofa", "armchair", "bookshelf", "books",
+                                                 "floor-lamp", "side-table", "coffee-table", "bin"]
+
+    public func mood(unit: String) -> Mood? { unitLook(unit)?.mood.flatMap { Self.moods[$0] } }
+
+    /// The room's accessories: its own list, else its mood's, else a plant (as every room had).
+    public func decor(unit: String) -> [String] {
+        if let d = unitLook(unit)?.decor { return d.filter(Self.decorItems.contains) }
+        return mood(unit: unit)?.decor ?? ["plant"]
+    }
+
+    /// The colour of the room's soft furnishings: its mood's, else the unit's own hue.
+    public func accent(unit: String) -> String { mood(unit: unit)?.accent ?? hue(unit: unit) }
+
+    /// How many pictures hang in the room (served at /office/frames/<unit>/<n>).
+    public func frameCount(unit: String) -> Int { min(unitLook(unit)?.frames?.count ?? 0, 6) }
+
     public func wall(unit: String) -> String {
         let unit = Self.baseUnit(unit)
         if let w = unitLook(unit)?.wall, Self.wallArt.contains(w) { return w }
+        if let w = mood(unit: unit)?.wall { return w }
         return Self.wallArt[Int(Self.hash(unit) % UInt32(Self.wallArt.count))]
     }
 
     public func floor(unit: String) -> String {
         let unit = Self.baseUnit(unit)
         if let f = unitLook(unit)?.floor, Self.floors.contains(f) { return f }
+        if let f = mood(unit: unit)?.floor { return f }
         return Self.floors[Int(Self.hash(unit) % UInt32(Self.floors.count))]
     }
 

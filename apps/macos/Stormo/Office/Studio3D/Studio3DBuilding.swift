@@ -102,7 +102,7 @@ extension Studio3DRenderView {
         var out: [Studio3DMetal.Room] = []
         for o in plan.offices {
             let (lo, hi) = box(o.rect)
-            out.append(.init(min: lo, max: hi, kind: .office(o.unit.id), floor: floor))
+            out.append(.init(min: lo, max: hi, kind: .office(OfficeLook.baseUnit(o.unit.id)), floor: floor))
         }
         for r in [plan.lobby] + Array(plan.halls.values) {
             let (lo, hi) = box(r)
@@ -111,6 +111,127 @@ extension Studio3DRenderView {
         let (lo, hi) = box(plan.server)
         out.append(.init(min: lo, max: hi, kind: .server, floor: floor))
         return out
+    }
+
+    /// A room's accessories (office.units.<unit>.decor, or its mood's), each in the first free spot
+    /// of its kind: by the walls and in the corners for furniture, the open middle for a rug and a
+    /// coffee table. Soft furnishings take the mood's accent.
+    private func furnish(_ o: FloorPlan.Office, plan: FloorPlan, look: OfficeLook, avoid: [CGRect], into stage: Entity,
+                         cache: inout [String: Entity]) async {
+        let r = o.rect
+        let accent = look.accent(unit: o.unit.id)
+        var taken = avoid
+        // The hall side's door stays clear.
+        taken.append(o.door.insetBy(dx: -70, dy: -30))
+        struct Spot { var p: CGPoint; var turn: Float }
+        let inset: CGFloat = 46
+        let byWalls: [Spot] = [
+            Spot(p: CGPoint(x: r.maxX - inset, y: r.minY + inset), turn: 0),            // back corners
+            Spot(p: CGPoint(x: r.minX + inset, y: r.minY + inset), turn: 0),
+            Spot(p: CGPoint(x: r.minX + r.width * 0.5, y: r.minY + 40), turn: 0),       // back wall
+            Spot(p: CGPoint(x: r.minX + 40, y: r.midY), turn: .pi / 2),                  // side walls
+            Spot(p: CGPoint(x: r.maxX - 40, y: r.midY), turn: -.pi / 2),
+            Spot(p: CGPoint(x: r.minX + inset, y: r.maxY - inset), turn: .pi),          // front corners
+            Spot(p: CGPoint(x: r.maxX - inset, y: r.maxY - inset), turn: .pi),
+            Spot(p: CGPoint(x: r.minX + r.width * 0.25, y: r.minY + 40), turn: 0),
+            Spot(p: CGPoint(x: r.minX + r.width * 0.75, y: r.minY + 40), turn: 0),
+        ]
+        let middle: [Spot] = [CGPoint(x: r.midX, y: r.midY), CGPoint(x: r.minX + r.width * 0.3, y: r.maxY - r.height * 0.3),
+                              CGPoint(x: r.maxX - r.width * 0.3, y: r.maxY - r.height * 0.3), CGPoint(x: r.midX, y: r.maxY - r.height * 0.28)]
+            .map { Spot(p: $0, turn: 0) }
+        func free(_ spots: [Spot], size: CGSize) -> Spot? {
+            spots.first { s in
+                let box = CGRect(x: s.p.x - size.width / 2, y: s.p.y - size.height / 2, width: size.width, height: size.height)
+                return r.insetBy(dx: 8, dy: 8).contains(box) && !taken.contains { $0.intersects(box) }
+            }
+        }
+        var shelf: SIMD3<Float>?
+        for item in look.decor(unit: o.unit.id) {
+            let (model, size, width, soft, centre): (String, CGSize, Float?, Bool, Bool) = switch item {
+            case "plant": ("pottedPlant", CGSize(width: 40, height: 40), nil, false, false)
+            case "plants": ("plantSmall1", CGSize(width: 70, height: 40), 0.25, false, false)
+            case "rug": ("rugRectangle", CGSize(width: 170, height: 110), 1.6, true, true)
+            case "sofa": ("loungeSofa", CGSize(width: 150, height: 75), 1.3, true, false)
+            case "armchair": ("chairCushion", CGSize(width: 60, height: 60), 0.55, true, false)
+            case "bookshelf": ("bookcaseClosedWide", CGSize(width: 120, height: 40), 1.1, false, false)
+            case "books": ("books", CGSize(width: 30, height: 30), 0.3, false, false)
+            case "floor-lamp": ("lampRoundFloor", CGSize(width: 34, height: 34), 0.3, false, false)
+            case "side-table": ("sideTable", CGSize(width: 46, height: 46), 0.45, false, false)
+            case "coffee-table": ("tableCoffee", CGSize(width: 90, height: 55), 0.8, false, true)
+            case "bin": ("trashcan", CGSize(width: 26, height: 26), 0.25, false, false)
+            default: ("", .zero, nil, false, false)
+            }
+            guard !model.isEmpty else { continue }
+            // Books sit on the bookshelf when there is one.
+            if item == "books", let top = shelf {
+                _ = await place("books", cache: &cache, in: stage, at: top, width: 0.3)
+                continue
+            }
+            guard let s = free(centre ? middle : byWalls, size: size) else { continue }
+            if item != "rug" {  // a rug lies under things; everything else claims its spot
+                taken.append(CGRect(x: s.p.x - size.width / 2, y: s.p.y - size.height / 2, width: size.width, height: size.height))
+            }
+            let at = world(s.p)
+            if item == "plants" {
+                for (i, name) in ["plantSmall1", "plantSmall2", "plantSmall3"].enumerated() {
+                    _ = await place(name, cache: &cache, in: stage, at: at + [Float(i - 1) * 0.22, 0, 0], width: 0.22)
+                }
+                continue
+            }
+            let e = await place(model, cache: &cache, in: stage, at: at, turn: s.turn, width: width)
+            if let e, soft { tint(e, accent) }
+            if item == "bookshelf", let e { shelf = [at.x, e.visualBounds(relativeTo: stage).max.y, at.z] }
+        }
+    }
+
+    /// How many pictures hang in the room (its own office, not its head's).
+    private func framedCount(_ o: FloorPlan.Office, _ look: OfficeLook) -> Int {
+        OfficeLook.baseUnit(o.unit.id) == o.unit.id ? look.frameCount(unit: o.unit.id) : 0
+    }
+
+    /// A top-row office's windows: three, fewer as pictures take the wall.
+    static func panes(framing count: Int) -> Int { count == 0 ? 3 : count == 1 ? 2 : 1 }
+
+    /// The stretch of back wall (x, world metres) the pictures take: after the windows in a top-row
+    /// office, from the left in the others; up to the wall art. Nil when too short to hang any.
+    static func frameStretch(_ o: FloorPlan.Office, top: Bool, panes: Int) -> (from: Float, to: Float)? {
+        let w = Float(o.rect.width) * k, cx = Float(o.rect.midX) * k
+        let artLeft = cx + w * 0.27 - 0.56
+        let windowsEnd = cx - w * 0.36 + Float(panes) * (min(0.7, w * 0.13) + w * 0.05) - w * 0.05
+        let from = top ? windowsEnd + 0.12 : cx - w / 2 + 0.22, to = artLeft - 0.1
+        return to - from > 0.25 ? (from, to) : nil
+    }
+
+    /// A room's pictures (office.units.<unit>.frames) on its back wall, the one the floor is seen
+    /// against, in thin walnut frames: between the windows and the wall art in a top-row office (it
+    /// keeps two windows then), along the low wall left of the art in the others.
+    private func hangFrames(_ o: FloorPlan.Office, look: OfficeLook, top: Bool, into stage: Entity) async {
+        let count = look.frameCount(unit: o.unit.id)
+        guard count > 0 else { return }
+        let k = Self.k
+        let w = Float(o.rect.width) * k, d = Float(o.rect.height) * k
+        let cx = Float(o.rect.midX) * k, cz = Float(o.rect.midY) * k
+        guard let (from, to) = Self.frameStretch(o, top: top, panes: Self.panes(framing: count)) else { return }
+        let slot = (to - from) / Float(count)
+        let maxW = min(0.5, slot * 0.82), maxH: Float = top ? 0.42 : 0.3
+        let y: Float = top ? 1.05 : 0.5
+        let face = cz - d / 2
+        for n in 0..<count {
+            guard let image = frameImages["\(OfficeLook.baseUnit(o.unit.id))/\(n)"],
+                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let tex = try? await TextureResource(image: cg, options: .init(semantic: .color)) else { continue }
+            let aspect = Float(cg.width) / Float(max(1, cg.height))
+            var pw = maxW, ph = maxW / aspect
+            if ph > maxH { ph = maxH; pw = ph * aspect }
+            var m = PhysicallyBasedMaterial()
+            m.baseColor = .init(texture: .init(tex))
+            m.roughness = .init(floatLiteral: 0.6)
+            let x = from + slot * (Float(n) + 0.5)
+            stage.addChild(box([pw + 0.05, ph + 0.05, 0.025], flat("#4a3424", roughness: 0.6), at: [x, y, face + 0.0125]))
+            let picture = ModelEntity(mesh: .generatePlane(width: pw, height: ph), materials: [m])
+            picture.position = [x, y, face + 0.03]  // just proud of the frame's face
+            stage.addChild(picture)
+        }
     }
 
     /// One storey from its plan, into `stage` (the storey's own entity, at its height).
@@ -186,7 +307,7 @@ extension Studio3DRenderView {
             let (c, w, d) = rect3(r)
             floorPlane(r, look.floor(unit: o.unit.id))
             let top = o.row == 0
-            if top { windowWall(r, panes: 3) } else {
+            if top { windowWall(r, panes: Self.panes(framing: framedCount(o, look))) } else {
                 stage.addChild(box([w + t, innerH, t], plaster, at: [c.x, innerH / 2, c.z - d / 2 - t / 2]))
                 stage.addChild(box([w + t, 0.03, t + 0.02], walnut, at: [c.x, innerH, c.z - d / 2 - t / 2]))
             }
@@ -205,7 +326,16 @@ extension Studio3DRenderView {
                 stage.addChild(box([w + t, cap, t], walnut, at: [c.x, cap / 2, c.z + d / 2 + t / 2]))
             }
             roomLabel(look.shortName(o.unit.name), r, wallHeight: wallH)
-            _ = await place("pottedPlant", cache: &cache, in: stage, at: world(CGPoint(x: r.maxX - 36, y: r.minY + 30)))
+            let deskRects = plan.workstations.filter { r.intersects($0.rect) }.map { $0.rect.insetBy(dx: -18, dy: -24) }
+            let zoneRects = plan.zones.filter { r.intersects($0.rect) }.map { $0.rect.insetBy(dx: -10, dy: -10) }
+            // The wall strip the pictures hang on stays clear of furniture standing in front of them.
+            let pictures = Self.frameStretch(o, top: top, panes: Self.panes(framing: framedCount(o, look))).map { s in
+                [CGRect(x: CGFloat(s.from / Self.k), y: r.minY, width: CGFloat((s.to - s.from) / Self.k), height: 70)]
+            } ?? []
+            await furnish(o, plan: plan, look: look, avoid: deskRects + zoneRects + (framedCount(o, look) > 0 ? pictures : []), into: stage, cache: &cache)
+            if OfficeLook.baseUnit(o.unit.id) == o.unit.id {
+                await hangFrames(o, look: look, top: top, into: stage)
+            }
         }
 
         // Zones: a reading corner, a huddle table, a lounge, a photo studio.

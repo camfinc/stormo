@@ -45,6 +45,8 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     /// The look the floor was last built with, and whether it was built by day (the sun, the
     /// lamps): when the hour crosses dawn or dusk it is built again.
     var latestLook: OfficeLook?
+    /// The rooms' pictures by "unit/n" (AppModel.frames), hung when the floor is built.
+    var frameImages: [String: NSImage] = [:]
     var builtDay: Bool?
     private var nextDayCheck = CACurrentMediaTime() + 30
 

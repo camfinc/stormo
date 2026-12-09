@@ -26,7 +26,7 @@ struct OfficeView: View {
         OfficeSpriteView(scene: scene)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Office floor")
-            .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.fleet.look), select: { select(.agent($0)) }) }
+            .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.officeLook), select: { select(.agent($0)) }) }
     }
 
     /// The timeline's chosen agent is the floor's: the inspector follows either.
@@ -46,12 +46,12 @@ struct OfficeView: View {
                     switch mode {
                     case .floor:
                         if shows3D {
-                            Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.fleet.look), clockOffset: model.fleet.clockOffset,
-                                              angle: angle3D, floor: floor3D, selection: selection, controller: camera3D,
+                            Studio3DSpikeView(fleet: fleet, look: OfficeLook(instance: model.officeLook), clockOffset: model.fleet.clockOffset,
+                                              angle: angle3D, floor: floor3D, frames: model.frames, selection: selection, controller: camera3D,
                                               onSelect: { select($0) }, onOpen: { opened = OpenedAgent(id: $0) }, menuForAgent: { agentMenu($0) })
                                 .accessibilityElement(children: .contain)
                                 .accessibilityLabel("Office floor in 3D")
-                                .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.fleet.look), select: { select(.agent($0)) }) }
+                                .accessibilityChildren { OfficeAccessibleFloor(fleet: fleet, look: OfficeLook(instance: model.officeLook), select: { select(.agent($0)) }) }
                         } else {
                             floor(fleet)
                         }
@@ -65,7 +65,8 @@ struct OfficeView: View {
                         push()
                     }
                     .onChange(of: model.fleet.fleet) { push() }
-                    .onChange(of: model.fleet.look) { push() }
+                    .onChange(of: model.officeLook) { push() }
+                    .onChange(of: model.frames.count) { push() }
                     .onChange(of: model.avatars.count) { push() }
                     .onChange(of: reduceMotion) { scene.reduceMotion = reduceMotion }
             } else {
@@ -188,12 +189,12 @@ struct OfficeView: View {
     /// lobby's world clocks belong to the ground floor; every storey has its own lobby and server room.
     private func onFloor(_ fleet: Fleet) -> (Fleet, OfficeLook) {
         let floors = storeys(fleet)
-        guard floors.count > 1 else { return (fleet, OfficeLook(instance: model.fleet.look)) }
+        guard floors.count > 1 else { return (fleet, OfficeLook(instance: model.officeLook)) }
         let i = min(max(floor3D, 0), floors.count - 1)
         var shown = fleet
         shown.units = fleet.units.filter { floors[i].contains($0.id) }
         shown.agents = fleet.agents.filter { floors[i].contains($0.unit) }
-        var instance = model.fleet.look
+        var instance = model.officeLook
         if i > 0 {
             shown.robot = nil
             instance?.clocks = []
@@ -203,11 +204,11 @@ struct OfficeView: View {
 
     /// The office's storeys (stormo.yaml office.floors), ground floor first.
     private func storeys(_ fleet: Fleet) -> [[String]] {
-        Studio3DSpike.floors(look: OfficeLook(instance: model.fleet.look), fleet: fleet)
+        Studio3DSpike.floors(look: OfficeLook(instance: model.officeLook), fleet: fleet)
     }
 
     private func storeyTitle(_ i: Int, _ units: [String], _ fleet: Fleet) -> String {
-        let look = OfficeLook(instance: model.fleet.look)
+        let look = OfficeLook(instance: model.officeLook)
         let names = units.compactMap { id in fleet.units.first { $0.id == id }.map { look.shortName($0.name) } }
         return (i == 0 ? "Ground Floor" : "Floor \(i + 1)") + " · " + names.joined(separator: ", ")
     }
@@ -483,7 +484,7 @@ struct OfficeOverview: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(fleet.units.filter { u in fleet.agents.contains { $0.unit == u.id } }) { unit in
-                    Section(OfficeLook(instance: model.fleet.look).shortName(unit.name)) {
+                    Section(OfficeLook(instance: model.officeLook).shortName(unit.name)) {
                         ForEach(fleet.agents.filter { $0.unit == unit.id }) { a in
                             Button { select(a.id) } label: {
                                 HStack(spacing: 8) {

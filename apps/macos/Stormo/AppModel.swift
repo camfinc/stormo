@@ -44,6 +44,22 @@ final class AppModel {
     var agentToEdit: String?
     /// Agents' portraits (/avatars/<id>.png), for name tags and the inspector.
     private(set) var avatars: [String: NSImage] = [:]
+    /// The instance's look for the Office: the core's, with STORMO_OFFICE_UNITS (JSON, unit → look)
+    /// laid over it in debug builds, to try a room's mood, decor or pictures before the core has them.
+    var officeLook: InstanceLook? {
+        #if DEBUG
+        if var look = fleet.look, let raw = ProcessInfo.processInfo.environment["STORMO_OFFICE_UNITS"],
+           let units = try? JSONDecoder().decode([String: InstanceLook.Unit].self, from: Data(raw.utf8)) {
+            for (id, u) in units { look.units[id] = u }
+            return look
+        }
+        #endif
+        return fleet.look
+    }
+
+    /// Rooms' pictures (stormo.yaml office.units.<unit>.frames) by "unit/n", for the office walls.
+    private(set) var frames: [String: NSImage] = [:]
+    @ObservationIgnored private var framesFor: String?
 
     @ObservationIgnored private var poller: Task<Void, Never>?
 
@@ -373,12 +389,46 @@ final class AppModel {
                 if self.core.state.isRunning {
                     await self.fleet.refresh()
                     await self.loadAvatars()
+                    await self.loadFrames()
                 } else if self.fleet.fleet != nil {
                     self.fleet.clear()
                 }
                 try? await Task.sleep(for: .milliseconds(2500))
             }
         }
+    }
+
+    /// Fetches the rooms' pictures once per declared set (a change to stormo.yaml's frames, or a
+    /// new instance, fetches them again).
+    private func loadFrames() async {
+        #if DEBUG
+        // STORMO_OFFICE_FRAMES="unit=/a.jpg,/b.png;unit2=/c.jpg": pictures from files, for trying.
+        if let raw = ProcessInfo.processInfo.environment["STORMO_OFFICE_FRAMES"] {
+            guard framesFor != raw else { return }
+            framesFor = raw
+            for part in raw.split(separator: ";") {
+                let kv = part.split(separator: "=", maxSplits: 1)
+                guard kv.count == 2 else { continue }
+                for (n, path) in kv[1].split(separator: ",").enumerated() {
+                    if let image = NSImage(contentsOfFile: String(path)) { frames["\(kv[0])/\(n)"] = image }
+                }
+            }
+            return
+        }
+        #endif
+        guard let look = fleet.look else { return }
+        let declared = look.units.keys.sorted().map { u in "\(u)=\((look.units[u]?.frames ?? []).joined(separator: ","))" }.joined(separator: ";")
+        guard declared != framesFor else { return }
+        framesFor = declared
+        var next: [String: NSImage] = [:]
+        for (unit, u) in look.units {
+            for n in 0..<min(u.frames?.count ?? 0, 6) {
+                if let data = try? await fleet.client.frame(unit: unit, index: n), let image = NSImage(data: data) {
+                    next["\(unit)/\(n)"] = image
+                }
+            }
+        }
+        frames = next
     }
 
     /// Fetches portraits the fleet says exist and the app does not have yet.

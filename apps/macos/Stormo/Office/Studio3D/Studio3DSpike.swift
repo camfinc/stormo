@@ -62,6 +62,7 @@ struct Studio3DSpikeView: NSViewRepresentable {
     var angle: Studio3DAngle = .cutaway
     /// The storey shown (all of them at Exploded Floors).
     var floor = 0
+    var frames: [String: NSImage] = [:]
     var selection: OfficeSelection?
     var controller: Studio3DController?
     var onSelect: (OfficeSelection?) -> Void = { _ in }
@@ -73,7 +74,7 @@ struct Studio3DSpikeView: NSViewRepresentable {
     private var key: String {
         let units = look.instance.map { i in i.units.keys.sorted().map { "\($0)=\(i.units[$0]!)" }.joined(separator: ",") } ?? "-"
         let floors = Studio3DSpike.floors(look: look, fleet: fleet).map { $0.joined(separator: ",") }.joined(separator: ";")
-        return fleet.agents.map { "\($0.id):\($0.unit)" }.joined(separator: ",") + "|" + units + "|" + floors
+        return fleet.agents.map { "\($0.id):\($0.unit)" }.joined(separator: ",") + "|" + units + "|" + floors + "|" + frames.keys.sorted().joined(separator: ",")
     }
 
     func makeNSView(context: Context) -> Studio3DRenderView {
@@ -83,6 +84,7 @@ struct Studio3DSpikeView: NSViewRepresentable {
     func updateNSView(_ v: Studio3DRenderView, context: Context) {
         v.latestFleet = fleet
         v.clockOffset = clockOffset
+        v.frameImages = frames
         controller?.view = v
         v.onSelect = onSelect
         v.onOpen = onOpen

@@ -36,6 +36,21 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         #expect(look.shortName("Acme Sales") == "Sales" && look.shortName("Commons") == "Commons")
     }
 
+    @Test func moodsStyleARoomUnderItsOwnChoices() throws {
+        let unit = { (mood: String?, floor: String?, decor: [String]?) in
+            InstanceLook.Unit(hue: "#123456", wall: nil, floor: floor, desk: nil, mood: mood, decor: decor, frames: ["a.png", "b.jpg"])
+        }
+        var inst = InstanceLook(name: "A", org: "A", slug: "a", clocks: [], units: ["lab": unit("creative", nil, nil), "den": unit("library", "wood", ["sofa", "unicorn"])])
+        let look = OfficeLook(instance: inst)
+        #expect(look.floor(unit: "lab") == "concrete" && look.wall(unit: "lab") == "moodboard" && look.accent(unit: "lab") == "#b5523a")
+        #expect(look.decor(unit: "lab") == ["rug", "armchair", "plants", "side-table"] && look.frameCount(unit: "lab") == 2)
+        // What the unit sets wins over its mood; unknown decor is dropped.
+        #expect(look.floor(unit: "den") == "wood" && look.wall(unit: "den") == "shelves" && look.decor(unit: "den") == ["sofa"])
+        // No mood, no decor: a plant, as every room had; the accent is the unit's hue.
+        inst.units["lab"] = unit(nil, nil, nil)
+        #expect(OfficeLook(instance: inst).decor(unit: "lab") == ["plant"] && OfficeLook(instance: inst).accent(unit: "lab") == "#123456")
+    }
+
     @Test func floorsKeepTheRosterAndSeatTheRestOnTheGround() throws {
         let (_, look) = try demo()
         // A core without office.floors (or none set): one floor with every unit.

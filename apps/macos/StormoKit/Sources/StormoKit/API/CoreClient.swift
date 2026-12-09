@@ -153,6 +153,15 @@ public struct CoreClient: Sendable {
         return try JSONDecoder().decode(AgentTimeline.self, from: try await send(URLRequest(url: url)))
     }
 
+    /// A room's n-th picture (office.units.<unit>.frames), nil when there is none.
+    public func frame(unit: String, index: Int) async throws -> Data? {
+        do {
+            return try await data("office/frames/\(unit)/\(index)")
+        } catch Failure.notFound {
+            return nil
+        }
+    }
+
     public func avatar(agent: String) async throws -> Data? {
         do {
             return try await data("avatars/\(agent).png")

@@ -50,6 +50,11 @@ public struct InstanceLook: Codable, Sendable, Equatable {
         public var desk: Desk?
         /// The agent who leads the unit: an office of their own beside the unit's ("Head of …").
         public var head: String? = nil
+        /// The room styled as one (focus | creative | calm | library | social), its decor and
+        /// pictures (office.units.<unit>.mood, decor, frames).
+        public var mood: String? = nil
+        public var decor: [String]? = nil
+        public var frames: [String]? = nil
     }
     public var name: String
     public var org: String
