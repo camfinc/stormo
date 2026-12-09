@@ -37,6 +37,9 @@ final class Studio3DARView: ARView {
     private var updates: Cancellable?
     /// Name plates (AppKit labels) that follow an entity's head.
     private var plates: [(label: NSTextField, entity: Entity, lift: Float)] = []
+    /// Frames drawn since the last report (the scene's update fires once per frame).
+    private var frames = 0
+    private var framesSince = Date()
 
     func build(fleet: Fleet, look: OfficeLook) {
         guard !built else { return }
@@ -45,9 +48,20 @@ final class Studio3DARView: ARView {
         switch Studio3DSpike.env["STORMO_3D_STAGE"] ?? "room" {
         case "probe": probe()
         case "character": Task { await characterTest() }
+        case "floor": Task { await floorProbe() }
         default: Task { await room(fleet: fleet, look: look) }
         }
-        updates = scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in self?.followPlates() }
+        updates = scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
+            guard let self else { return }
+            self.followPlates()
+            self.frames += 1
+            let t = Date().timeIntervalSince(self.framesSince)
+            if t >= 5 {
+                print("3d-fps: \(String(format: "%.1f", Double(self.frames) / t))")
+                self.frames = 0
+                self.framesSince = Date()
+            }
+        }
     }
 
     // MARK: Shared pieces
@@ -154,6 +168,33 @@ final class Studio3DARView: ARView {
         }
     }
 
+    // MARK: The whole floor's width under the telephoto camera
+
+    /// A floor-sized plane (16 × 10 m) with boxes at its corners: perspective and shadow sharpness
+    /// at the scale of the whole office.
+    private func floorProbe() async {
+        let root = AnchorEntity(world: .zero)
+        scene.addAnchor(root)
+        root.addChild(ModelEntity(mesh: .generatePlane(width: 16, depth: 10), materials: [SimpleMaterial(color: .init(white: 0.85, alpha: 1), isMetallic: false)]))
+        for x in [-7, 0, 7] as [Float] {
+            for z in [-4, 4] as [Float] {
+                let b = ModelEntity(mesh: .generateBox(size: 0.8), materials: [SimpleMaterial(color: .systemOrange, isMetallic: false)])
+                b.position = [x, 0.4, z]
+                root.addChild(b)
+            }
+        }
+        let sun = DirectionalLight()
+        sun.light.intensity = 3000
+        let distance = Float(Studio3DSpike.env["STORMO_3D_DISTANCE"] ?? "") ?? 30
+        sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: distance + 15, depthBias: 1)
+        sun.look(at: .zero, from: [-3, 5, 2], relativeTo: nil)
+        root.addChild(sun)
+        let camera = Entity()
+        camera.components.set(PerspectiveCameraComponent(near: 5, far: 300, fieldOfViewInDegrees: 2 * atan(5.2 / distance) * 180 / .pi))
+        camera.look(at: .zero, from: simd_normalize(SIMD3<Float>(0, 5, 4)) * distance, relativeTo: nil)
+        root.addChild(camera)
+    }
+
     // MARK: Step 2: one character, its clips, a clip from another file on the same skeleton
 
     private func characterTest() async {
@@ -166,18 +207,23 @@ final class Studio3DARView: ARView {
         sun.look(at: .zero, from: [-3, 5, 2], relativeTo: nil)
         root.addChild(sun)
         addCamera(root, target: [0, 0.5, 0], halfHeight: 2.2)
-        guard let walker = await load("people/male-a-walk.usdz"), let sitter = await load("people/male-a-sit.usdz"),
-              let borrower = await load("people/male-a-idle.usdz") else { return }
-        for (e, x) in [(walker, -1.6), (sitter, 0.0), (borrower, 1.6)] as [(Entity, Float)] {
-            e.position = [x, 0, 0]
+        // Every converted clip on its own model, plus a walk borrowed from another file.
+        let clips = ["walk", "sit", "idle", "holding-right", "interact-right"]
+        var models: [Entity] = []
+        for (i, clip) in clips.enumerated() {
+            guard let e = await load("people/male-a-\(clip).usdz") else { continue }
+            e.position = [Float(i) * 1.3 - 2.6, 0, 0]
             root.addChild(e)
+            models.append(e)
+            let anims = e.availableAnimations
+            if let a = anims.first { e.playAnimation(a.repeat()) }
+            print("3d-char: \(clip) animations=\(anims.count) playing=\(!anims.isEmpty)")
         }
-        print("3d-char: anims walk=\(walker.availableAnimations.count) sit=\(sitter.availableAnimations.count) idle=\(borrower.availableAnimations.count)")
-        if let walk = walker.availableAnimations.first {
-            walker.playAnimation(walk.repeat())
+        if let walker = models.first, let walk = walker.availableAnimations.first, let borrower = await load("people/male-a-idle.usdz") {
+            borrower.position = [0, 0, 1.4]
+            root.addChild(borrower)
             borrower.playAnimation(walk.repeat())
         }
-        if let sit = sitter.availableAnimations.first { sitter.playAnimation(sit.repeat()) }
     }
 }
 #endif

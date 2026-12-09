@@ -150,7 +150,7 @@ extension Studio3DARView {
         // People: seated at their desks, typing; one scripted walk behind the desks (occlusion),
         // one on a real FloorPlan route.
         let height: Float = Float(Studio3DSpike.env["STORMO_3D_HEIGHT"] ?? "") ?? 0.8
-        let people = byUnit[office.unit.id] ?? []
+        let people = Studio3DSpike.env["STORMO_3D_NOPEOPLE"] != nil ? [] : (byUnit[office.unit.id] ?? [])
         for a in people {
             guard let ws = plan.workstation(of: a.id), let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
             e.position = world(ws.seat, y: 0.1)
