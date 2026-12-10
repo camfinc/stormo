@@ -199,7 +199,7 @@ func (r piiRule) replace(text, with string) (string, bool) {
 	var b strings.Builder
 	last, replaced := 0, false
 	for _, loc := range r.re.FindAllStringIndex(text, -1) {
-		if r.valid == nil || r.valid(text, loc[0], loc[1]) {
+		if (r.kind == "secret" || !scrubcheck.Encoded(text, loc[0], loc[1])) && (r.valid == nil || r.valid(text, loc[0], loc[1])) {
 			b.WriteString(text[last:loc[0]])
 			b.WriteString(with)
 			last, replaced = loc[1], true

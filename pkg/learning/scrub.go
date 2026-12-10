@@ -124,5 +124,8 @@ func (r scrubRule) hit(text string, start, end int) bool {
 			return false
 		}
 	}
+	if r.kind != "secret" && scrubcheck.Encoded(text, start, end) {
+		return false // inside an integrity hash or a data URI, not something a person wrote
+	}
 	return r.valid == nil || r.valid(text, start, end)
 }

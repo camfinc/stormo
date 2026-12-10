@@ -49,6 +49,26 @@ func CardNumber(text string, start, end int) bool {
 	if end < len(text) && text[end] == '@' {
 		return false
 	}
+	if start > 1 {
+		c, before := text[start-1], text[start-2]
+		if c == '.' && isDigit(before) {
+			return false // a decimal's fraction (0.14832554468791778)
+		}
+		if (c == '-' || c == '/' || c == '_') && (isDigit(before) || isLetter(before)) {
+			return false // an id in a slug or a path (…/video/7665871620979821844, …-Mix-6799…)
+		}
+	}
+	// Written in groups, a card has a group of four or more (4111 1111 …, 3782 822463 10005);
+	// groups of two and three digits are coordinates and tables (… 598 495 569 495).
+	if strings.ContainsAny(text[start:end], " -") {
+		longest := 0
+		for _, g := range strings.FieldsFunc(text[start:end], func(r rune) bool { return r == ' ' || r == '-' }) {
+			longest = max(longest, len(g))
+		}
+		if longest < 4 {
+			return false
+		}
+	}
 	digits := make([]int, 0, 19)
 	for _, c := range text[start:end] {
 		if c >= '0' && c <= '9' {
@@ -102,6 +122,13 @@ func PhoneNumber(text string, start, end int) bool {
 		return false // it ends inside a decimal (… 256.419)
 	}
 	m := text[start:end]
+	if m[0] != '+' && m[0] != '(' && strings.Contains(m, ".") {
+		// one point and nothing else is a decimal (43758.5453, -469.862381); a point among spaces is
+		// a list of decimals (path data: 26.667 594). A phone in points has two (415.555.0123).
+		if strings.Count(m, ".") == 1 && !strings.ContainsAny(m, " \t\n\r\f\v-") || strings.ContainsAny(m, " \t\n\r\f\v") {
+			return false
+		}
+	}
 	if strings.ContainsAny(m, "+ \t\n\r\f\v.-") || strings.Contains(m, ")") {
 		return true
 	}
@@ -113,5 +140,38 @@ func PhoneNumber(text string, start, end int) bool {
 	}
 	return n >= 11
 }
+
+// Encoded: the hit is part of an encoded blob (base64: an integrity hash, a data URI, a key), not
+// text a person wrote: it lies inside a run of 40 or more base64 characters that, past the hit,
+// still mixes capitals, small letters and digits, with few slashes (a path has one every few
+// characters: a locator in /manage/booking/L3V5JI/passengers stays a hit). For personal data
+// rules; a secret is often encoded itself.
+func Encoded(text string, start, end int) bool {
+	for i := start; i < end; i++ {
+		if !isBase64(text[i]) {
+			return false
+		}
+	}
+	lo, hi := start, end
+	for lo > 0 && isBase64(text[lo-1]) {
+		lo--
+	}
+	for hi < len(text) && isBase64(text[hi]) {
+		hi++
+	}
+	if hi-lo < 40 {
+		return false
+	}
+	rest := text[lo:start] + text[end:hi]
+	slashes := strings.Count(rest, "/")
+	return slashes*20 <= hi-lo &&
+		strings.ContainsAny(rest, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") &&
+		strings.ContainsAny(rest, "abcdefghijklmnopqrstuvwxyz") &&
+		strings.ContainsAny(rest, "0123456789")
+}
+
+func isBase64(c byte) bool { return isDigit(c) || isLetter(c) || c == '+' || c == '/' || c == '=' }
+
+func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }

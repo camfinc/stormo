@@ -88,6 +88,14 @@ func TestScrubLeavesLookalikes(t *testing.T) {
 		"post_id 7705854012591049998", "out/20261209T002906.960.md", `<path d="M 722 79.95 C 519 173 468 173 417 173 C 402.6 515.72 473.01 561 473.43"/>`, `d="M196.745,103.125 256.419,201.2"`, "id ap_1a1ea4c5123456789", "sha b3134772217ab0c", "colour #F8FAFC on #061D41",
 		"job acme_daily_report_v_two", "group 120000000000000001@g.us", "write to staff@example.com",
 		"mail pat@agency.example or old@gone.test", "user 675791900 joined",
+		// decimals: a noise constant, a gradient matrix, path data
+		"x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;", `gradientTransform="matrix(-469.862381,-396.772677,396.772677,560.815714)"`,
+		"c0,0 396,26.667 594,10c196.008,-16.499 614,-130 614,-130",
+		// ids in slugs, paths and fractions; coordinates in groups of three
+		"tiktok.com/music/Some-Tune-Remix-6799426662028036097", "tiktok.com/@someone/video/7665871620979821844",
+		`"rate": 0.14832554468791778`, "C 629.99 490.84 598 495 569 495 C 518.33", "483 598 C 509 598 535 598 561 598 C 573.76",
+		// an integrity hash
+		`"sha512-DvnJiIbUpnoBlBJCpnsK0yRoR5X8iCumCFvmwVfk+ijSM6mX3W4DRa8xyg3m5B9EQi/4155550123+bH2hGQV43eOw=="`,
 	} {
 		if got, f := s.Scrub(plain); got != plain || len(f) != 0 {
 			t.Errorf("%q scrubbed to %q %v", plain, got, f)
@@ -103,25 +111,31 @@ func TestScrubKeepsRealShapes(t *testing.T) {
 	}
 	s := NewScrubber(inst)
 	for in, kind := range map[string]string{
-		"card 4111 1111 1111 1111 on file": "card",
-		"card 4111111111111111":            "card",
-		"amex 378282246310005":             "card",
-		"call +1 415 555 0123":             "phone",
-		`"text":"hi\n+1 415 555 0123"`:     "phone", // after a JSON escape: the "n" is not a word
-		"call 415-555-0123":                "phone",
-		"call 415.555.0123.":               "phone", // the sentence's full stop
-		"tel 415-555-0123, 415-555-0199":   "phone", // a list of phones is phones
-		"tel 415-555-0123,415-555-0199":    "phone",
-		"to +14155550123,+14155550199":     "phone",
-		"WhatsApp: +57 300 123 4567":       "phone", // in groups, past what the pattern covers
-		"Contacto: +57 604 444 55 66":      "phone",
-		`"text":"hi\n415-555-0123"`:        "phone",
-		"call (415) 555-0123":              "phone",
-		"whatsapp 14155550123":             "phone", // bare, with its country code
-		"token acme_testFAKEtoken0000":     "secret",
-		"token sk_live0FAKE00000000":       "secret",
-		"mail ann@acme-mail.co":            "email",
-		"chat 14155550123@s.whatsapp.net":  "email", // a person's chat id names their number
+		"card 4111 1111 1111 1111 on file":                   "card",
+		"card 4111111111111111":                              "card",
+		"amex 378282246310005":                               "card",
+		"call +1 415 555 0123":                               "phone",
+		`"text":"hi\n+1 415 555 0123"`:                       "phone", // after a JSON escape: the "n" is not a word
+		"call 415-555-0123":                                  "phone",
+		"call 415.555.0123.":                                 "phone", // the sentence's full stop
+		"tel 415-555-0123, 415-555-0199":                     "phone", // a list of phones is phones
+		"tel 415-555-0123,415-555-0199":                      "phone",
+		"to +14155550123,+14155550199":                       "phone",
+		"WhatsApp: +57 300 123 4567":                         "phone", // in groups, past what the pattern covers
+		"Contacto: +57 604 444 55 66":                        "phone",
+		`"text":"hi\n415-555-0123"`:                          "phone",
+		"call (415) 555-0123":                                "phone",
+		"whatsapp 14155550123":                               "phone", // bare, with its country code
+		"token acme_testFAKEtoken0000":                       "secret",
+		"token sk_live0FAKE00000000":                         "secret",
+		"mail ann@acme-mail.co":                              "email",
+		"chat 14155550123@s.whatsapp.net":                    "email", // a person's chat id names their number
+		"card 4111-1111-1111-1111":                           "card",
+		"amex 3782 822463 10005":                             "card",
+		"card no. 4111111111111111":                          "card",
+		"call 415.555.0123":                                  "phone",
+		"call 415-555.0123":                                  "phone",
+		"see /manage/booking/AbcDef/+14155550123/passengers": "phone", // a path is not a blob
 	} {
 		if got, f := s.Scrub(in); !slices.Equal(f, []string{kind}) {
 			t.Errorf("%q: %q %v, want %s", in, got, f, kind)
