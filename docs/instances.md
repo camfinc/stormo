@@ -166,9 +166,12 @@ tokens, bot tokens, `Bearer …`, Slack tokens), emails, cards and phones. A mat
 what its rule is after (`pkg/learning/scrubcheck`), so lookalikes stay as they are: a prefixed token
 needs a generated-looking tail (digits and letters, or both cases), so `acme_daily_report` is a name;
 addresses on reserved domains (`example.com`, `.test`, …) and chat group ids (`…@g.us`) are not a
-person's; a card is 14 to 19 digits passing Luhn (a 13-digit run is an epoch in milliseconds); a
+person's; a card is 14 to 19 digits passing Luhn (a 13-digit run is an epoch in milliseconds), not
+glued to a slug, a path or a decimal point, and written in groups only if one has four digits; a
 phone has a `+` or separators, or is a bare run of 11 or 12 digits, and is never the tail of a
-longer digit run. Bare national numbers shorter than that (8-digit mobiles, 10 digits without the
+longer digit run, a decimal (`43758.5453`) or a list of decimals. No personal-data hit, the
+instance's rules' included, lies inside an encoded blob (a long base64 run: an integrity hash, a
+data URI). Bare national numbers shorter than that (8-digit mobiles, 10 digits without the
 country code) are the instance's to add, as a `scrub.rules` entry of kind `phone` shaped like its
 own countries' numbers. An instance rule's `require` patterns must each match the hit: use them to
 keep a broad pattern off lookalikes (a letter past `F` keeps 6-character codes off hex colours).
