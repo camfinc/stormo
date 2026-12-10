@@ -336,6 +336,30 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         }
     }
 
+    /// Walks go round what a view says stands on the floor (Studio 3D's measured furniture), keep a
+    /// body's width off it and stay in their room, in straight legs.
+    @Test func walksGoRoundTheFurnitureAViewMeasured() throws {
+        let (fleet, look) = try demo()
+        var plan = FloorPlan(units: fleet.units, agents: fleet.agents, look: look, clocks: ["Lisbon"])
+        for a in fleet.agents {
+            let ws = try #require(plan.workstation(of: a.id))
+            let room = try #require(plan.office(ws.office))
+            // A cabinet right behind the chair, across the way to the door.
+            let cabinet = CGRect(x: ws.seat.x - 60, y: ws.seat.y + 30, width: 120, height: 40).intersection(room.rect.insetBy(dx: 12, dy: 12))
+            plan.obstacles = [cabinet]
+            for trip in ["coffee", "window"] {
+                let spot = try #require(plan.spot(trip, for: a.id))
+                let path = try #require(plan.path(for: a.id, to: spot))
+                #expect(path.first == ws.seat && path.last == spot.point)
+                for (p, q) in zip(path, path.dropFirst()) {
+                    #expect(p.x == q.x || p.y == q.y, "\(a.id) \(trip)")
+                    let leg = CGRect(x: min(p.x, q.x), y: min(p.y, q.y), width: abs(q.x - p.x), height: abs(q.y - p.y))
+                    #expect(!leg.intersects(cabinet.insetBy(dx: -8, dy: -8)), "\(a.id) \(trip): \(path)")
+                }
+            }
+        }
+    }
+
     @Test func wallsEncloseEveryRoomAndCutEveryDoor() throws {
         let (fleet, look) = try demo()
         for aspect in [nil, 1.2, 1.8, 2.6] as [CGFloat?] {

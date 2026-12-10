@@ -6,6 +6,9 @@ import StormoKit
 /// FloorPlan, with its people. Floor points map to world metres at `k`.
 extension Studio3DRenderView {
     static let k: Float = 0.01
+    /// A desk chair stands this far behind its seat point (points): the person sits on its cushion,
+    /// clear of its back.
+    static let chairBehindSeat: CGFloat = 22
 
     /// Furniture models and their footprint's longer side in metres (one table, not literals).
     static let catalog: [String: Float] = [
@@ -321,7 +324,7 @@ extension Studio3DRenderView {
             }
             _ = await place("computerKeyboard", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY + 6), y: deskTop))
             _ = await place("lampRoundTable", cache: &cache, in: stage, at: world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: deskTop))
-            if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(ws.seat), turn: .pi) { tint(chair, "#3a3d40") }
+            if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(CGPoint(x: ws.seat.x, y: ws.seat.y + Self.chairBehindSeat)), turn: .pi) { tint(chair, "#3a3d40") }
             _ = await place("trashcan", cache: &cache, in: stage, at: world(CGPoint(x: desk.maxX - 6, y: desk.maxY + 24)))
         }
         _ = await place("pottedPlant", cache: &cache, in: stage, at: world(CGPoint(x: r.maxX - 40, y: r.minY + 34)))

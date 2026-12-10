@@ -34,13 +34,9 @@ extension Studio3DRenderView {
         var storeys: [Entity] = []
         for (i, ids) in floors.enumerated() {
             let agents = fleet.agents.filter { ids.contains($0.unit) }
-            let plan = floors.count > 1 ? planned(i, outline) : natural[i]
-            plans.append(plan)
+            var plan = floors.count > 1 ? planned(i, outline) : natural[i]
             if live == nil { live = Studio3DLive(plan: plan, k: Self.k) }  // the ground floor's: the robot's
-            for a in agents {
-                live.plans[a.id] = plan
-                agentFloor[a.id] = i
-            }
+            for a in agents { agentFloor[a.id] = i }
             let storey = Entity()
             storey.name = "floor:\(i)"
             storey.position = [0, Float(i) * Self.storey, 0]
@@ -48,6 +44,11 @@ extension Studio3DRenderView {
             storeys.append(storey)
             rooms += Self.rooms(of: plan, floor: i)
             await buildStorey(plan, index: i, fleet: fleet, look: look, day: day, into: storey, cache: &cache, plates: &plates, live: live)
+            // People walk round the furniture as it was built here, not as the 2D floor draws it.
+            plan.obstacles = obstacles(on: storey, plan: plan, live: live)
+            plans.append(plan)
+            if i == 0 { live.plan = plan }
+            for a in agents { live.plans[a.id] = plan }
         }
         if let at = plans[0].stairs { stairs(at, storeys: storeys) }
         let plan = plans[0]
@@ -100,6 +101,20 @@ extension Studio3DRenderView {
         }
         applyFloors(reframe: false)
         print("3d-building: \(plans.count) floors, \(plans.map(\.offices.count).reduce(0, +)) offices, \(fleet.agents.count) people, built in \(String(format: "%.2f", Date().timeIntervalSince(started))) s, hour \(hour)")
+    }
+
+    /// What stands in a walk's way on a storey, as built: its furniture, desks, chairs and plants
+    /// (not its floors and walls, rugs, things on desks or on the walls, or the people), and the stairs.
+    private func obstacles(on storey: Entity, plan: FloorPlan, live: Studio3DLive) -> [CGRect] {
+        let movers = Set(live.people.values.map { ObjectIdentifier($0.entity) } + [live.robot].compactMap { $0.map(ObjectIdentifier.init) })
+        let k = Self.k
+        let standing: [CGRect] = storey.children.compactMap { e in
+            guard !movers.contains(ObjectIdentifier(e)) else { return nil }
+            let b = e.visualBounds(relativeTo: storey)
+            guard b.min.y < 0.3, b.extents.y > 0.12, max(b.extents.x, b.extents.z) < 2.6 else { return nil }
+            return CGRect(x: CGFloat(b.min.x / k), y: CGFloat(b.min.z / k), width: CGFloat(b.extents.x / k), height: CGFloat(b.extents.z / k))
+        }
+        return standing + [plan.stairs].compactMap { $0 }
     }
 
     /// The spiral stairs between storeys (FloorPlan.stairs, the same place on each): walnut treads
@@ -587,7 +602,7 @@ extension Studio3DRenderView {
             }
             _ = await place("computerKeyboard", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY + 6), y: deskTop))
             _ = await place("lampRoundTable", cache: &cache, in: stage, at: world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: deskTop))
-            if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(ws.seat), turn: .pi) { tint(chair, "#3a3d40") }
+            if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(CGPoint(x: ws.seat.x, y: ws.seat.y + Self.chairBehindSeat)), turn: .pi) { tint(chair, "#3a3d40") }
             guard Studio3DSpike.env["STORMO_3D_NOPEOPLE"] == nil else { continue }
             guard let a = agent, let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
             e.position = world(ws.seat, y: 0.1)

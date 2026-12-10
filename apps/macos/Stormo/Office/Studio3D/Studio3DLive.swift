@@ -8,7 +8,7 @@ import StormoKit
 /// turns them the way they face, and switches their clip with their pose.
 @MainActor final class Studio3DLive {
     /// The ground floor's plan (the robot's); each person walks their own storey's (`plans`).
-    let plan: FloorPlan
+    var plan: FloorPlan
     var plans: [String: FloorPlan] = [:]
     let playback = OfficePlayback()
     /// Each person's entity and the model it was built from (male-a, female-a).

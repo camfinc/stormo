@@ -126,6 +126,9 @@ public struct FloorPlan: Sendable {
     public private(set) var serverDoor: CGRect = .zero
     public private(set) var entrance: CGRect = .zero
     public private(set) var walls: [Wall] = []
+    /// What walkers go round, as a view draws it (Studio 3D measures its furniture); nil: the
+    /// plan's own furniture (walkObstacles).
+    public var obstacles: [CGRect]?
     /// The storey this plan is (nil: a building of one).
     public private(set) var storey: Storey?
     /// The outline it was laid out to (see `Footprint`).
@@ -475,22 +478,26 @@ public struct FloorPlan: Sendable {
         }
     }
 
-    /// Seat to spot: up from the chair into the aisle, then for the lobby out through the office
-    /// door, along the hallway and in through the lobby's side door.
+    /// Seat to spot, round the furniture (route): within the room, or for the lobby out through the
+    /// office door, along the hallway and in through the lobby's side door. Where no way round is
+    /// found, the plain way: up from the chair into the aisle and across.
     public func path(for agent: String, to spot: Spot) -> [CGPoint]? {
         guard let ws = workstation(of: agent) else { return nil }
         let seat = ws.seat
         let aisle = CGPoint(x: seat.x, y: seat.y + 40)
         guard spot.inLobby, let room = office(ws.office) else {
-            return [seat, aisle, CGPoint(x: spot.point.x, y: aisle.y), spot.point]
+            return route(seat, spot.point, in: office(ws.office)?.rect ?? lobby)
+                ?? [seat, aisle, CGPoint(x: spot.point.x, y: aisle.y), spot.point]
         }
         guard let hall = halls[room.side], let ld = lobbyDoors[room.side] else { return nil }
         let d = CGPoint(x: room.door.midX, y: room.door.midY)
         let l = CGPoint(x: ld.midX, y: ld.midY)
         let inward: CGFloat = room.side == .left ? -28 : 28
         let inside = CGPoint(x: l.x - inward, y: l.y)
-        return [seat, aisle, CGPoint(x: d.x + inward, y: aisle.y), CGPoint(x: d.x + inward, y: d.y), d,
-                CGPoint(x: hall.midX, y: d.y), CGPoint(x: hall.midX, y: l.y), l] + lobbyLegs(from: inside, to: spot.point)
+        let doorway = CGPoint(x: d.x + inward, y: d.y)
+        let out = route(seat, doorway, in: room.rect) ?? [seat, aisle, CGPoint(x: doorway.x, y: aisle.y), doorway]
+        let across = route(inside, spot.point, in: lobby) ?? lobbyLegs(from: inside, to: spot.point)
+        return out + [d, CGPoint(x: hall.midX, y: d.y), CGPoint(x: hall.midX, y: l.y), l] + across
     }
 
     /// The lobby furniture a walker goes around.
@@ -531,15 +538,16 @@ public struct FloorPlan: Sendable {
         }
         guard let ws = workstation(of: node) else { return nil }
         let spot = CGPoint(x: ws.seat.x + 46, y: ws.seat.y + 4)
-        guard let room = office(ws.office) else { return [spot, hub] }
+        guard let room = office(ws.office) else { return route(spot, hub, in: lobby) ?? [spot, hub] }
         guard let hall = halls[room.side], let ld = lobbyDoors[room.side] else { return nil }
         let d = CGPoint(x: room.door.midX, y: room.door.midY)
         let l = CGPoint(x: ld.midX, y: ld.midY)
         let inward: CGFloat = room.side == .left ? -28 : 28
         let aisle = ws.seat.y + 40
-        return [spot, CGPoint(x: spot.x, y: aisle), CGPoint(x: d.x + inward, y: aisle), CGPoint(x: d.x + inward, y: d.y), d,
-                CGPoint(x: hall.midX, y: d.y), CGPoint(x: hall.midX, y: l.y), l, CGPoint(x: l.x - inward, y: l.y),
-                CGPoint(x: l.x - inward, y: hub.y), hub]
+        let doorway = CGPoint(x: d.x + inward, y: d.y), inside = CGPoint(x: l.x - inward, y: l.y)
+        let out = route(spot, doorway, in: room.rect) ?? [spot, CGPoint(x: spot.x, y: aisle), CGPoint(x: doorway.x, y: aisle), doorway]
+        let across = route(inside, hub, in: lobby) ?? [inside, CGPoint(x: inside.x, y: hub.y), hub]
+        return out + [d, CGPoint(x: hall.midX, y: d.y), CGPoint(x: hall.midX, y: l.y), l] + across
     }
 
     /// From one place to another through the lobby hub.
