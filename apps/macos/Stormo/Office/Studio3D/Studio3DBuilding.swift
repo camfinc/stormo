@@ -219,20 +219,32 @@ extension Studio3DRenderView {
                 _ = await place("books", cache: &cache, in: stage, at: top, width: 0.3)
                 continue
             }
-            guard let s = free(centre ? middle : byWalls, size: size) else { continue }
-            if item != "rug" {  // a rug lies under things; everything else claims its spot
-                taken.append(CGRect(x: s.p.x - size.width / 2, y: s.p.y - size.height / 2, width: size.width, height: size.height))
-            }
-            let at = world(s.p)
             if item == "plants" {
+                guard let s = free(byWalls, size: size) else { continue }
+                taken.append(CGRect(x: s.p.x - size.width / 2, y: s.p.y - size.height / 2, width: size.width, height: size.height))
                 for (i, name) in ["plantSmall1", "plantSmall2", "plantSmall3"].enumerated() {
-                    _ = await place(name, cache: &cache, in: stage, at: at + [Float(i - 1) * 0.22, 0, 0], width: 0.22)
+                    _ = await place(name, cache: &cache, in: stage, at: world(s.p) + [Float(i - 1) * 0.22, 0, 0], width: 0.22)
                 }
                 continue
             }
-            let e = await place(model, cache: &cache, in: stage, at: at, turn: s.turn, width: width)
-            if let e, soft { tint(e, accent) }
-            if item == "bookshelf", let e { shelf = [at.x, e.visualBounds(relativeTo: stage).max.y, at.z] }
+            // Each spot in turn, as the model really stands there (turned, at its own size): pushed
+            // up to the walls, kept off the desks, the door and what is already in the room.
+            var placed: Entity?
+            for s in centre ? middle : byWalls {
+                guard let e = await place(model, cache: &cache, in: stage, at: world(s.p), turn: s.turn, width: width) else { break }
+                if keep(e, inside: r.insetBy(dx: 6, dy: 6)), !taken.contains(where: { $0.intersects(planBounds(e)) }) {
+                    placed = e
+                    break
+                }
+                e.removeFromParent()
+            }
+            guard let e = placed else { continue }
+            if item != "rug" { taken.append(planBounds(e)) }  // a rug lies under things; everything else claims its spot
+            if soft { tint(e, accent) }
+            if item == "bookshelf" {
+                let b = e.visualBounds(relativeTo: stage)
+                shelf = [b.center.x, b.max.y, b.center.z]
+            }
         }
     }
 
@@ -413,8 +425,11 @@ extension Studio3DRenderView {
                 }
             case .lounge:
                 if let e = await place("rugRectangle", cache: &cache, in: stage, at: p, width: 1.9) { tint(e, "#8d3b2f") }
-                if let e = await place("loungeSofaLong", cache: &cache, in: stage, at: p + [0, 0, -0.3], width: 1.6) { tint(e, "#7b4a30") }
-                _ = await place("tableCoffee", cache: &cache, in: stage, at: p + [0, 0, 0.35])
+                // The coffee table in front of the sofa (its chaise included), not under it.
+                if let e = await place("loungeSofaLong", cache: &cache, in: stage, at: p + [0, 0, -0.22], width: 1.6) {
+                    tint(e, "#7b4a30")
+                    _ = await place("tableCoffee", cache: &cache, in: stage, at: [p.x, p.y, e.visualBounds(relativeTo: stage).max.z + 0.26])
+                }
             case .studio:
                 // A paper backdrop sweep and a softbox on a stand.
                 let paper = flat("#f6f2ea", roughness: 0.95)
@@ -524,16 +539,34 @@ extension Studio3DRenderView {
             _ = await place("kitchenBar", cache: &cache, in: stage, at: world(CGPoint(x: x, y: counter.midY)), width: Float(counter.width) * k / Float(segments))
         }
         _ = await place("kitchenCoffeeMachine", cache: &cache, in: stage, at: world(CGPoint(x: plan.espresso.midX, y: counter.midY), y: 0.9), width: 0.3)
-        _ = await place("kitchenFridge", cache: &cache, in: stage, at: world(CGPoint(x: plan.fridge.midX, y: plan.fridge.midY)), width: 0.6)
+        // Everything in the lobby stays inside its walls.
+        let inLobby = l.insetBy(dx: 6, dy: 6)
+        if let e = await place("kitchenFridge", cache: &cache, in: stage, at: world(CGPoint(x: plan.fridge.midX, y: plan.fridge.midY)), width: 0.6) { keep(e, inside: inLobby) }
         _ = await place("plantSmall2", cache: &cache, in: stage, at: world(CGPoint(x: plan.cooler.midX, y: plan.cooler.midY)), width: 0.3)
-        if let e = await place("rugRounded", cache: &cache, in: stage, at: world(CGPoint(x: plan.sofa.midX, y: plan.sofa.midY + 10)), width: 2.2) { tint(e, "#b9a48a") }
-        if let e = await place("loungeSofaLong", cache: &cache, in: stage, at: world(CGPoint(x: plan.sofa.midX, y: plan.sofa.midY - 6)), width: Float(plan.sofa.width) * k * 1.4) { tint(e, "#8a5638") }
-        _ = await place("tableCoffee", cache: &cache, in: stage, at: world(CGPoint(x: plan.coffeeTable.midX, y: plan.coffeeTable.midY)))
+        // The lounge: the sofa with its coffee table in front, on a rug; the café tables either side
+        // with a chair in front and behind (beside them the sofa and the walls are too close).
+        let sofaAt = world(CGPoint(x: plan.sofa.midX, y: plan.sofa.midY - 6))
+        if let e = await place("rugRounded", cache: &cache, in: stage, at: sofaAt + [0, 0, 0.42], width: 2.0) {
+            tint(e, "#b9a48a")
+            keep(e, inside: inLobby)
+        }
+        if let e = await place("loungeSofaLong", cache: &cache, in: stage, at: sofaAt, width: Float(plan.sofa.width) * k * 1.4) {
+            tint(e, "#8a5638")
+            keep(e, inside: inLobby)
+            let front = e.visualBounds(relativeTo: nil).max.z
+            if let t = await place("tableCoffee", cache: &cache, in: stage, at: [sofaAt.x, 0, front + 0.36]) { keep(t, inside: inLobby) }
+        }
         for t in plan.cafeTables {
             let p = world(CGPoint(x: t.midX, y: t.midY))
-            if let e = await place("tableRound", cache: &cache, in: stage, at: p, width: 0.6) { tint(e, "#a6774c") }
-            for a in [Float.pi / 2, -.pi / 2] {
-                if let e = await place("chair", cache: &cache, in: stage, at: p + [sin(a) * 0.45, 0, cos(a) * 0.45], turn: a + .pi, width: 0.4) { tint(e, "#6b4428") }
+            if let e = await place("tableRound", cache: &cache, in: stage, at: p, width: 0.6) {
+                tint(e, "#a6774c")
+                keep(e, inside: inLobby)
+            }
+            for a in [Float(0), .pi] {
+                if let e = await place("chair", cache: &cache, in: stage, at: p + [sin(a) * 0.48, 0, cos(a) * 0.48], turn: a + .pi, width: 0.4) {
+                    tint(e, "#6b4428")
+                    keep(e, inside: inLobby)
+                }
             }
         }
         for x in [plan.stairs.map { $0.maxX + 20 } ?? l.minX + 24, l.maxX - 24] {

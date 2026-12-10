@@ -154,7 +154,8 @@ extension Studio3DRenderView {
 
     // MARK: Furniture and people
 
-    /// A catalog model, loaded once and cloned, scaled to its catalog width.
+    /// A catalog model, loaded once and cloned, scaled to its catalog width, its footprint centred
+    /// on `p` and its base on `p.y` (the kit's models have their origin at a corner, not their middle).
     func place(_ name: String, cache: inout [String: Entity], in parent: Entity, at p: SIMD3<Float>, turn: Float = 0, width: Float? = nil) async -> Entity? {
         if Studio3DSpike.env["STORMO_3D_NOFURNITURE"] != nil { return nil }
         if cache[name] == nil { cache[name] = await load("furniture/\(name).usdz") }
@@ -163,11 +164,32 @@ extension Studio3DRenderView {
         let b = proto.visualBounds(relativeTo: nil)
         let footprint = max(b.extents.x, b.extents.z)
         let want = width ?? Self.catalog[name] ?? footprint
-        e.scale = .init(repeating: footprint > 0 ? want / footprint : 1)
-        e.orientation = simd_quatf(angle: turn, axis: [0, 1, 0])
-        e.position = p
+        let scale = footprint > 0 ? want / footprint : 1
+        let turned = simd_quatf(angle: turn, axis: [0, 1, 0])
+        e.scale = .init(repeating: scale)
+        e.orientation = turned
+        e.position = p - turned.act([b.center.x, 0, b.center.z] * scale) - [0, b.min.y * scale, 0]
         parent.addChild(e)
         return e
+    }
+
+    /// What an entity covers on the floor plan (points, y down), as it stands.
+    func planBounds(_ e: Entity) -> CGRect {
+        let b = e.visualBounds(relativeTo: nil)
+        return CGRect(x: CGFloat(b.min.x / Self.k), y: CGFloat(b.min.z / Self.k),
+                      width: CGFloat(b.extents.x / Self.k), height: CGFloat(b.extents.z / Self.k))
+    }
+
+    /// Slides an entity the least way that keeps it within `r` (a room inside its walls). False,
+    /// and left where it was, when it is too big for it.
+    @discardableResult
+    func keep(_ e: Entity, inside r: CGRect) -> Bool {
+        let b = planBounds(e)
+        guard b.width <= r.width, b.height <= r.height else { return false }
+        let dx = b.minX < r.minX ? r.minX - b.minX : b.maxX > r.maxX ? r.maxX - b.maxX : 0
+        let dz = b.minY < r.minY ? r.minY - b.minY : b.maxY > r.maxY ? r.maxY - b.maxY : 0
+        e.position += [Float(dx) * Self.k, 0, Float(dz) * Self.k]
+        return true
     }
 
     /// The palette with this person's colours painted into the cells their model uses.
