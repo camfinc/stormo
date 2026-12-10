@@ -36,6 +36,10 @@ import StormoKit
         }
     }
 
+    /// The sitting clip is a quarter turn round from the others (its legs point along the model's
+    /// -x): turned back by this, a seated person faces the way they sit (their desk).
+    static let sitTurn: Float = .pi / 2
+
     /// Facing in the floor's terms to a turn about y (the models face +z, the viewer: "down").
     static func turn(_ f: Facing) -> Float {
         switch f {
@@ -53,8 +57,8 @@ import StormoKit
             guard !f.away else { continue }
             let seated = f.pose.seated
             e.position = [Float(f.point.x) * k, seated ? 0.1 : 0, Float(f.point.y) * k]
-            e.orientation = simd_quatf(angle: Self.turn(f.facing), axis: [0, 1, 0])
             let clip = Studio3DSpike.forcedClip ?? Self.clip(for: f.pose)
+            e.orientation = simd_quatf(angle: Self.turn(f.facing) + (clip == "sit" ? Self.sitTurn : 0), axis: [0, 1, 0])
             if playing[a.id] != clip {
                 playing[a.id] = clip
                 clipState[a.id] = (clip, CACurrentMediaTime())

@@ -336,7 +336,7 @@ extension Studio3DRenderView {
         for a in people {
             guard let ws = plan.workstation(of: a.id), let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
             e.position = world(ws.seat, y: 0.1)
-            e.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0])
+            e.orientation = simd_quatf(angle: .pi + Studio3DLive.sitTurn, axis: [0, 1, 0])
             stage.addChild(e)
             plates.append((a.name, e, height + 0.15))
         }
