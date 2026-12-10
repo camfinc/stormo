@@ -102,7 +102,17 @@ func TestSendFile(t *testing.T) {
 	c := open(t, Policy{Enabled: true, Groups: []string{group.String()}}, func(context.Context, string, string) (string, error) { return "", nil })
 	c.connected = func() bool { return true }
 	var kinds []whatsmeow.MediaType
+	var uploaded []byte
+	var thumbOf []byte
+	c.thumbnail = func(_ context.Context, mp4 []byte, seconds uint32) []byte {
+		if seconds != 2 {
+			t.Errorf("thumbnail asked at %d s", seconds)
+		}
+		thumbOf = mp4
+		return []byte("\xff\xd8jpeg")
+	}
 	c.upload = func(_ context.Context, data []byte, kind whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+		uploaded = data
 		// the upload happens before the account's lane is taken: a big file never holds up a reply
 		if !c.lane.TryLock() {
 			t.Fatal("lane held during the upload")
@@ -130,9 +140,21 @@ func TestSendFile(t *testing.T) {
 		string(v.GetStreamingSidecar()) != "sidecar" || v.GetFileLength() != uint64(len(clip)) || v.GetDirectPath() != "/x" {
 		t.Fatalf("video message = %v", v)
 	}
+	// its header goes first, so a phone plays it while it streams; the preview is of what is sent
+	if types := topTypes(uploaded); indexOf(types, "moov") > indexOf(types, "mdat") || !bytes.Equal(thumbOf, uploaded) ||
+		string(v.GetJPEGThumbnail()) != "\xff\xd8jpeg" {
+		t.Fatalf("uploaded boxes %v, thumbnail %q", types, v.GetJPEGThumbnail())
+	}
 	if in, ok := c.accept(ctx, reaction(inGroup("", nil), "out-1", "😍")); !ok || in.Quoted != "[video] El borrador" {
 		t.Fatalf("reaction to the video: %+v %v", in, ok)
 	}
+	// no preview (no ffmpeg on the host): sent all the same
+	c.thumbnail = func(context.Context, []byte, uint32) []byte { return nil }
+	sent = nil
+	if _, as, err := c.SendFile(ctx, group, clip, "a.mp4", ""); err != nil || as != "video" || sent[0].GetVideoMessage().GetJPEGThumbnail() != nil {
+		t.Fatalf("without a preview: as=%s err=%v", as, err)
+	}
+	sent, kinds = nil, nil
 
 	// anything else: a document under its name, its caption a message after it
 	sent, kinds = nil, nil

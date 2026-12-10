@@ -26,7 +26,7 @@ var ErrUpload = errors.New("whatsapp: upload")
 
 // SendFile posts a file on the agent's own account, unprompted like Send: an MP4 every WhatsApp
 // client plays (H.264 video, AAC sound if any: probeMP4) up to MaxVideo as a video with caption
-// under it, anything else as a document named name with caption after it as a message. A caption
+// under it (its header moved first, a preview picture when the host can make one), anything else as a document named name with caption after it as a message. A caption
 // over maxCaption follows as messages either way. sentAs is "video" or "document". The upload
 // happens before the account's lane is taken, so a large file does not hold up the agent's replies.
 func (c *Connector) SendFile(ctx context.Context, chat types.JID, data []byte, name, caption string) (ids []types.MessageID, sentAs string, err error) {
@@ -45,6 +45,9 @@ func (c *Connector) SendFile(ctx context.Context, chat types.JID, data []byte, n
 	var excerpt string
 	if v, ok := probeMP4(data); ok && len(data) <= MaxVideo {
 		sentAs = "video"
+		// the header first, so a phone plays it as it streams; a preview for the chat's tile
+		data = faststart(data)
+		thumb := c.thumbnail(ctx, data, v.Seconds)
 		up, err := c.upload(ctx, data, whatsmeow.MediaVideo)
 		if err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrUpload, err)
@@ -57,6 +60,9 @@ func (c *Connector) SendFile(ctx context.Context, chat types.JID, data []byte, n
 		}
 		if v.Width > 0 && v.Height > 0 {
 			vid.Width, vid.Height = proto.Uint32(v.Width), proto.Uint32(v.Height)
+		}
+		if len(thumb) > 0 {
+			vid.JPEGThumbnail = thumb
 		}
 		if caption != "" {
 			vid.Caption = proto.String(caption)

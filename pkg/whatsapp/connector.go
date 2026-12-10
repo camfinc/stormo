@@ -215,6 +215,8 @@ const (
 type Connector struct {
 	send   func(context.Context, types.JID, *waE2E.Message) (types.MessageID, error)
 	upload func(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
+	// thumbnail is a video's preview JPEG (nil: sent without one)
+	thumbnail func(ctx context.Context, mp4 []byte, seconds uint32) []byte
 	// downloadTo streams media into a file (a capped one: whatsmeow takes whatever the server
 	// sends); dir holds the session and, briefly, what fetch reads; keep is where a video or
 	// document goes (UseKeep)
@@ -307,6 +309,7 @@ func Open(path string, policy func() Policy, reply Reply) (*Connector, error) {
 		return resp.ID, err
 	}
 	c.upload = c.client.Upload
+	c.thumbnail = ffmpegThumbnail
 	c.downloadTo = c.client.DownloadToFile
 	c.dir = filepath.Dir(path)
 	c.connected = func() bool { return c.Paired() && c.client.IsConnected() }
