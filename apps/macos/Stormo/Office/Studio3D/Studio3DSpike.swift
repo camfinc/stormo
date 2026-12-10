@@ -74,7 +74,9 @@ struct Studio3DSpikeView: NSViewRepresentable {
     private var key: String {
         let units = look.instance.map { i in i.units.keys.sorted().map { "\($0)=\(i.units[$0]!)" }.joined(separator: ",") } ?? "-"
         let floors = Studio3DSpike.floors(look: look, fleet: fleet).map { $0.joined(separator: ",") }.joined(separator: ";")
-        return fleet.agents.map { "\($0.id):\($0.unit)" }.joined(separator: ",") + "|" + units + "|" + floors + "|" + frames.keys.sorted().joined(separator: ",")
+        // Each picture by its image, not only its place: a picture replaced in the same place is hung again.
+        let pictures = frames.sorted { $0.key < $1.key }.map { "\($0.key)#\(ObjectIdentifier($0.value).hashValue)" }.joined(separator: ",")
+        return fleet.agents.map { "\($0.id):\($0.unit)" }.joined(separator: ",") + "|" + units + "|" + floors + "|" + pictures
     }
 
     func makeNSView(context: Context) -> Studio3DRenderView {

@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -188,13 +189,30 @@ func TestOfficeFloors(t *testing.T) {
 	}
 }
 
+// /api/instance keeps an empty decor list (no accessories, `[]`) apart from none set (the mood's, absent).
+func TestOfficeDecorEmptyIsKept(t *testing.T) {
+	inst, err := load(t, "office:\n  units:\n    bare:\n      mood: social\n      decor: []\n    plain:\n      mood: social\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for unit, want := range map[string]bool{"bare": true, "plain": false} {
+		raw, err := json.Marshal(inst.OfficeUnits[unit])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(raw), `"decor":[]`); got != want || (!want && strings.Contains(string(raw), "decor")) {
+			t.Errorf("%s = %s, want decor [] %v", unit, raw, want)
+		}
+	}
+}
+
 func TestOfficeRoomStyle(t *testing.T) {
 	inst, err := load(t, "office:\n  units:\n    sales:\n      mood: social\n      decor: [sofa, plants]\n      frames: [office/sales/team.jpg, art.PNG]\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	u := inst.OfficeUnits["sales"]
-	if u.Mood != "social" || len(u.Decor) != 2 || len(u.Frames) != 2 {
+	if u.Mood != "social" || u.Decor == nil || len(*u.Decor) != 2 || len(u.Frames) != 2 {
 		t.Errorf("sales = %+v", u)
 	}
 	if got, want := inst.FramePath("sales", 0), filepath.Join(inst.Root, "office", "sales", "team.jpg"); got != want {

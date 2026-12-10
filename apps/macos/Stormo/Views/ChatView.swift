@@ -271,7 +271,7 @@ private struct AllChatsPane: View {
             return "\(a)/\(c)"
         }, set: { id in
             guard let id, let r = monitor.rows.first(where: { $0.id == id }) else { return }
-            Task { await model.chat.show(agent: r.agent, conversation: r.conversation.id) }
+            Task { await model.chat.show(agent: r.agent, conversation: r.conversation) }
         })
     }
 

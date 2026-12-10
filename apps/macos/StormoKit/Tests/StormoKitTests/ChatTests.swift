@@ -245,10 +245,25 @@ actor FakeChat: ChatBackend {
         let fake = FakeChat([Conversation(id: "s", source: "slack")])
         let store = ChatStore(backend: fake)
         await store.selectAgent("ada")
-        await store.show(agent: "bob", conversation: "s")
+        await store.show(agent: "bob", conversation: Conversation(id: "s", source: "slack"))
         #expect(store.agent == "bob" && store.selection == "s" && store.conversations.map(\.id) == ["s"])
         await store.selectAgent("bob")
         #expect(store.isOngoing)
+    }
+
+    @Test func anotherAgentsChannelConversationTakesNoMessagesWhileItsListLoads() async {
+        let fake = FakeChat([Conversation(id: "wa", channel: "whatsapp")])
+        let store = ChatStore(backend: fake)
+        await store.selectAgent("ada")
+        await fake.stop()
+        // The list cannot be read: the overview's row still says where the conversation happens.
+        await store.show(agent: "bob", conversation: Conversation(id: "wa", channel: "whatsapp"))
+        #expect(store.selection == "wa" && !store.canSend)
+        store.send("hello")
+        #expect(!store.isSending)
+        // A conversation nobody has described yet takes none either.
+        await store.open("unknown")
+        #expect(!store.canSend)
     }
 
     @Test func aVoiceNoteStaysWithItsReply() async throws {
@@ -456,11 +471,16 @@ actor FakeChat: ChatBackend {
 actor FakeFleetChat: ChatBackend {
     var lists: [String: [Conversation]]
 
+    /// How long a read takes.
+    var delay: Duration = .zero
+
     init(_ lists: [String: [Conversation]]) { self.lists = lists }
 
     func set(_ agent: String, _ list: [Conversation]?) { lists[agent] = list }
+    func slow(_ d: Duration) { delay = d }
 
     func conversations(_ agent: String) async throws -> [Conversation] {
+        if delay > .zero { try? await Task.sleep(for: delay) }
         guard let l = lists[agent] else { throw CLIError(code: "not_running", message: "\(agent): not running locally", status: 1, stderr: "") }
         return l
     }
@@ -511,6 +531,28 @@ actor FakeFleetChat: ChatBackend {
         #expect(monitor.filtered(names: names).map(\.id) == ["bob/swarm-bus-2"], "the agent's name counts")
         monitor.filter = ChatFilter()
         #expect(monitor.filtered(names: names).count == 4)
+    }
+
+    @Test func aReadAnsweredAfterTheInstanceChangedIsDropped() async {
+        let monitor = ChatMonitor(backend: fake)
+        monitor.use(fake, scope: "first")
+        await fake.slow(.milliseconds(150))
+        let late = Task { await monitor.refresh(agents: ["ada", "bob"]) }
+        try? await Task.sleep(for: .milliseconds(30))
+        monitor.use(FakeFleetChat([:]), scope: "second")
+        await late.value
+        #expect(monitor.rows.isEmpty, "the first instance's conversations stay out of the second's")
+    }
+
+    @Test func anOlderReadDoesNotOverwriteANewerOne() async {
+        let monitor = ChatMonitor(backend: fake)
+        await fake.slow(.milliseconds(150))
+        let older = Task { await monitor.refresh(agents: ["ada", "bob"]) }
+        try? await Task.sleep(for: .milliseconds(30))
+        await fake.slow(.zero)
+        await monitor.refresh(agents: ["bob"])
+        await older.value
+        #expect(monitor.rows.map(\.id) == ["bob/swarm-bus-2", "bob/cron_1"])
     }
 
     @Test func theOpenAgentsListIsTakenIn() async {

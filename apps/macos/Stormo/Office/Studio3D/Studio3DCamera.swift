@@ -92,6 +92,7 @@ extension Studio3DRenderView {
 
     /// Back to the angle's own view of the whole floor.
     func home() {
+        finishSwitch()
         let h = angle.home
         cam.yaw = h.yaw
         cam.pitch = h.pitch

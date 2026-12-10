@@ -63,6 +63,9 @@ public final class ChatMonitor {
     @ObservationIgnored public var isVisible = true
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var scope: String?
+    /// Counts reads: one answered after a newer read started, or after the instance changed, is
+    /// dropped (it would bring back older rows, or another instance's).
+    @ObservationIgnored private var reads = 0
 
     public init(backend: (any ChatBackend)? = nil) {
         self.backend = backend
@@ -73,6 +76,7 @@ public final class ChatMonitor {
         self.backend = backend
         guard scope != self.scope else { return }
         self.scope = scope
+        reads += 1
         rows = []
         unread = []
         filter = ChatFilter()
@@ -91,6 +95,8 @@ public final class ChatMonitor {
     /// had (listed in unread).
     public func refresh(agents: [String], quiet: Bool = false) async {
         guard let backend else { return }
+        reads += 1
+        let read = reads
         if !quiet { loading = true }
         defer { if !quiet { loading = false } }
         let lists = await withTaskGroup(of: (String, [Conversation]?).self) { group in
@@ -101,6 +107,7 @@ public final class ChatMonitor {
             for await (a, list) in group { out[a] = list }
             return out
         }
+        guard read == reads else { return }
         let known = Set(agents)
         var next = rows.filter { known.contains($0.agent) && lists[$0.agent] == .some(nil) }
         for (a, list) in lists {

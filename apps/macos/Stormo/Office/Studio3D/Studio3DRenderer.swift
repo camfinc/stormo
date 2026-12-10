@@ -97,12 +97,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
             if window != nil { startClock(fast: true) }
         } else {
             if cam.placed, !reframe { cam.target.y += rise }
-            if let f = floorSwitch {
-                cam.target.y += f.rise - f.risen
-                if window != nil { startClock() }
-            }
-            floorSwitch = nil
-            engine?.switching = nil
+            finishSwitch()
         }
         if reframe { cam.placed = false }
         frameScene(b, ground: ground)
@@ -118,6 +113,18 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
         var start: TimeInterval?
     }
     private var floorSwitch: FloorSwitch?
+
+    /// Ends a storey switch where it was headed: the camera at the new storey, the fade done, the
+    /// clock back to its beat. Anything that places the camera anew (Fit, a new angle) ends it
+    /// first, or the rest of the glide would carry the camera past where it was put.
+    func finishSwitch() {
+        guard let f = floorSwitch else { return }
+        cam.target.y += f.rise - f.risen
+        floorSwitch = nil
+        engine?.switching = nil
+        if window != nil { startClock() }
+        needsFrame = true
+    }
 
     /// Moves a storey switch on: the camera's share of the rise, the fade. False when none is under way.
     private func stepSwitch(_ now: TimeInterval) -> Bool {

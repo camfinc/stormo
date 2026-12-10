@@ -196,8 +196,10 @@ public final class ChatStore {
     /// The agent's ongoing chat is open.
     public var isOngoing: Bool { selection == Self.ongoing }
 
-    /// The open conversation takes messages: a new one, or one started through the API.
-    public var canSend: Bool { selection == nil || (selected?.isDirect ?? true) }
+    /// The open conversation takes messages: a new one, the ongoing chat, or one started through
+    /// the API. One not known yet (its agent's list still loading, or not read) takes none: it may
+    /// be a WhatsApp chat or a swarm thread.
+    public var canSend: Bool { selection == nil || (selected?.isDirect ?? false) }
 
     /// The pending turn, when it belongs to what is on screen.
     public var visiblePending: PendingTurn? {
@@ -218,14 +220,17 @@ public final class ChatStore {
         await refreshList()
     }
 
-    /// Opens conversation id of agent (from the overview of all chats): the agent's ongoing chat
-    /// only when that is the one asked for.
-    public func show(agent id: String, conversation: String) async {
+    /// Opens a conversation of agent id (from the overview of all chats, which knows its row): the
+    /// agent's ongoing chat only when that is the one asked for. The row stands in for the agent's
+    /// list until that loads, so where the conversation happens (and whether it takes messages) is
+    /// known from the start.
+    public func show(agent id: String, conversation: Conversation) async {
         if id != agent {
             switchAgent(id)
-            selection = conversation
+            conversations = [conversation]
+            selection = conversation.id
         }
-        await open(conversation)
+        await open(conversation.id)
         await refreshList()
     }
 

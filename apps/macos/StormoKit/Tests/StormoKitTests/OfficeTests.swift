@@ -51,6 +51,14 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
         #expect(OfficeLook(instance: inst).decor(unit: "lab") == ["plant"] && OfficeLook(instance: inst).accent(unit: "lab") == "#123456")
     }
 
+    /// /api/instance as the core sends it: no decor is the mood's, an empty list is none.
+    @Test func anEmptyDecorListIsNoDecorAndNullIsTheMoods() throws {
+        let json = ##"{"name":"A","org":"A","slug":"a","clocks":[],"units":{"bare":{"hue":"#123456","mood":"social","decor":[]},"plain":{"hue":"#123456","mood":"social"}}}"##
+        let look = OfficeLook(instance: try JSONDecoder().decode(InstanceLook.self, from: Data(json.utf8)))
+        #expect(look.decor(unit: "bare") == [])
+        #expect(look.decor(unit: "plain") == ["sofa", "coffee-table", "rug", "plant"])
+    }
+
     @Test func floorsKeepTheRosterAndSeatTheRestOnTheGround() throws {
         let (_, look) = try demo()
         // A core without office.floors (or none set): one floor with every unit.

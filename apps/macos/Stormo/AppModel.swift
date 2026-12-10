@@ -62,6 +62,9 @@ final class AppModel {
     /// Rooms' pictures (stormo.yaml office.units.<unit>.frames) by "unit/n", for the office walls.
     private(set) var frames: [String: NSImage] = [:]
     @ObservationIgnored private var framesFor: String?
+    /// When pictures last failed to download (not a missing one: the core could not be read); they
+    /// are tried again a little later.
+    @ObservationIgnored private var framesFailed: Date?
 
     @ObservationIgnored private var poller: Task<Void, Never>?
 
@@ -147,6 +150,9 @@ final class AppModel {
         tables.client = client
         fleet.clear()
         avatars = [:]
+        frames = [:]
+        framesFor = nil
+        framesFailed = nil
     }
 
     // MARK: Binaries
@@ -421,16 +427,28 @@ final class AppModel {
         guard let look = fleet.look else { return }
         let declared = look.units.keys.sorted().map { u in "\(u)=\((look.units[u]?.frames ?? []).joined(separator: ","))" }.joined(separator: ";")
         guard declared != framesFor else { return }
+        if let failed = framesFailed, Date.now.timeIntervalSince(failed) < 30 { return }
         framesFor = declared
+        let client = fleet.client
         var next: [String: NSImage] = [:]
+        var failed = false
         for (unit, u) in look.units {
             for n in 0..<min(u.frames?.count ?? 0, 6) {
-                if let data = try? await fleet.client.frame(unit: unit, index: n), let image = NSImage(data: data) {
-                    next["\(unit)/\(n)"] = image
+                do {
+                    if let data = try await client.frame(unit: unit, index: n), let image = NSImage(data: data) {
+                        next["\(unit)/\(n)"] = image
+                    }
+                } catch {
+                    failed = true
                 }
             }
         }
+        // Another instance by now (retarget cleared them), or other pictures asked for since.
+        guard client.base == fleet.client.base, client.token == fleet.client.token, framesFor == declared else { return }
         frames = next
+        // What could be read is shown; the rest is asked for again.
+        framesFailed = failed ? .now : nil
+        if failed { framesFor = nil }
     }
 
     /// Fetches portraits the fleet says exist and the app does not have yet.

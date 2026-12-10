@@ -75,8 +75,9 @@ type OfficeUnit struct {
 	// calm | library | social); floor, wall and decor set here win over it.
 	Mood string `json:"mood,omitempty" yaml:"mood"`
 	// Decor: the room's accessories (plant, plants, rug, sofa, armchair, bookshelf, books,
-	// floor-lamp, side-table, coffee-table, bin), in the order they take the free corners.
-	Decor []string `json:"decor,omitempty" yaml:"decor"`
+	// floor-lamp, side-table, coffee-table, bin), in the order they take the free corners. Unset
+	// (nil) is the mood's; set and empty (decor: []) is none, and the API says so ([], not absent).
+	Decor *[]string `json:"decor,omitempty" yaml:"decor"`
 	// Frames: pictures on the room's walls, images in the instance (relative paths, .png or .jpg),
 	// at most MaxFrames; served at /office/frames/<unit>/<n>.
 	Frames []string `json:"frames,omitempty" yaml:"frames"`
