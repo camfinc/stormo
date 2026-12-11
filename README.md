@@ -9,13 +9,18 @@
 as plain files in git, runs them on your laptop, a host of yours or AWS, watches them work, and
 turns what they learn on the job into reviewed changes to those files.
 
-![The office: every agent at its desk, live](docs/office.png)
+<p align="center">
+  <a href="https://github.com/camfinc/stormo/releases/latest"><img src="docs/brand/download-macos.svg" alt="Download Stormo for macOS" width="300"></a>
+  <br>
+  <sub>or the <a href="#quick-start">CLI</a> for Linux and macOS</sub>
+</p>
 
-*The office, served by `stormo core` (its browser pages are opt-in, `core.web_ui: true`): each unit
-is a room, each agent sits at a desk dressed for its role, and the name tags say what it is doing
-right now (a Slack turn, a scheduled job, idle). The little robot carries each agent's latest
-snapshot back to the server room and notes what changed. This one is the bundled demo
-(`go run ./examples/office-demo`), a made-up company with simulated activity.*
+![The Mac app's office in 3D: every agent at its desk, with the fleet beside it](docs/app-office.png)
+
+*The office in the Mac app: each unit is a room, each agent sits at a desk dressed for its role,
+and the list beside it says what each one is doing right now (a Slack turn, a scheduled job,
+idle). This one is the bundled demo (`go run ./examples/office-demo`), a made-up company with
+simulated activity.*
 
 ## What it does
 
@@ -80,8 +85,14 @@ git clone https://github.com/camfinc/stormo.git && cd stormo
 go build -o bin/stormo ./cmd/stormo          # Go 1.26
 ln -s "$PWD/bin/stormo" ~/.local/bin/stormo  # anywhere on your PATH
 
-go run ./examples/office-demo                # the office above, at http://127.0.0.1:18700/
+go run ./examples/office-demo                # the demo office, at http://127.0.0.1:18700/
 ```
+
+![The office in a browser: every agent at its desk, live](docs/office.png)
+
+*The same office as `stormo core` serves it to a browser (its pages are opt-in, `core.web_ui: true`):
+name tags say what each agent is doing, and the little robot carries each agent's latest snapshot
+back to the server room and notes what changed.*
 
 A source build makes its own sidecar image from `docker/sidecar.Dockerfile` when it first needs one.
 
@@ -103,7 +114,7 @@ optional in the example: set it with `stormo secrets set shared OPENROUTER_API_K
 stdin). The office page needs `core.web_ui: true`.
 
 The example's agents pin a needletail build that was never published. Before `stormo start`, set
-each agent's `engine.version` to a release (for example `0.6.0`) and remove its `image_tag`, or
+each agent's `engine.version` to a release (for example `0.8.0`) and remove its `image_tag`, or
 build that image from a checkout of the engine ([docs/instances.md](docs/instances.md), "Engines").
 
 Stormo finds the instance from the current directory (or `--instance <dir>`, or
@@ -120,16 +131,15 @@ and pick your instance's folder (the one with `stormo.yaml`), or File › New In
 The app is a front end to the same CLI and core: it carries its own `stormo` binary and uses it
 unless you pick another in Settings, starts the core with `stormo core up`, and leaves it running
 when you quit.
-From it you can watch the office, start and stop agents, create and edit them (look, voice,
-channels including WhatsApp), chat with them, review what they learned, browse units and shared
-files, set up model and voice providers and ChatGPT accounts, manage capabilities and linked
-devices, export and import agents, and connect to a core that runs elsewhere.
+From it you can watch the office (in 2D or 3D, or as a timeline of who worked when), start and
+stop agents, create and edit them (look, voice, channels including WhatsApp), chat with them,
+review what they learned, browse units, shared files and tables, set up model and voice providers
+and ChatGPT accounts, manage capabilities and linked devices, export and import agents, and connect
+to a core that runs elsewhere.
 
-![The Mac app's office: every agent at its desk, with the fleet beside it](docs/app-office.png)
+![The Mac app's agent list: unit, status, last nap, resources and model for each agent](docs/app-agents.png)
 
-![The Mac app's agent list: unit, status, last nap and model for each agent](docs/app-agents.png)
-
-*Both show the bundled demo company (`go run ./examples/office-demo`), not a real fleet.*
+*The bundled demo company again (`go run ./examples/office-demo`), not a real fleet.*
 
 ## Use it from Claude Code or Codex
 
@@ -178,6 +188,7 @@ What other programs can rely on (the core's API, `--json`): [docs/api.md](docs/a
 | `stormo export <agent>` · `import <file.zip>` | move an agent between instances (`--data` adds its naps and secret values) |
 | `stormo connections` · `voice show <agent>` | the ways to reach models and voice; an agent's voice |
 | `stormo capability list` · `device list` | the instance's capabilities; linked devices |
+| `stormo tables` · `tables rows <agent>.<table>` | the agents' shared tables and their proposals; browse a table's rows |
 | `stormo inspect <agent>` | everything the engine computes for an agent, as JSON |
 | `stormo bench <agent>` | scenario checks, mocked or against the real engine image |
 | `stormo review` | a read-only health sweep of the local fleet |
@@ -210,7 +221,7 @@ pkg/                   the engine (instance, manifests, build, learning loop, co
 docker/                the sidecar image and the per-agent ECS layer
 deploy/needletail/     the needletail image
 examples/minimal/      a complete example instance: the template and the test fixture
-examples/office-demo/  the office with simulated activity (the screenshot above)
+examples/office-demo/  the office with simulated activity (the screenshots above)
 apps/macos/            the macOS app (SwiftUI) and StormoKit; apps/macos/scripts/dmg.sh builds the installer
 apps/wearos/           the Wear OS app for linked devices
 docs/                  instances, the core, needletail, capabilities, devices, WhatsApp, the API; docs/brand: the logo and the diagram above

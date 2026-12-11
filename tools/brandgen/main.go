@@ -191,6 +191,7 @@ func main() {
 		`<text x="563" y="420" fill="#8b98a8" font-family="Helvetica Neue, Arial, sans-serif" font-size="30">An agent swarm engine</text></svg>`,
 		head, tileBG, centred(mark, 64, 2), wm)
 	files["dmg-background.svg"] = dmgBackground(mark)
+	files["download-macos.svg"] = downloadButton(mark)
 	write(*out, files)
 	// A spiral with fewer dots must not leave stale layers behind.
 	if err := os.RemoveAll(filepath.Join(*icon, "Assets")); err != nil {
@@ -217,6 +218,19 @@ func dmgBackground(mark []dot) string {
 		`<path d="M390 182 l10 8 -10 8" fill="none" stroke="%[4]s" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`+
 		`<text x="320" y="330" text-anchor="middle" fill="#8b98a8" font-family="Helvetica Neue, Arial, sans-serif" font-size="14">Drag Stormo to Applications to install</text></svg>`,
 		head, tileBG, centred(mark, 360, 0), indigo, inkDark, arrow.String())
+}
+
+// downloadButton is the README's "Download for macOS" button, 300×64: the mark and the words on
+// the dark tile with a teal-to-indigo edge, so one file reads on GitHub's light and dark pages.
+func downloadButton(mark []dot) string {
+	return fmt.Sprintf(`%[1]s viewBox="0 0 300 64" width="300" height="64"><title>Download Stormo for macOS</title>`+
+		`<defs><linearGradient id="edge" x1="0" x2="1"><stop offset="0" stop-color="%[2]s"/><stop offset="1" stop-color="%[3]s"/></linearGradient></defs>`+
+		`<rect x="1" y="1" width="298" height="62" rx="14" fill="%[4]s" stroke="url(#edge)" stroke-width="2"/>`+
+		`<g transform="translate(14 12)">%[5]s</g>`+
+		`<text x="62" y="29" fill="%[6]s" font-family="-apple-system, Helvetica Neue, Arial, sans-serif" font-size="18" font-weight="600">Download for macOS</text>`+
+		`<text x="62" y="47" fill="#8b98a8" font-family="-apple-system, Helvetica Neue, Arial, sans-serif" font-size="12">The app · macOS 26 or later</text>`+
+		`<path d="M266 22 V40 M258 33 l8 8 8 -8" fill="none" stroke="%[3]s" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+		head, teal, indigo, tileBG, centred(mark, 40, 0), inkDark)
 }
 
 // flowTheme is the README diagram's colours for GitHub's light or dark page: out is the way to a

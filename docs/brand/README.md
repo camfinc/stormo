@@ -13,6 +13,7 @@ nothing depends on a font.
 | `wordmark-light.svg` · `wordmark-dark.svg` | the name alone |
 | `flow-light.svg` · `flow-dark.svg` | the README's "How it fits together" diagram, for GitHub's light and dark pages, each on that page's colour so it still reads when the system's scheme and the GitHub theme disagree |
 | `social-preview.png` (`.svg` source) | GitHub's social preview, 1280×640 |
+| `download-macos.svg` | the README's "Download for macOS" button (300×64), on the dark tile so it reads on GitHub's light and dark pages |
 | `dmg-background.svg` | the installer window (640×400); rendered to `apps/macos/dmg/background.png` and `background@2x.png` with `rsvg-convert -w 640` / `-w 1280` |
 | `apps/macos/Stormo/AppIcon.icon` | the macOS app icon: an Icon Composer document, the tile as its fill and each dot an opaque glass layer |
 
