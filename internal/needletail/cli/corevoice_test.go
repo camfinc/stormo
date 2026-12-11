@@ -97,7 +97,7 @@ func TestWhatsAppSendVoiceID(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/voices/LibVoice1":
-			_, _ = w.Write([]byte(`{"voice_id":"LibVoice1","name":"Cleo","category":"professional"}`))
+			_, _ = w.Write([]byte(`{"voice_id":"LibVoice1","name":"Cleo","category":"professional","sharing":{"status":"copied"}}`))
 		case r.URL.Path == "/v1/voices/Clone1":
 			_, _ = w.Write([]byte(`{"voice_id":"Clone1","name":"Someone","category":"cloned"}`))
 		case strings.HasPrefix(r.URL.Path, "/v1/text-to-speech/"):
@@ -121,7 +121,7 @@ func TestWhatsAppSendVoiceID(t *testing.T) {
 	if meta, err = rt.prepareCoreCall(ctx, "whatsapp_send", json.RawMessage(`{"chat":"+1","text":"hola","voice":true}`), false); err != nil || meta["voice_id"] != "" {
 		t.Fatalf("own voice: %v %v", meta, err)
 	}
-	if _, err := rt.prepareCoreCall(ctx, "whatsapp_send", json.RawMessage(`{"chat":"+1","text":"hola","voice":true,"voice_id":"Clone1"}`), false); err == nil || !strings.Contains(err.Error(), "personal voice clone") {
+	if _, err := rt.prepareCoreCall(ctx, "whatsapp_send", json.RawMessage(`{"chat":"+1","text":"hola","voice":true,"voice_id":"Clone1"}`), false); err == nil || !strings.Contains(err.Error(), "account's own voice clones") {
 		t.Errorf("clone: %v", err)
 	}
 	if _, err := rt.prepareCoreCall(ctx, "whatsapp_send", json.RawMessage(`{"chat":"+1","text":"hola","voice":true,"voice_id":"Missing1"}`), false); err == nil {

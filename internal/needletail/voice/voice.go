@@ -113,14 +113,15 @@ type Request struct {
 	Voice string
 }
 
-// ErrClonedVoice: a personal voice clone speaks only as an agent's own voice.
-var ErrClonedVoice = errors.New("that voice is a personal voice clone (someone's own voice): a note in it is never made on request; " +
+// ErrClonedVoice: a voice clone the account made speaks only as an agent's own voice.
+var ErrClonedVoice = errors.New("that voice is one of the account's own voice clones (someone's own voice): a note in it is never made on request; " +
 	"it can only be an agent's own voice, which the owner sets (agent.yaml voice.id)")
 
 // Allow is whether a note may be spoken in voice id for this once, and the voice's name
-// (ElevenLabs', third-party text: neutralise it before a model reads it). Any voice ElevenLabs
-// knows by that exact id (the account's, or the Voice Library's) but a personal clone
-// (category cloned: someone's own voice, made by its account) unless it is the agent's own voice.
+// (ElevenLabs', third-party text: neutralise it before a model reads it). A Voice Library voice
+// (shared by its owner), or one of the account's that is not its own clone (ElevenLabs' premade
+// voices, designed ones, library voices it added), by that exact id; never a clone the account
+// made (someone's own voice), unless it is the agent's own voice.
 func (s *Speaker) Allow(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if own, name, _ := s.Current(); id != "" && id == own {
@@ -147,7 +148,7 @@ func (s *Speaker) Allow(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("voice %s could not be checked right now: %v", id, err)
 	case v.ID != id:
 		return "", fmt.Errorf("ElevenLabs answered another voice for %s", id)
-	case strings.EqualFold(v.Category, "cloned"):
+	case !onRequest(v):
 		return "", ErrClonedVoice
 	}
 	s.mu.Lock()
@@ -157,6 +158,21 @@ func (s *Speaker) Allow(ctx context.Context, id string) (string, error) {
 	s.allowed[id] = v.Name
 	s.mu.Unlock()
 	return v.Name, nil
+}
+
+// onRequest: v may be spoken on a person's ask. A Voice Library voice was shared by its owner; of
+// the account's, ElevenLabs' own (premade), designed ones (generated) and library voices it added
+// (sharing copied…) may, and nothing else: a clone it made (cloned, or professional and not
+// copied) is someone's own voice.
+func onRequest(v *elevenlabs.Voice) bool {
+	if !v.InAccount {
+		return true
+	}
+	switch strings.ToLower(v.Category) {
+	case "premade", "generated":
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(v.Sharing), "copied")
 }
 
 // ErrNoVoice: the agent has no voice yet.

@@ -29,6 +29,9 @@ type Voice struct {
 	PreviewURL string `json:"previewUrl,omitempty"`
 	InAccount  bool   `json:"inAccount"`
 	Owner      string `json:"owner,omitempty"`
+	// Sharing is an account voice's sharing status (Voice): "copied" (or "copied_disabled") for a
+	// Voice Library voice the account added, "" or another word for one the account made.
+	Sharing string `json:"sharing,omitempty"`
 }
 
 // Query narrows a listing. The library filters by every field; the account's voices by Search on
@@ -192,13 +195,27 @@ func firstOf(a, b string) string {
 // ValidVoiceID reports whether id has a voice id's shape (letters and digits), what Speak takes.
 func ValidVoiceID(id string) bool { return voiceIDRe.MatchString(id) }
 
-// Voice is one voice by its id (GET /v1/voices/{id}): one of the account's, or a Voice Library
-// voice (ElevenLabs answers both). An id it does not know is an *APIError (voice_not_found).
+// Voice is one voice by its id: the account's (GET /v1/voices/{id}: InAccount, with its Sharing
+// status), else the Voice Library's (searched by the id, the exact id only), which ElevenLabs adds
+// to the account when it is first spoken. An id neither knows is an *APIError (voice_not_found).
 func (c *Client) Voice(ctx context.Context, id string) (*Voice, error) {
 	if !voiceIDRe.MatchString(id) {
 		return nil, errors.New("voice: not a voice id")
 	}
 	raw, err := c.do(ctx, http.MethodGet, "/v1/voices/"+id, nil, "", nil)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == "voice_not_found" || apiErr.HTTP == http.StatusNotFound) {
+		lib, lerr := c.Library(ctx, Query{Search: id, Limit: 10})
+		if lerr != nil {
+			return nil, lerr
+		}
+		for _, v := range lib {
+			if v.ID == id {
+				return &v, nil
+			}
+		}
+		return nil, fmt.Errorf("voice: %w", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("voice: %w", err)
 	}
@@ -209,12 +226,19 @@ func (c *Client) Voice(ctx context.Context, id string) (*Voice, error) {
 		Labels      map[string]string `json:"labels"`
 		Description string            `json:"description"`
 		PreviewURL  string            `json:"preview_url"`
+		Sharing     *struct {
+			Status string `json:"status"`
+		} `json:"sharing"`
 	}
 	if err := json.Unmarshal(raw, &x); err != nil || x.ID == "" {
 		return nil, errors.New("voice: the answer is not a voice")
 	}
 	l := x.Labels
-	return &Voice{ID: x.ID, Name: x.Name, Category: x.Category, Gender: l["gender"], Age: l["age"], Accent: l["accent"],
+	v := &Voice{ID: x.ID, Name: x.Name, Category: x.Category, Gender: l["gender"], Age: l["age"], Accent: l["accent"],
 		Descriptive: firstOf(l["descriptive"], l["description"]), UseCase: firstOf(l["use_case"], l["use case"]),
-		Language: l["language"], Description: x.Description, PreviewURL: x.PreviewURL}, nil
+		Language: l["language"], Description: x.Description, PreviewURL: x.PreviewURL, InAccount: true}
+	if x.Sharing != nil {
+		v.Sharing = x.Sharing.Status
+	}
+	return v, nil
 }

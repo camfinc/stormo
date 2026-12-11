@@ -71,7 +71,7 @@ func TestSlackVoiceReplyInAnotherVoice(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/voices/LibVoice1":
-			_, _ = w.Write([]byte(`{"voice_id":"LibVoice1","name":"Cleo","category":"professional"}`))
+			_, _ = w.Write([]byte(`{"voice_id":"LibVoice1","name":"Cleo","category":"professional","sharing":{"status":"copied"}}`))
 		case strings.HasPrefix(r.URL.Path, "/v1/text-to-speech/"):
 			mu.Lock()
 			spoke = append(spoke, strings.TrimPrefix(r.URL.Path, "/v1/text-to-speech/"))
