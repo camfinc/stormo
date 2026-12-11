@@ -5,7 +5,7 @@ package messaging
 func ReadOnlyCoreTool(name string) bool {
 	switch name {
 	case "msg_inbox", "msg_read", "msg_thread", "fs_ls", "fs_info", "fs_locks", "cap_list", "cap_describe", "cap_status", "cap_jobs",
-		"table_list", "table_rows", "table_count":
+		"table_list", "table_rows", "table_count", "whatsapp_read":
 		return true
 	default:
 		return false

@@ -385,7 +385,88 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 			}
 			return core().whatsappSend(call.Agent, msg)
 		},
+	}, {
+		Name: "whatsapp_read",
+		Description: "Read what was said lately in a WhatsApp chat your channel allows (a group of its allowed_groups, or a person of its " +
+			"allowed_users): its last lines, oldest first, from your allowed people, and what you posted there yourself (`mine`). " +
+			"Lines from anyone else are left out, only counted. Read it before you post to a chat with whatsapp_send from a turn " +
+			"that is not that chat's own (a scheduled run, another agent's message), so what you post fits what was just said " +
+			"there. Reading marks nothing: your next turn in that chat still gets what was said as its context.",
+		InputSchema: schema([]string{"chat"}, map[string]any{
+			"chat":  str("a group id (…@g.us) of your allowed_groups, or a phone number (+…) of your allowed_users"),
+			"hours": map[string]any{"type": "number", "description": "how far back, 1 to 168 hours (default 3)"},
+			"limit": map[string]any{"type": "integer", "description": "the most lines, 1 to 100 (default 40)"},
+		}),
+		Run: func(call ToolCall) (any, error) {
+			var req struct {
+				Chat  string  `json:"chat"`
+				Hours float64 `json:"hours"`
+				Limit int     `json:"limit"`
+			}
+			if err := decodeArgs(call, &req); err != nil {
+				return nil, err
+			}
+			return core().whatsappRead(call.Agent, req.Chat, req.Hours, req.Limit)
+		},
 	}}
+}
+
+// whatsappRead is whatsapp_read: chat's recent lines from the agent's allowed people and its own
+// posts (whatsapp.Connector.Recent), each with its time in the core's zone and its sender.
+func (c *Core) whatsappRead(agent, chat string, hours float64, limit int) (any, error) {
+	p := c.whatsappPolicy(agent)
+	if !p.Enabled {
+		return nil, toolErr("you have no WhatsApp channel")
+	}
+	if hours == 0 {
+		hours = 3
+	}
+	if limit == 0 {
+		limit = 40
+	}
+	if hours < 1 || hours > 168 {
+		return nil, toolErr("hours must be 1 to 168")
+	}
+	if limit < 1 || limit > 100 {
+		return nil, toolErr("limit must be 1 to 100")
+	}
+	jid, err := whatsapp.AllowedChat(p, chat)
+	if err != nil {
+		return nil, toolErr("%v", err)
+	}
+	c.whatsapp.Lock()
+	conn := c.whatsapp.clients[agent]
+	c.whatsapp.Unlock()
+	if conn == nil {
+		return nil, toolErr("your WhatsApp account is not linked on this core")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	lines, hidden, err := conn.Recent(ctx, jid, time.Duration(hours*float64(time.Hour)), limit)
+	if err != nil {
+		return nil, toolErr("could not read the chat's log: %v", err)
+	}
+	type line struct {
+		At   string `json:"at"`
+		From string `json:"from"`
+		Mine bool   `json:"mine,omitempty"`
+		Text string `json:"text"`
+	}
+	out := make([]line, 0, len(lines))
+	for _, l := range lines {
+		from := l.Name
+		if from == "" {
+			from = "someone"
+		}
+		if l.Number != "" {
+			from += " (+" + l.Number + ")"
+		}
+		if l.Mine {
+			from = "you"
+		}
+		out = append(out, line{At: l.At.Local().Format(time.RFC3339), From: from, Mine: l.Mine, Text: l.Text})
+	}
+	return map[string]any{"chat": chat, "lines": out, "left_out_unverified": hidden}, nil
 }
 
 // whatsappMessage is a whatsapp_send: text, an image or a file (a video or a document) with its

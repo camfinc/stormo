@@ -1052,6 +1052,47 @@ func (c *Connector) seen(ctx context.Context, chat string, upto int64) {
 	_, _ = c.db.ExecContext(ctx, `UPDATE stormo_chatlog SET seen = 1 WHERE chat = ? AND seq <= ? AND seen = 0`, chat, upto)
 }
 
+// maxReadRunes bounds the texts Recent gives together.
+const maxReadRunes = 12000
+
+// Recent is chat's log as the agent reads it with whatsapp_read: its lines of the past `since`,
+// the latest limit (and maxReadRunes of text) of them, oldest first, without the lines of people
+// the agent may not take instructions from, which it counts in hidden (their words reach the agent
+// only labelled, in a message turn there). It marks nothing seen: a turn there still gets them.
+func (c *Connector) Recent(ctx context.Context, chat types.JID, since time.Duration, limit int) (lines []Line, hidden int, err error) {
+	group := chat.Server == types.GroupServer
+	// a line logged before its group became trusted counts as its members' words do now
+	trusted := group && c.policy().verified(chat.ToNonAD(), "")
+	rows, err := c.db.QueryContext(ctx, `SELECT id,at,name,number,verified,mine,text FROM stormo_chatlog WHERE chat = ? AND at >= ? ORDER BY seq DESC`,
+		logKey(chat), time.Now().Add(-since).Unix())
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	runes := 0
+	for rows.Next() {
+		var l Line
+		var at int64
+		if err := rows.Scan(&l.ID, &at, &l.Name, &l.Number, &l.Verified, &l.Mine, &l.Text); err != nil {
+			return nil, 0, err
+		}
+		if !l.Mine && !l.Verified && !trusted {
+			hidden++
+			continue
+		}
+		if len(lines) >= limit {
+			break
+		}
+		if runes += len([]rune(l.Text)); runes > maxReadRunes && len(lines) > 0 {
+			break
+		}
+		l.Verified, l.At = true, time.Unix(at, 0)
+		lines = append(lines, l)
+	}
+	slices.Reverse(lines)
+	return lines, hidden, rows.Err()
+}
+
 // logged is a line of chat's log by its message id.
 func (c *Connector) logged(ctx context.Context, chat, id string) (Line, bool) {
 	var l Line

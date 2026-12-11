@@ -109,6 +109,19 @@ func TestWhatsAppAccessAndConfiguration(t *testing.T) {
 		}
 	}
 	send(`{"chat":"120363000000000001@g.us","text":"hi"}`, "not linked on this core")
+	// whatsapp_read: the same chats, read from the linked account's log
+	read := func(args, want string) {
+		t.Helper()
+		_, out := rpc(t, c.MCP.Handle, atlasKey, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whatsapp_read","arguments":`+args+`}}`)
+		res, _ := out["result"].(map[string]any)
+		if text := fmt.Sprint(res["content"]); res["isError"] != true || !strings.Contains(text, want) {
+			t.Fatalf("read %s: want an error with %q, got %v", args, want, out)
+		}
+	}
+	read(`{"chat":"120363000000000001@g.us"}`, "not linked on this core")
+	read(`{"chat":"120363012345678901@g.us"}`, "not one of your allowed_groups")
+	read(`{"chat":"120363000000000001@g.us","hours":200}`, "hours must be 1 to 168")
+	read(`{"chat":"120363000000000001@g.us","limit":500}`, "limit must be 1 to 100")
 	send(`{"chat":"120363012345678901@g.us","text":"hi"}`, "not one of your allowed_groups") // only local: applies
 	send(`{"chat":"+393339999999","text":"hi"}`, "not one of your allowed_users")
 	send(`{"chat":"120363000000000001@g.us","text":" "}`, "1 byte to 16 KB")
