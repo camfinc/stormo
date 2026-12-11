@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,5 +61,39 @@ func TestSlackVoiceReplyFallsBack(t *testing.T) {
 	r.mu.Unlock()
 	if !strings.Contains(logs, "the voice note was not sent") {
 		t.Errorf("not logged: %s", logs)
+	}
+}
+
+// A voice reply asked in another voice (voice_id) is spoken in that one, for that note only.
+func TestSlackVoiceReplyInAnotherVoice(t *testing.T) {
+	var spoke []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/voices/LibVoice1":
+			_, _ = w.Write([]byte(`{"voice_id":"LibVoice1","name":"Cleo","category":"professional"}`))
+		case strings.HasPrefix(r.URL.Path, "/v1/text-to-speech/"):
+			mu.Lock()
+			spoke = append(spoke, strings.TrimPrefix(r.URL.Path, "/v1/text-to-speech/"))
+			mu.Unlock()
+			_, _ = w.Write([]byte("ID3 fake mp3"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	replies := &voice.Replies{}
+	sp := &voice.Speaker{Client: &elevenlabs.Client{BaseURL: srv.URL, Key: "k"}, Voice: "AcmeVoice1"}
+	r := newRig(t, func(o *Options) { o.Speaker, o.Voice = sp, replies })
+	replies.Ask(DMSessionID(dm), voice.Request{Voice: "LibVoice1"})
+	r.fake.Send("e1", slacktest.Event{Channel: dm, ChannelType: "im", User: alice, Text: "dilo con esa voz", TS: "1700000902.000100"})
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.fake.Shares()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(r.fake.Shares()) != 1 || strings.Join(spoke, ",") != "LibVoice1" {
+		t.Fatalf("shares %d, spoken in %q", len(r.fake.Shares()), spoke)
 	}
 }

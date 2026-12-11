@@ -336,7 +336,7 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 			"caption. `file` is any other file there, up to 64 MB, with `text` as its caption: an MP4 every WhatsApp plays " +
 			"(H.264) up to 16 MB goes as a video that plays in the chat, anything else (a larger or HEVC video, a PDF) as a " +
 			"document under its name; the answer's `sent_as` says which. `voice: true` posts `text` as a voice note in your voice instead, when a person asked you for one " +
-			"(not from a scheduled run or another agent's message). Answers to people who write to you are sent on their own: use this only to start a message.",
+			"(not from a scheduled run or another agent's message); `voice_id` speaks that note in another voice the person asked for (an ElevenLabs voice id, this note only; never a personal voice clone). Answers to people who write to you are sent on their own: use this only to start a message.",
 		InputSchema: schema([]string{"chat"}, map[string]any{
 			"chat":      str("a group id (…@g.us) of your allowed_groups, or a phone number (+…) of your allowed_users"),
 			"text":      str("the message, up to 16 KB; with an image or a file, its caption (optional)"),
@@ -345,6 +345,7 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 			"voice":     map[string]any{"type": "boolean", "description": "post the message as a voice note in your voice (not with an image or a file)"},
 			"with_text": map[string]any{"type": "boolean", "description": "voice: post the message's text after the note too"},
 			"say":       str("voice: what to speak, when it should differ from the message"),
+			"voice_id":  str("voice: another voice for this note only, when the person asked for a specific one (an ElevenLabs voice id)"),
 		}),
 		Run: func(call ToolCall) (any, error) {
 			var req struct {
@@ -355,6 +356,7 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 				Voice    bool   `json:"voice"`
 				WithText bool   `json:"with_text"`
 				Say      string `json:"say"` // the runtime spoke it (the note comes in _meta); recorded as the note's words
+				VoiceID  string `json:"voice_id"`
 			}
 			if err := decodeArgs(call, &req); err != nil {
 				return nil, err
@@ -362,6 +364,13 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 			msg := whatsappMessage{Chat: req.Chat, Text: req.Text, Image: req.Image, File: req.File, Voice: req.Voice, Said: req.Text}
 			if strings.TrimSpace(req.Say) != "" {
 				msg.Said = req.Say
+			}
+			if id := strings.TrimSpace(req.VoiceID); id != "" && (!req.Voice || call.Meta.VoiceID != id) {
+				// a runtime too old to speak another voice made the note in the agent's own: refused
+				if !req.Voice {
+					return nil, toolErr("voice_id goes with voice: true")
+				}
+				return nil, toolErr("your runtime did not speak this note in voice %s (it cannot yet, or it spoke another): it was not sent; send it without voice_id, or as text", id)
 			}
 			if req.Voice {
 				// the note is the runtime's (_meta), spoken in the agent's voice: never the model's

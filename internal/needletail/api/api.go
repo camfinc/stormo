@@ -776,7 +776,7 @@ func (s *Server) speak(text, format string, q voice.Request) *wire.ChatAudio {
 		ctx, cancel := context.WithTimeout(s.base, 2*time.Minute)
 		defer cancel()
 		var a *elevenlabs.Audio
-		if a, err = s.speaker.Speak(ctx, spoken, f); err == nil {
+		if a, err = s.speaker.Speak(ctx, q, spoken, f); err == nil {
 			return &wire.ChatAudio{MIME: a.MIME, Name: a.Name, Data: a.Data, WithText: withText}
 		}
 	}

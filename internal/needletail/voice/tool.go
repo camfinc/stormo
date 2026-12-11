@@ -45,6 +45,7 @@ func Tool(s *Speaker, r *Replies, p Picking) tools.Tool {
 				Language string `json:"language"`
 				ID       string `json:"id"`
 				Reason   string `json:"reason"`
+				VoiceID  string `json:"voice_id"`
 			}
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, fmt.Errorf("bad arguments: %v", err)
@@ -58,8 +59,17 @@ func Tool(s *Speaker, r *Replies, p Picking) tools.Tool {
 				if session == "" {
 					return nil, errors.New("voice reply answers a conversation: there is none here")
 				}
-				if id, _, _ := s.Current(); id == "" {
+				other := strings.TrimSpace(a.VoiceID)
+				if id, _, _ := s.Current(); id == "" && other == "" {
 					return nil, ErrNoVoice
+				}
+				in := ""
+				if other != "" {
+					name, err := s.Allow(ctx, other)
+					if err != nil {
+						return nil, err
+					}
+					in = " in the voice " + orID(label(p, name, 60), other) + " (this note only: your own voice stays yours)"
 				}
 				if say := strings.TrimSpace(a.Say); say != "" {
 					spoken, _ := Speakable(say)
@@ -70,8 +80,8 @@ func Tool(s *Speaker, r *Replies, p Picking) tools.Tool {
 						return nil, err
 					}
 				}
-				r.Ask(session, Request{WithText: a.WithText, Say: a.Say})
-				note := "Your reply will go as a voice note"
+				r.Ask(session, Request{WithText: a.WithText, Say: a.Say, Voice: other})
+				note := "Your reply will go as a voice note" + in
 				if a.WithText {
 					note += ", with its text"
 				}
@@ -117,16 +127,7 @@ func search(ctx context.Context, s *Speaker, p Picking, query, gender, age, acce
 		UsedBy   string `json:"used_by,omitempty"`
 	}
 	rows := []row{}
-	clean := func(v string, n int) string {
-		if p.Neutralise != nil {
-			v = p.Neutralise(v)
-		}
-		v = strings.Join(strings.Fields(v), " ")
-		if utf8.RuneCountInString(v) > n {
-			v = string([]rune(v)[:n]) + "…"
-		}
-		return v
-	}
+	clean := func(v string, n int) string { return label(p, v, n) }
 	for _, v := range append(found, lib...) {
 		if seen[v.ID] {
 			continue
@@ -183,6 +184,19 @@ func choose(s *Speaker, id, reason string) (any, error) {
 	return map[string]any{"ok": true, "note": fmt.Sprintf("%s is your voice now. Your owner sees the choice in review and may change it.", name)}, nil
 }
 
+// label is a voice's label (its sharer's words) as the model may read it: neutralised, on one
+// line, at most n runes.
+func label(p Picking, v string, n int) string {
+	if p.Neutralise != nil {
+		v = p.Neutralise(v)
+	}
+	v = strings.Join(strings.Fields(v), " ")
+	if utf8.RuneCountInString(v) > n {
+		v = string([]rune(v)[:n]) + "…"
+	}
+	return v
+}
+
 func orID(name, id string) string {
 	if name != "" {
 		return name
@@ -196,6 +210,8 @@ func toolDescription(s *Speaker) string {
 		"asks for audio, or when they sent a voice note and your answer is conversational; not for answers to read or copy "+
 		"(lists, steps, links, numbers, code), and not when they asked for text. A note is at most %d seconds. "+
 		"Send the text too when the reply has names, numbers, dates, links or steps. "+
+		"voice_id: when the person asks for this note in a specific voice (an ElevenLabs voice id), it is spoken in that one, this note only; "+
+		"a personal voice clone is refused, and the note is never made in your own voice instead. "+
 		"action search: when you have no voice yet, voices you could speak with (filters: query, gender, age, accent, language). "+
 		"action choose: the one that fits you, by id from your last search, with why.", s.Limit())
 }
@@ -210,5 +226,6 @@ const toolSchema = `{"type":"object","properties":{
 "accent":{"type":"string","description":"search: an accent (e.g. latin american, peninsular, british)."},
 "language":{"type":"string","description":"search: an ISO 639-1 code; your own by default."},
 "id":{"type":"string","description":"choose: the voice's id from your last search."},
-"reason":{"type":"string","description":"choose: why it fits you (your owner reads it)."}
+"reason":{"type":"string","description":"choose: why it fits you (your owner reads it)."},
+"voice_id":{"type":"string","description":"reply: another voice for this note only (an ElevenLabs voice id the person asked for); your own voice is unchanged."}
 }}`

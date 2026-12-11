@@ -1393,7 +1393,7 @@ func (g *Gateway) sayVoice(ctx context.Context, kind, session, channel, thread, 
 	spoken, withText, err := g.o.Speaker.Prepare(g.o.Redact(text), q)
 	if err == nil {
 		var audio *elevenlabs.Audio
-		if audio, err = g.o.Speaker.Speak(ctx, spoken, elevenlabs.FormatMP3); err == nil {
+		if audio, err = g.o.Speaker.Speak(ctx, q, spoken, elevenlabs.FormatMP3); err == nil {
 			comment := ""
 			if withText {
 				comment = text

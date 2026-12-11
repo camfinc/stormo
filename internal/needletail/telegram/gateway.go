@@ -1025,7 +1025,7 @@ func (g *Gateway) sendVoice(ctx context.Context, chat int64, topic, replyTo int,
 	if err != nil {
 		return 0, false, err
 	}
-	audio, err := g.o.Speaker.Speak(ctx, spoken, elevenlabs.FormatOpus)
+	audio, err := g.o.Speaker.Speak(ctx, q, spoken, elevenlabs.FormatOpus)
 	if err != nil {
 		return 0, false, err
 	}

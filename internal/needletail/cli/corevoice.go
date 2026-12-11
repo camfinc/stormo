@@ -18,7 +18,8 @@ import (
 const maxCoreVoice = 3<<20 + 512<<10
 
 // prepareCoreCall is the runtime's half of a core call the model makes (mcp.Client.Prepare): a
-// whatsapp_send with voice: true is spoken here, in the agent's voice and through the same pass as
+// whatsapp_send with voice: true is spoken here, in the agent's voice (or voice_id's, for that note
+// only, under voice.Speaker.Allow) and through the same pass as
 // a voice reply (redacted, speakable, within the longest note), and the core posts the note it is
 // given in _meta (Ogg Opus). Refused, so the agent sends text: no voice; a turn no person asked in
 // (unattended: what it sends on its own is written); a send that would wait for a person (a voice
@@ -34,6 +35,7 @@ func (rt *runtime) prepareCoreCall(ctx context.Context, name string, args json.R
 		Voice    bool   `json:"voice"`
 		WithText bool   `json:"with_text"`
 		Say      string `json:"say"`
+		VoiceID  string `json:"voice_id"`
 	}
 	if json.Unmarshal(args, &a) != nil || !a.Voice {
 		return nil, nil // the core answers bad arguments; a written send needs nothing here
@@ -49,11 +51,19 @@ func (rt *runtime) prepareCoreCall(ctx context.Context, name string, args json.R
 		// refused before the note is spoken (and paid for): the core refuses it too
 		return nil, errors.New("send one of a voice note, an image or a file, not both")
 	}
-	spoken, withText, err := rt.speaker.Prepare(rt.red.Redact(a.Text), voice.Request{Say: rt.red.Redact(a.Say), WithText: a.WithText})
+	q := voice.Request{Say: rt.red.Redact(a.Say), WithText: a.WithText, Voice: strings.TrimSpace(a.VoiceID)}
+	if q.Voice != "" {
+		// checked before anything is spoken: a voice it may not use is the model's to fix, not a
+		// note in the agent's own voice
+		if _, err := rt.speaker.Allow(ctx, q.Voice); err != nil {
+			return nil, err
+		}
+	}
+	spoken, withText, err := rt.speaker.Prepare(rt.red.Redact(a.Text), q)
 	if err != nil {
 		return nil, err
 	}
-	audio, err := rt.speaker.Speak(ctx, spoken, elevenlabs.FormatOpus)
+	audio, err := rt.speaker.Speak(ctx, q, spoken, elevenlabs.FormatOpus)
 	if err != nil {
 		rt.logger.Printf("voice: whatsapp_send note not made: %v", err)
 		return nil, errors.New("the voice note could not be made right now: send it as text")
@@ -65,6 +75,9 @@ func (rt *runtime) prepareCoreCall(ctx context.Context, name string, args json.R
 	meta := map[string]string{"voice": enc}
 	if withText {
 		meta["voice_with_text"] = "1"
+	}
+	if q.Voice != "" {
+		meta["voice_id"] = q.Voice // the core posts a voice_id send only when its runtime says it spoke that voice
 	}
 	return meta, nil
 }

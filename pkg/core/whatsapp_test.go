@@ -150,6 +150,11 @@ func TestWhatsAppAccessAndConfiguration(t *testing.T) {
 	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"file":"/shared/group/clip.mp4"}`, `{"voice":"`+ogg+`"}`, "not both")
 	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"with_text":true}`, `{"voice":"`+ogg+`","voice_with_text":"1"}`, "not linked on this core")
 	voiceSend(`{"chat":"+393339999999","text":"hola","voice":true}`, `{"voice":"`+ogg+`"}`, "not one of your allowed_users")
+	// voice_id: posted only when the runtime says it spoke that voice (an older one spoke its own)
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"voice_id":"LibVoice1"}`, `{"voice":"`+ogg+`"}`, "did not speak this note in voice LibVoice1")
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"voice_id":"LibVoice1"}`, `{"voice":"`+ogg+`","voice_id":"Other1"}`, "did not speak this note in voice LibVoice1")
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice_id":"LibVoice1"}`, `{}`, "goes with voice: true")
+	voiceSend(`{"chat":"120363000000000001@g.us","text":"hola","voice":true,"voice_id":"LibVoice1"}`, `{"voice":"`+ogg+`","voice_id":"LibVoice1"}`, "not linked on this core")
 
 	if p := c.whatsappPolicy("missing"); p.Enabled || p.All || len(p.Users) != 0 {
 		t.Fatal("missing agent grants access")

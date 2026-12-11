@@ -498,7 +498,9 @@ subprocesses of one Hermes install, which does not fit one container per agent.
   runtime's 60 s for a tool call. `voice: true` (`with_text`, `say`) posts it as a voice note: the caller's runtime speaks
   it in the agent's voice and puts the Ogg Opus in the call's `_meta.voice` (base64; at most 3 MB,
   with `_meta.voice_with_text: "1"` to send the text after it), never an argument; without one the
-  call is refused, never posted as text. A tools/call is at most 4 MiB. Refused for an agent with
+  call is refused, never posted as text. `voice_id` asks for that note in another voice (an ElevenLabs
+  voice id, the person's ask; the runtime refuses a personal clone): the core posts it only when
+  `_meta.voice_id` names that voice, the runtime's word that it spoke it; otherwise refused. A tools/call is at most 4 MiB. Refused for an agent with
   no WhatsApp channel or no linked, connected account on this core (docs/whatsapp.md). Listed to
   every agent, like the other tools.
 - *Marked messages*: a message written by a run that holds untrusted input (it read a web page,

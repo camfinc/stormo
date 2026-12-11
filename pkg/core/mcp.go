@@ -56,6 +56,9 @@ type CallMeta struct {
 	// VoiceWithText is "1" when the message's text goes after the note.
 	Voice         string `json:"voice,omitempty"`
 	VoiceWithText string `json:"voice_with_text,omitempty"`
+	// VoiceID is the voice the runtime spoke the note in when the call named one (voice_id): a
+	// runtime that cannot speak another voice leaves it out, and the core then refuses the send.
+	VoiceID string `json:"voice_id,omitempty"`
 }
 
 // MaxMCPRequest is the largest tools/call the core reads: room for a whatsapp_send voice note

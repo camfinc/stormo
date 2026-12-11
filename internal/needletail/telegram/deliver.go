@@ -278,7 +278,7 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 			return messaging.Sent{}, fmt.Errorf("%w: you have no voice", messaging.ErrRefused)
 		}
 		var withText bool
-		if id, withText, err = g.sendVoice(ctx, chat, topic, 0, text, voice.Request{Say: r.Voice.Say, WithText: r.Voice.WithText}); err != nil {
+		if id, withText, err = g.sendVoice(ctx, chat, topic, 0, text, voice.Request{Say: r.Voice.Say, WithText: r.Voice.WithText, Voice: r.Voice.VoiceID}); err != nil {
 			return messaging.Sent{}, err
 		}
 		if withText {
@@ -334,6 +334,7 @@ func (g *Gateway) SendTool() tools.Tool {
 				Voice    bool   `json:"voice"`
 				WithText bool   `json:"with_text"`
 				Say      string `json:"say"`
+				VoiceID  string `json:"voice_id"`
 			}
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, fmt.Errorf("bad arguments: %v", err)
@@ -353,7 +354,9 @@ func (g *Gateway) SendTool() tools.Tool {
 			}
 			req := messaging.Request{Target: a.Target, Text: a.Message}
 			if a.Voice {
-				req.Voice = &messaging.Voice{Say: a.Say, WithText: a.WithText}
+				req.Voice = &messaging.Voice{Say: a.Say, WithText: a.WithText, VoiceID: strings.TrimSpace(a.VoiceID)}
+			} else if strings.TrimSpace(a.VoiceID) != "" {
+				return nil, errors.New("voice_id goes with voice: true")
 			}
 			sent, err := g.Send(ctx, req)
 			if err != nil {
@@ -369,7 +372,8 @@ const sendSchema = `{"type":"object","properties":{
 "message":{"type":"string","description":"The message (Markdown)."},
 "voice":{"type":"boolean","description":"Send the message as a voice note in your voice (when you have one)."},
 "with_text":{"type":"boolean","description":"voice: send the message's text too."},
-"say":{"type":"string","description":"voice: what to speak, when it should differ from the message."}
+"say":{"type":"string","description":"voice: what to speak, when it should differ from the message."},
+"voice_id":{"type":"string","description":"voice: another voice for this message only, when the person asked for a specific one (an ElevenLabs voice id); never a personal voice clone."}
 }}`
 
 var _ messaging.Messenger = (*Gateway)(nil)

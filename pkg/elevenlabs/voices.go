@@ -188,3 +188,33 @@ func firstOf(a, b string) string {
 	}
 	return b
 }
+
+// ValidVoiceID reports whether id has a voice id's shape (letters and digits), what Speak takes.
+func ValidVoiceID(id string) bool { return voiceIDRe.MatchString(id) }
+
+// Voice is one voice by its id (GET /v1/voices/{id}): one of the account's, or a Voice Library
+// voice (ElevenLabs answers both). An id it does not know is an *APIError (voice_not_found).
+func (c *Client) Voice(ctx context.Context, id string) (*Voice, error) {
+	if !voiceIDRe.MatchString(id) {
+		return nil, errors.New("voice: not a voice id")
+	}
+	raw, err := c.do(ctx, http.MethodGet, "/v1/voices/"+id, nil, "", nil)
+	if err != nil {
+		return nil, fmt.Errorf("voice: %w", err)
+	}
+	var x struct {
+		ID          string            `json:"voice_id"`
+		Name        string            `json:"name"`
+		Category    string            `json:"category"`
+		Labels      map[string]string `json:"labels"`
+		Description string            `json:"description"`
+		PreviewURL  string            `json:"preview_url"`
+	}
+	if err := json.Unmarshal(raw, &x); err != nil || x.ID == "" {
+		return nil, errors.New("voice: the answer is not a voice")
+	}
+	l := x.Labels
+	return &Voice{ID: x.ID, Name: x.Name, Category: x.Category, Gender: l["gender"], Age: l["age"], Accent: l["accent"],
+		Descriptive: firstOf(l["descriptive"], l["description"]), UseCase: firstOf(l["use_case"], l["use case"]),
+		Language: l["language"], Description: x.Description, PreviewURL: x.PreviewURL}, nil
+}

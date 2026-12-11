@@ -89,3 +89,45 @@ func TestWhatsAppSendVoiceIsSpokenHere(t *testing.T) {
 		t.Errorf("no voice: %v", err)
 	}
 }
+
+// whatsapp_send voice_id: the note is spoken in that voice and _meta says so, for the core to
+// check; a voice it may not use is refused before anything is spoken, never made in the agent's own.
+func TestWhatsAppSendVoiceID(t *testing.T) {
+	var spoke []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/voices/LibVoice1":
+			_, _ = w.Write([]byte(`{"voice_id":"LibVoice1","name":"Cleo","category":"professional"}`))
+		case r.URL.Path == "/v1/voices/Clone1":
+			_, _ = w.Write([]byte(`{"voice_id":"Clone1","name":"Someone","category":"cloned"}`))
+		case strings.HasPrefix(r.URL.Path, "/v1/text-to-speech/"):
+			spoke = append(spoke, strings.TrimPrefix(r.URL.Path, "/v1/text-to-speech/"))
+			_, _ = w.Write([]byte("OggS fake opus"))
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	rt := &runtime{
+		speaker: &voice.Speaker{Client: &elevenlabs.Client{BaseURL: srv.URL, Key: "k"}, Voice: "AcmeVoice1"},
+		red:     secrets.NewRedactor(nil, nil),
+		logger:  log.New(io.Discard, "", 0),
+	}
+	ctx := messaging.WithSession(context.Background(), "slack-D0000000001-dm")
+	meta, err := rt.prepareCoreCall(ctx, "whatsapp_send", json.RawMessage(`{"chat":"120363000000000001@g.us","text":"Hola equipo","voice":true,"voice_id":"LibVoice1"}`), false)
+	if err != nil || meta["voice_id"] != "LibVoice1" || meta["voice"] == "" {
+		t.Fatalf("voice_id: %v %v", meta, err)
+	}
+	if meta, err = rt.prepareCoreCall(ctx, "whatsapp_send", json.RawMessage(`{"chat":"+1","text":"hola","voice":true}`), false); err != nil || meta["voice_id"] != "" {
+		t.Fatalf("own voice: %v %v", meta, err)
+	}
+	if _, err := rt.prepareCoreCall(ctx, "whatsapp_send", json.RawMessage(`{"chat":"+1","text":"hola","voice":true,"voice_id":"Clone1"}`), false); err == nil || !strings.Contains(err.Error(), "personal voice clone") {
+		t.Errorf("clone: %v", err)
+	}
+	if _, err := rt.prepareCoreCall(ctx, "whatsapp_send", json.RawMessage(`{"chat":"+1","text":"hola","voice":true,"voice_id":"Missing1"}`), false); err == nil {
+		t.Error("an unknown voice was accepted")
+	}
+	if strings.Join(spoke, ",") != "LibVoice1,AcmeVoice1" {
+		t.Errorf("spoken in %q", spoke)
+	}
+}

@@ -200,10 +200,12 @@ type Request struct {
 	Voice *Voice
 }
 
-// Voice is a message spoken: Say when what is spoken differs from Text, WithText to post Text too.
+// Voice is a message spoken: Say when what is spoken differs from Text, WithText to post Text too,
+// VoiceID another voice for this message only (an ElevenLabs voice id; "": the agent's own).
 type Voice struct {
 	Say      string
 	WithText bool
+	VoiceID  string
 }
 
 // File is a file a message carries.

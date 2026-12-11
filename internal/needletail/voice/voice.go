@@ -44,6 +44,8 @@ type Speaker struct {
 	picked *Pick
 	// seen are the voices the last search showed (id: name), what choose may take.
 	seen map[string]string
+	// allowed are the other voices a note was allowed in (id: name, as ElevenLabs names it).
+	allowed map[string]string
 }
 
 // Load reads the agent's own pick from its home. A boot restores the pick's State copy, not the
@@ -106,6 +108,55 @@ type Request struct {
 	WithText bool
 	// Say is what to speak when it differs from the written reply ("": the reply).
 	Say string
+	// Voice is another voice for this note only, by its ElevenLabs id, when the person asked for
+	// one ("": the agent's own). Speak checks it (Allow) and never falls back to the agent's own.
+	Voice string
+}
+
+// ErrClonedVoice: a personal voice clone speaks only as an agent's own voice.
+var ErrClonedVoice = errors.New("that voice is a personal voice clone (someone's own voice): a note in it is never made on request; " +
+	"it can only be an agent's own voice, which the owner sets (agent.yaml voice.id)")
+
+// Allow is whether a note may be spoken in voice id for this once, and the voice's name
+// (ElevenLabs', third-party text: neutralise it before a model reads it). Any voice ElevenLabs
+// knows by that exact id (the account's, or the Voice Library's) but a personal clone
+// (category cloned: someone's own voice, made by its account) unless it is the agent's own voice.
+func (s *Speaker) Allow(ctx context.Context, id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if own, name, _ := s.Current(); id != "" && id == own {
+		return name, nil
+	}
+	if !elevenlabs.ValidVoiceID(id) {
+		return "", errors.New("voice_id is not an ElevenLabs voice id (letters and digits)")
+	}
+	s.mu.Lock()
+	name, ok := s.allowed[id]
+	s.mu.Unlock()
+	if ok {
+		return name, nil
+	}
+	if s.Client == nil {
+		return "", errors.New("no voice connection to check that voice")
+	}
+	v, err := s.Client.Voice(ctx, id)
+	var apiErr *elevenlabs.APIError
+	switch {
+	case errors.As(err, &apiErr) && (apiErr.Status == "voice_not_found" || apiErr.HTTP == 404):
+		return "", fmt.Errorf("ElevenLabs has no voice %s (the account's or the Voice Library's): check the id", id)
+	case err != nil:
+		return "", fmt.Errorf("voice %s could not be checked right now: %v", id, err)
+	case v.ID != id:
+		return "", fmt.Errorf("ElevenLabs answered another voice for %s", id)
+	case strings.EqualFold(v.Category, "cloned"):
+		return "", ErrClonedVoice
+	}
+	s.mu.Lock()
+	if s.allowed == nil {
+		s.allowed = map[string]string{}
+	}
+	s.allowed[id] = v.Name
+	s.mu.Unlock()
+	return v.Name, nil
 }
 
 // ErrNoVoice: the agent has no voice yet.
@@ -115,7 +166,7 @@ var ErrNoVoice = errors.New("you have no voice yet: search for one that fits you
 // redactor) and whether the text goes with it: the agent's ask, or anyway when the audio leaves
 // out what only reads (code, tables, links).
 func (s *Speaker) Prepare(text string, q Request) (spoken string, withText bool, err error) {
-	if id, _, _ := s.Current(); id == "" {
+	if id, _, _ := s.Current(); id == "" && strings.TrimSpace(q.Voice) == "" {
 		return "", false, ErrNoVoice
 	}
 	source := text
@@ -141,10 +192,18 @@ func (s *Speaker) Fits(spoken string) error {
 	return nil
 }
 
-// Speak is spoken (already Prepared) in the agent's voice, as format (elevenlabs.FormatOpus for
-// a voice note, FormatMP3 for an audio file).
-func (s *Speaker) Speak(ctx context.Context, spoken, format string) (*elevenlabs.Audio, error) {
+// Speak is spoken (already Prepared) in the agent's voice, or in q.Voice when the request names
+// another (checked by Allow; refused, never spoken in the agent's own instead), as format
+// (elevenlabs.FormatOpus for a voice note, FormatMP3 for an audio file).
+func (s *Speaker) Speak(ctx context.Context, q Request, spoken, format string) (*elevenlabs.Audio, error) {
 	id, _, _ := s.Current()
+	other := ""
+	if v := strings.TrimSpace(q.Voice); v != "" && v != id {
+		if _, err := s.Allow(ctx, v); err != nil {
+			return nil, err
+		}
+		id, other = v, " in voice "+v
+	}
 	if id == "" {
 		return nil, ErrNoVoice
 	}
@@ -152,7 +211,7 @@ func (s *Speaker) Speak(ctx context.Context, spoken, format string) (*elevenlabs
 	if err != nil {
 		return nil, err
 	}
-	s.logf("voice: spoke %d characters (%d billed) as %s", utf8.RuneCountInString(spoken), a.Chars, a.MIME)
+	s.logf("voice: spoke %d characters (%d billed) as %s%s", utf8.RuneCountInString(spoken), a.Chars, a.MIME, other)
 	return a, nil
 }
 

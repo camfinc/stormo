@@ -295,11 +295,12 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 		if g.o.Speaker == nil {
 			return messaging.Sent{}, fmt.Errorf("%w: you have no voice", messaging.ErrRefused)
 		}
-		spoken, withText, err := g.o.Speaker.Prepare(g.o.Redact(text), voice.Request{Say: r.Voice.Say, WithText: r.Voice.WithText})
+		q := voice.Request{Say: r.Voice.Say, WithText: r.Voice.WithText, Voice: r.Voice.VoiceID}
+		spoken, withText, err := g.o.Speaker.Prepare(g.o.Redact(text), q)
 		if err != nil {
 			return messaging.Sent{}, err
 		}
-		audio, err := g.o.Speaker.Speak(ctx, spoken, elevenlabs.FormatMP3)
+		audio, err := g.o.Speaker.Speak(ctx, q, spoken, elevenlabs.FormatMP3)
 		if err != nil {
 			return messaging.Sent{}, err
 		}
@@ -367,6 +368,7 @@ func (g *Gateway) SendTool() tools.Tool {
 				Voice       bool     `json:"voice"`
 				WithText    bool     `json:"with_text"`
 				Say         string   `json:"say"`
+				VoiceID     string   `json:"voice_id"`
 			}
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, fmt.Errorf("bad arguments: %v", err)
@@ -407,7 +409,9 @@ func (g *Gateway) SendTool() tools.Tool {
 			}
 			req := messaging.Request{Target: a.Target, Text: a.Message, Broadcast: a.Broadcast, Files: files}
 			if a.Voice {
-				req.Voice = &messaging.Voice{Say: a.Say, WithText: a.WithText}
+				req.Voice = &messaging.Voice{Say: a.Say, WithText: a.WithText, VoiceID: strings.TrimSpace(a.VoiceID)}
+			} else if strings.TrimSpace(a.VoiceID) != "" {
+				return nil, errors.New("voice_id goes with voice: true")
 			}
 			sent, err := g.Send(ctx, req)
 			if err != nil {
@@ -499,7 +503,8 @@ const sendSchema = `{"type":"object","properties":{
 "broadcast":{"type":"boolean","description":"Ping @channel, @here, @everyone or a user group the message names. Refused unless the agent is granted broadcasts; leave it out otherwise."},
 "voice":{"type":"boolean","description":"Send the message as a voice note in your voice (when you have one). Slack and Telegram."},
 "with_text":{"type":"boolean","description":"voice: post the message's text with the audio."},
-"say":{"type":"string","description":"voice: what to speak, when it should differ from the message."}
+"say":{"type":"string","description":"voice: what to speak, when it should differ from the message."},
+"voice_id":{"type":"string","description":"voice: another voice for this message only, when the person asked for a specific one (an ElevenLabs voice id); never a personal voice clone."}
 }}`
 
 func (g *Gateway) known() []string {
