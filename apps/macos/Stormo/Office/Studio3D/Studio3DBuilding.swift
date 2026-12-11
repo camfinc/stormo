@@ -9,6 +9,11 @@ extension Studio3DRenderView {
     /// Metres between storeys: Exploded Floors shows the gap, the other angles one storey at a time.
     static let storey: Float = 5
 
+    /// The hallways' width (points): about a metre, two people can pass (the 2D floor's are narrower).
+    static let hall: CGFloat = 100
+    /// A monitor's face within its model: the share of its width and height, and its centre's height.
+    static let screenFace = (width: Float(0.86), height: Float(0.6), lift: Float(0.64))
+
     func building(fleet: Fleet, look: OfficeLook) async {
         let started = Date()
         let generation = beginBuild()
@@ -27,7 +32,7 @@ extension Studio3DRenderView {
             let ids = floors[i]
             return FloorPlan(units: fleet.units.filter { ids.contains($0.id) }, agents: fleet.agents.filter { ids.contains($0.unit) }, look: look,
                              fitting: 1.8, shapes: OfficeStyle.studio.shapes, wallReserve: OfficeStyle.studio.wallReserve, racksAtBackWall: true,
-                             storey: .init(index: i, count: floors.count), footprint: footprint)
+                             storey: .init(index: i, count: floors.count), footprint: footprint, hall: Self.hall)
         }
         let natural = floors.indices.map { planned($0, nil) }
         let outline = natural.dropFirst().reduce(natural[0].footprint) { $0.union($1.footprint) }
@@ -597,8 +602,18 @@ extension Studio3DRenderView {
             let agent = ws.agent.flatMap { id in fleet.agents.first { $0.id == id } }
             let apps = agent.map { look.desk(for: $0).apps.count } ?? 1
             for (i, m) in OfficeGeometry.monitors(ws, count: apps).enumerated() {
-                _ = await place("computerScreen", cache: &cache, in: stage, at: world(CGPoint(x: m.rect.midX, y: desk.minY + 14), y: deskTop),
-                                turn: Float(i == 0 ? 1 : -1) * (apps > 1 ? 0.12 : 0), width: Float(m.rect.width) * k * 1.1)
+                let monitor = await place("computerScreen", cache: &cache, in: stage, at: world(CGPoint(x: m.rect.midX, y: desk.minY + 14), y: deskTop),
+                                          turn: Float(i == 0 ? 1 : -1) * (apps > 1 ? 0.12 : 0), width: Float(m.rect.width) * k * 1.1)
+                // Its face: what its person is doing (Studio3DMetal swaps the picture as they work).
+                if let monitor, let agent {
+                    let lb = monitor.visualBounds(relativeTo: monitor)
+                    let face = ModelEntity(mesh: .generatePlane(width: lb.extents.x * Self.screenFace.width, height: lb.extents.y * Self.screenFace.height),
+                                           materials: [UnlitMaterial(color: .white)])
+                    face.position = [lb.center.x, lb.min.y + lb.extents.y * Self.screenFace.lift, lb.max.z + 0.002]
+                    face.name = "screen:\(agent.id):\(i)"
+                    monitor.addChild(face)
+                    screenArt["\(agent.id):\(i)"] = (look.desk(for: agent).apps[i], look.hue(unit: agent.unit))
+                }
             }
             _ = await place("computerKeyboard", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY + 6), y: deskTop))
             _ = await place("lampRoundTable", cache: &cache, in: stage, at: world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: deskTop))

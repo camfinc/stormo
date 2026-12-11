@@ -1,5 +1,6 @@
 import AppKit
 import Metal
+import MetalKit
 import QuartzCore
 import RealityKit
 import simd
@@ -49,6 +50,25 @@ import simd
         return floor < a || ghostAbove
     }
     private func showsFloor(_ floor: Int) -> Bool { solid(floor) || ghost(floor) }
+
+    /// What a monitor shows: its person's app while they work, dimmed on an alert, a screensaver
+    /// while they are at the desk, dark when they are away.
+    enum ScreenLook: Hashable { case off, idle, work, alert }
+    /// Each monitor's pictures ("<agent>:<n>"), and how each person's monitors look now.
+    private var screenFaces: [String: [ScreenLook: MTLTexture]] = [:]
+    var screenLooks: [String: ScreenLook] = [:]
+
+    /// A monitor's pictures, one per look.
+    func setScreen(_ key: String, images: [ScreenLook: CGImage]) {
+        let loader = MTKTextureLoader(device: device)
+        screenFaces[key] = images.compactMapValues { try? loader.newTexture(cgImage: $0, options: [.SRGB: true, .generateMipmaps: true]) }
+    }
+
+    /// The texture a range is drawn with: a monitor's face shows its person's look.
+    private func face(_ r: Range) -> MTLTexture {
+        guard let key = r.screen, let faces = screenFaces[key], let agent = key.split(separator: ":").first else { return r.texture }
+        return faces[screenLooks[String(agent)] ?? .off] ?? faces[.off] ?? r.texture
+    }
     /// A storey switch under way: the storey that was active and how far the new one has faded in
     /// (0…1). Both are drawn from the same moving camera, so the dissolve never doubles the image.
     var switching: (from: Int?, progress: Float)?
@@ -74,7 +94,7 @@ import simd
     private let samples = Int(ProcessInfo.processInfo.environment["STORMO_3D_MSAA"] ?? "") ?? 4
     private let shadows = ProcessInfo.processInfo.environment["STORMO_3D_NOSHADOW"] == nil
 
-    struct Range { var texture: MTLTexture; var start: Int; var count: Int; var transparent: Bool; var shadows: Bool; var floor = 0 }
+    struct Range { var texture: MTLTexture; var start: Int; var count: Int; var transparent: Bool; var shadows: Bool; var floor = 0; var screen: String? }
     struct Piece {
         var vertices: MTLBuffer
         var indices: MTLBuffer
@@ -275,7 +295,9 @@ import simd
                     for part in mm.parts {
                         let mat = Self.read(model.materials[safe: part.materialIndex])
                         let tex = texture(mat.texture)
-                        let key = GroupKey(texture: ObjectIdentifier(tex), transparent: mat.transparent, shadows: casts, floor: floor)
+                        // A monitor's face ("screen:<agent>:<n>") is drawn on its own: its picture follows its person.
+                        let screen = e.name.hasPrefix("screen:") ? String(e.name.dropFirst(7)) : nil
+                        let key = GroupKey(texture: ObjectIdentifier(tex), transparent: mat.transparent, shadows: casts, floor: floor, screen: screen)
                         groupTextures[key] = tex
                         var g = groups[key] ?? ([], [])
                         let base = UInt32(g.vertices.count)
@@ -299,7 +321,7 @@ import simd
         staticRanges = []
         for (key, g) in groups.sorted(by: { !$0.key.transparent && $1.key.transparent }) {
             let base = UInt32(vertices.count)
-            staticRanges.append(Range(texture: groupTextures[key]!, start: indices.count, count: g.indices.count, transparent: key.transparent, shadows: key.shadows, floor: key.floor))
+            staticRanges.append(Range(texture: groupTextures[key]!, start: indices.count, count: g.indices.count, transparent: key.transparent, shadows: key.shadows, floor: key.floor, screen: key.screen))
             vertices.append(contentsOf: g.vertices)
             indices.append(contentsOf: g.indices.map { $0 + base })
         }
@@ -310,7 +332,7 @@ import simd
         print("3d-metal: \(vertices.count) vertices, \(indices.count / 3) triangles in \(staticRanges.count) draws; \(movers.count) movers, \(self.clips.count) clips, \(lights.count) lamps, \(textures.count) textures, loaded in \(String(format: "%.2f", CACurrentMediaTime() - started)) s")
     }
 
-    private struct GroupKey: Hashable { var texture: ObjectIdentifier; var transparent: Bool; var shadows: Bool; var floor: Int }
+    private struct GroupKey: Hashable { var texture: ObjectIdentifier; var transparent: Bool; var shadows: Bool; var floor: Int; var screen: String? }
 
     private func pieces(of root: Entity) -> [Piece] {
         var out: [Piece] = []
@@ -334,7 +356,7 @@ import simd
                         append(part, mat, transform: matrix_identity_float4x4, normalMatrix: matrix_identity_float3x3, to: &vertices,
                                joints: part.jointInfluences.map { Array($0.influences.elements) })
                         let tri = part.triangleIndices?.elements ?? Array(0..<UInt32(part.positions.count))
-                        ranges.append(Range(texture: texture(mat.texture), start: indices.count, count: tri.count, transparent: mat.transparent, shadows: true))
+                        ranges.append(Range(texture: texture(mat.texture), start: indices.count, count: tri.count, transparent: mat.transparent, shadows: true, screen: nil))
                         indices.append(contentsOf: tri.map { $0 + base })
                     }
                     guard !vertices.isEmpty,
@@ -640,7 +662,7 @@ import simd
                 enc.setVertexBytes(&still, length: MemoryLayout<Object>.stride, index: 2)
                 enc.setVertexBytes(identityPalette, length: 64, index: 3)
                 for r in staticRanges where r.transparent == transparent && solid(r.floor) {
-                    enc.setFragmentTexture(r.texture, index: 0)
+                    enc.setFragmentTexture(face(r), index: 0)
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: r.start * 4)
                 }
             }
@@ -669,7 +691,7 @@ import simd
                     enc.setVertexBytes(&ghostStill, length: MemoryLayout<Object>.stride, index: 2)
                     enc.setVertexBytes(identityPalette, length: 64, index: 3)
                     for r in staticRanges where !r.transparent && ghost(r.floor) {
-                        enc.setFragmentTexture(r.texture, index: 0)
+                        enc.setFragmentTexture(face(r), index: 0)
                         enc.drawIndexedPrimitives(type: .triangle, indexCount: r.count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: r.start * 4)
                     }
                 }

@@ -179,6 +179,42 @@ extension Studio3DRenderView {
         return e
     }
 
+    /// A monitor's pictures as the 2D floor draws them (ScreenArt): its app lit while its person
+    /// works, dimmed on an alert, a screensaver's dot in their unit's colour while they are at the
+    /// desk, dark while they are away.
+    static func screenImages(app: String, hue: String) -> [Studio3DMetal.ScreenLook: CGImage] {
+        let size = CGSize(width: 208, height: 112)
+        guard let content = ScreenArt.content(app: app, size: size).cgImage() as CGImage? else { return [:] }
+        func draw(_ paint: (CGContext, CGRect) -> Void) -> CGImage? {
+            let w = Int(size.width), h = Int(size.height)
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            let r = CGRect(x: 0, y: 0, width: w, height: h)
+            ctx.setFillColor(Art.color("#070b0f"))
+            ctx.fill(r)
+            paint(ctx, r)
+            return ctx.makeImage()
+        }
+        var out: [Studio3DMetal.ScreenLook: CGImage] = [.work: content]
+        out[.alert] = draw { ctx, r in
+            ctx.draw(content, in: r)
+            ctx.setFillColor(Art.color("#070b0f", 0.45))
+            ctx.fill(r)
+        }
+        out[.idle] = draw { ctx, r in
+            let dot = CGRect(x: r.midX - 9, y: r.midY - 9, width: 18, height: 18)
+            ctx.setShadow(offset: .zero, blur: 14, color: Art.color(hue))
+            ctx.setFillColor(Art.mix(hue, "#ffffff", 0.2))
+            ctx.addPath(CGPath(roundedRect: dot, cornerWidth: 4, cornerHeight: 4, transform: nil))
+            ctx.fillPath()
+        }
+        out[.off] = draw { ctx, r in
+            ctx.setFillColor(Art.color("#0d1117"))
+            ctx.fill(r.insetBy(dx: 2, dy: 2))
+        }
+        return out
+    }
+
     /// What an entity covers on the floor plan (points, y down), as it stands.
     func planBounds(_ e: Entity) -> CGRect {
         let b = e.visualBounds(relativeTo: nil)

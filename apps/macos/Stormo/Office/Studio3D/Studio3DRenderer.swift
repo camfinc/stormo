@@ -48,6 +48,8 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     /// The rooms' pictures by "unit/n" (AppModel.frames), hung when the floor is built.
     var frameImages: [String: NSImage] = [:]
     var builtDay: Bool?
+    /// Each monitor's face ("<agent>:<n>"): the app it shows and its person's unit colour.
+    var screenArt: [String: (app: String, hue: String)] = [:]
     private var nextDayCheck = CACurrentMediaTime() + 30
 
     // Selection, set from the Office (OfficeView) and reported back to it.
@@ -200,6 +202,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
     func startMetal(day: Bool) {
         guard let live, let e = Studio3DMetal(device: device) else { return }
         e.load(root: root, day: day, people: live.people, robot: live.robot, clips: live.clips)
+        for (key, art) in screenArt { e.setScreen(key, images: Self.screenImages(app: art.app, hue: art.hue)) }
         engine = e
         needsFrame = true
         #if DEBUG
@@ -239,6 +242,7 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
 
     /// Empties the scene for a rebuild (the camera stays).
     func reset() {
+        screenArt = [:]
         for child in Array(root.children) where child !== camera { child.removeFromParent() }
         for p in plates { p.label.removeFromSuperview() }
         plates = []
@@ -420,6 +424,20 @@ final class Studio3DRenderView: NSView, MTKViewDelegate {
                 present[agentFloor[a.id] ?? 0, default: []].insert(a.unit)
             }
             if engine.light(present: present) { needsFrame = true }
+            // The monitors follow their people (working, at the desk, away), as on the 2D floor.
+            var looks: [String: Studio3DMetal.ScreenLook] = [:]
+            for a in fleet.agents {
+                looks[a.id] = switch OfficeLook.mode(of: a) {
+                case .busy: .work
+                case .alert: .alert
+                case .idle, .arriving: .idle
+                case .away, .unknown, .down: .off
+                }
+            }
+            if looks != engine.screenLooks {
+                engine.screenLooks = looks
+                needsFrame = true
+            }
         }
         if engine.changed(clipState: live?.clipState ?? [:], now: now) || needsFrame {
             needsFrame = false

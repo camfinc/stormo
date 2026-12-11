@@ -107,7 +107,9 @@ public struct FloorPlan: Sendable {
     public static let workstation = CGSize(width: 156, height: 136)
     static let deskGap = CGSize(width: 40, height: 26)
     public static let wallFaceHeight: CGFloat = 26
-    static let wall: CGFloat = 8, gap: CGFloat = 6, hall: CGFloat = 44
+    static let wall: CGFloat = 8, gap: CGFloat = 6
+    /// The hallways' width unless a view asks for another (Studio 3D's are wide enough to walk).
+    public static let hallWidth: CGFloat = 44
     static let officeWidth: CGFloat = 437, middleWidth: CGFloat = 398
     /// The chair centre inside a workstation box.
     public static let seatOffset = CGPoint(x: 78, y: 88)
@@ -128,6 +130,8 @@ public struct FloorPlan: Sendable {
     public private(set) var serverDoor: CGRect = .zero
     public private(set) var entrance: CGRect = .zero
     public private(set) var walls: [Wall] = []
+    /// The hallways' width (points).
+    public private(set) var hall: CGFloat = FloorPlan.hallWidth
     /// What walkers go round, as a view draws it (Studio 3D measures its furniture); nil: the
     /// plan's own furniture (walkObstacles).
     public var obstacles: [CGRect]?
@@ -164,8 +168,9 @@ public struct FloorPlan: Sendable {
     /// in a building of several; `footprint` is at least the outline it takes (see `Footprint`).
     public init(units: [FleetUnit], agents: [FleetAgent], look: OfficeLook, clocks: [String] = [], fitting aspect: CGFloat? = nil,
                 shapes: ClosedRange<CGFloat> = FloorPlan.aspectRange, wallReserve: CGFloat = FloorPlan.wallFaceHeight,
-                racksAtBackWall: Bool = false, storey: Storey? = nil, footprint: Footprint? = nil) {
+                racksAtBackWall: Bool = false, storey: Storey? = nil, footprint: Footprint? = nil, hall: CGFloat = FloorPlan.hallWidth) {
         self.wallReserve = max(FloorPlan.wallFaceHeight, wallReserve)
+        self.hall = hall
         self.storey = storey.flatMap { $0.count > 1 ? $0 : nil }
         layout(units: units, agents: agents, look: look, clocks: clocks, aspect: aspect, shapes: shapes, racksAtBackWall: racksAtBackWall,
                footprint: footprint)
@@ -241,7 +246,7 @@ public struct FloorPlan: Sendable {
         var officeWidth = Self.officeWidth, middleWidth = Self.middleWidth
         if let aspect, aspect > 0 {
             let a = min(max(aspect, shapes.lowerBound), shapes.upperBound)
-            let naturalW = 2 * Self.wall + 2 * officeWidth + middleWidth + 2 * Self.hall + 4 * Self.gap
+            let naturalW = 2 * Self.wall + 2 * officeWidth + middleWidth + 2 * hall + 4 * Self.gap
             let naturalH = inner + 2 * Self.wall
             if naturalW / naturalH > a {
                 inner = naturalW / a - 2 * Self.wall
@@ -263,12 +268,12 @@ public struct FloorPlan: Sendable {
         footprint = Footprint(inner: inner, officeWidth: officeWidth, middleWidth: middleWidth)
         let x0 = Self.wall
         let xHallL = x0 + officeWidth + Self.gap
-        let xMid = xHallL + Self.hall + Self.gap
+        let xMid = xHallL + hall + Self.gap
         let xHallR = xMid + middleWidth + Self.gap
-        let xRight = xHallR + Self.hall + Self.gap
+        let xRight = xHallR + hall + Self.gap
         size = CGSize(width: xRight + officeWidth + Self.wall, height: inner + 2 * Self.wall)
-        halls = [.left: CGRect(x: xHallL, y: Self.wall, width: Self.hall, height: inner),
-                 .right: CGRect(x: xHallR, y: Self.wall, width: Self.hall, height: inner)]
+        halls = [.left: CGRect(x: xHallL, y: Self.wall, width: hall, height: inner),
+                 .right: CGRect(x: xHallR, y: Self.wall, width: hall, height: inner)]
 
         // Offices, and their desks.
         for (side, list) in [(Side.left, left), (Side.right, right)] {
@@ -411,7 +416,7 @@ public struct FloorPlan: Sendable {
         list.append(Wall(rect: CGRect(x: size.width - w, y: top, width: w, height: inner), openings: [], outer: true))
         // Office columns to their halls, the halls to the middle column.
         let officeDoors = offices.map(\.door), middleDoors = Array(lobbyDoors.values)
-        for x in [xHallL - g, xHallR + Self.hall] {
+        for x in [xHallL - g, xHallR + hall] {
             let band = CGRect(x: x, y: top, width: g, height: inner)
             list.append(Wall(rect: band, openings: doors(officeDoors, in: band), outer: false))
         }
