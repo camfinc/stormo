@@ -602,10 +602,10 @@ extension Studio3DRenderView {
             }
             _ = await place("computerKeyboard", cache: &cache, in: stage, at: world(CGPoint(x: desk.midX, y: desk.midY + 6), y: deskTop))
             _ = await place("lampRoundTable", cache: &cache, in: stage, at: world(CGPoint(x: desk.minX + 14, y: desk.minY + 14), y: deskTop))
-            if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(CGPoint(x: ws.seat.x, y: ws.seat.y + Self.chairBehindSeat)), turn: .pi) { tint(chair, "#3a3d40") }
+            if let chair = await place("chairDesk", cache: &cache, in: stage, at: world(CGPoint(x: ws.seat.x, y: ws.seat.y + Self.seatBack + Self.chairBehindSeat)), turn: .pi) { tint(chair, "#3a3d40") }
             guard Studio3DSpike.env["STORMO_3D_NOPEOPLE"] == nil else { continue }
             guard let a = agent, let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
-            e.position = world(ws.seat, y: 0.1)
+            e.position = world(CGPoint(x: ws.seat.x, y: ws.seat.y + Self.seatBack), y: Studio3DLive.chairSeat)
             e.orientation = simd_quatf(angle: .pi + Studio3DLive.sitTurn, axis: [0, 1, 0])
             stage.addChild(e)
             plates.append((a.name, e, height + 0.15))
