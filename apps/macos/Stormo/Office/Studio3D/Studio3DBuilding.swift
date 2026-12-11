@@ -606,7 +606,7 @@ extension Studio3DRenderView {
             guard Studio3DSpike.env["STORMO_3D_NOPEOPLE"] == nil else { continue }
             guard let a = agent, let e = await person(a.id, sprite: look.sprite(for: a), clip: "sit", height: height) else { continue }
             e.position = world(CGPoint(x: ws.seat.x, y: ws.seat.y + Self.seatBack), y: Studio3DLive.chairSeat)
-            e.orientation = simd_quatf(angle: .pi + Studio3DLive.sitTurn, axis: [0, 1, 0])
+            e.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0])
             stage.addChild(e)
             plates.append((a.name, e, height + 0.15))
             live.people[a.id] = (e, Self.model(for: look.sprite(for: a)))

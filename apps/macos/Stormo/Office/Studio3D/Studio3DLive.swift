@@ -36,9 +36,6 @@ import StormoKit
         }
     }
 
-    /// The sitting clip is a quarter turn round from the others (its legs point along the model's
-    /// -x): turned back by this, a seated person faces the way they sit (their desk).
-    static let sitTurn: Float = .pi / 2
     /// How high the sitting clip is lifted to sit on a desk chair's cushion, and on a sofa's (metres).
     static let chairSeat: Float = 0.3, sofaSeat: Float = 0.22
 
@@ -62,7 +59,7 @@ import StormoKit
             // On the chair's cushion (a little back from the desk), or on the sofa's.
             let lift: Float = seated ? Self.chairSeat : f.pose == .sofa ? Self.sofaSeat : 0
             e.position = [Float(f.point.x) * k, lift, Float(f.point.y + (seated ? Studio3DRenderView.seatBack : 0)) * k]
-            e.orientation = simd_quatf(angle: Self.turn(f.facing) + (clip == "sit" ? Self.sitTurn : 0), axis: [0, 1, 0])
+            e.orientation = simd_quatf(angle: Self.turn(f.facing), axis: [0, 1, 0])
             if playing[a.id] != clip {
                 playing[a.id] = clip
                 clipState[a.id] = (clip, CACurrentMediaTime())
