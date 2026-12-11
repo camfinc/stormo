@@ -111,6 +111,8 @@ public struct FloorPlan: Sendable {
     static let officeWidth: CGFloat = 437, middleWidth: CGFloat = 398
     /// The chair centre inside a workstation box.
     public static let seatOffset = CGPoint(x: 78, y: 88)
+    /// Where the robot stops at someone's desk, from their seat: beside the chair, clear of it.
+    public static let robotBeside = CGPoint(x: 62, y: 4)
 
     public private(set) var size: CGSize = .zero
     public private(set) var offices: [Office] = []
@@ -537,7 +539,7 @@ public struct FloorPlan: Sendable {
             return [dock, CGPoint(x: sd.x, y: sd.y - 26), sd, CGPoint(x: sd.x, y: sd.y + 26), hub]
         }
         guard let ws = workstation(of: node) else { return nil }
-        let spot = CGPoint(x: ws.seat.x + 46, y: ws.seat.y + 4)
+        let spot = CGPoint(x: ws.seat.x + Self.robotBeside.x, y: ws.seat.y + Self.robotBeside.y)
         guard let room = office(ws.office) else { return route(spot, hub, in: lobby) ?? [spot, hub] }
         guard let hall = halls[room.side], let ld = lobbyDoors[room.side] else { return nil }
         let d = CGPoint(x: room.door.midX, y: room.door.midY)

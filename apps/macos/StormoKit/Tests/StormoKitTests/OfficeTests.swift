@@ -279,7 +279,7 @@ private func agent(_ id: String, unit: String = "sales", state: String = "runnin
             }
             let route = try #require(plan.robotRoute(from: "dock", to: a.id))
             #expect(route.first == plan.dock)
-            #expect(route.last == CGPoint(x: ws.seat.x + 46, y: ws.seat.y + 4))
+            #expect(route.last == CGPoint(x: ws.seat.x + FloorPlan.robotBeside.x, y: ws.seat.y + FloorPlan.robotBeside.y))
         }
         for o in plan.offices {
             let desks = plan.workstations.filter { $0.office == o.unit.id }
