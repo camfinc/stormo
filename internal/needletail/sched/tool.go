@@ -308,7 +308,10 @@ func (s *Scheduler) manage(a cronArgs, origin json.RawMessage, untrusted string)
 				return false, errors.New("wait for the active run and its delivery to settle before removing the job")
 			}
 			if key := j.Str("recheck_key"); key != "" {
-				s.tombstone(key, now) // removed: a later run of its parent does not make it again
+				// removed: a later run of its parent does not make it again
+				if err := s.tombstone(key, j.Str("created_at"), now); err != nil {
+					return false, fmt.Errorf("the removal could not be recorded (%v): the recheck is kept", err)
+				}
 			}
 			f.Remove(a.JobID)
 			_ = os.Remove(filepath.Join(s.state, "monitor", safeID(a.JobID)+".out"))
@@ -318,6 +321,9 @@ func (s *Scheduler) manage(a cronArgs, origin json.RawMessage, untrusted string)
 			j.Set("paused_at", s.at(now))
 			j.Set("paused_reason", nullable(a.Reason))
 		case "resume":
+			if finishedOnce(j) {
+				return false, fmt.Errorf("job %s was one-time and has finished: make a new one-time job to run it again", a.JobID)
+			}
 			j.Set("enabled", true)
 			j.Set("state", "scheduled")
 			j.Set("paused_at", nil)
@@ -454,9 +460,14 @@ func (s *Scheduler) create(a cronArgs, origin json.RawMessage) (any, error) {
 // delivery, a dedupe) before cronjob_manage create prunes it.
 const OnceKeep = 30 * 24 * time.Hour
 
-// finishedOnce is a one-time job that ran or expired.
+// finishedOnce is a one-time job that ran or expired (completed, or its one run used: a merge
+// may give it the repo's state back, never its run).
 func finishedOnce(j *Job) bool {
-	return j.Schedule().Kind == "once" && j.Str("state") == "completed"
+	if j.Schedule().Kind != "once" {
+		return false
+	}
+	_, done := j.Repeat()
+	return j.Str("state") == "completed" || done > 0
 }
 
 // pruneOnce removes the agent's finished one-time jobs older than OnceKeep (by their last run,
@@ -652,6 +663,9 @@ func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) erro
 	}
 	if j.Enabled() {
 		s.settleNext(j, now)
+	}
+	if len(j.Strings("script_args")) > 0 && j.Str("script") == "" && j.Str("monitor_script") == "" {
+		return errors.New("args are for the job's script or monitor: set one, or clear args")
 	}
 	return nil
 }

@@ -46,14 +46,19 @@ type recheckArgs struct {
 	Prompt  string `json:"prompt"`
 }
 
-// runJobKey carries the job a scheduled run belongs to, for RecheckTool.
+// runJobKey carries the job a scheduled run belongs to and the run's own token (fixed for the
+// run, whatever its session becomes on compaction), for RecheckTool and its budget.
 type runJobKey struct{}
 
+type runJob struct{ job, run string }
+
 func withRunJob(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, runJobKey{}, id)
+	return context.WithValue(ctx, runJobKey{}, runJob{job: id, run: id + ":" + newID()})
 }
 
-func runJobOf(ctx context.Context) string { s, _ := ctx.Value(runJobKey{}).(string); return s }
+func runJobOf(ctx context.Context) string { r, _ := ctx.Value(runJobKey{}).(runJob); return r.job }
+
+func runTokenOf(ctx context.Context) string { r, _ := ctx.Value(runJobKey{}).(runJob); return r.run }
 
 // recheckBudget counts the rechecks each run made (by its session).
 type recheckBudget struct {
@@ -124,11 +129,7 @@ func (s *Scheduler) RecheckToolDef() tools.Tool {
 				// what the run took in could steer a later run: nothing is scheduled from it
 				return nil, fmt.Errorf("this run read input you may not obey (%s): it cannot schedule; say in your report what should be checked, and when", why)
 			}
-			session := ""
-			if env != nil {
-				session = env.Session
-			}
-			return s.recheck(parent, session, a)
+			return s.recheck(parent, runTokenOf(ctx), a)
 		}}
 }
 
@@ -141,7 +142,7 @@ func recheckKey(parent, purpose string, at time.Time) string {
 	return parent + "|" + p + "|" + at.Format("2006-01-02")
 }
 
-func (s *Scheduler) recheck(parent, session string, a recheckArgs) (any, error) {
+func (s *Scheduler) recheck(parent, run string, a recheckArgs) (any, error) {
 	a.Purpose = strings.TrimSpace(a.Purpose)
 	switch {
 	case a.Purpose == "" || len(a.Purpose) > maxPurpose:
@@ -165,11 +166,32 @@ func (s *Scheduler) recheck(parent, session string, a recheckArgs) (any, error) 
 	}
 	runAt, _ := time.Parse(time.RFC3339, sch.RunAt)
 	key := recheckKey(parent, a.Purpose, runAt.In(s.loc()))
-	if s.tombstoned(key) {
-		return nil, errors.New("a person removed this recheck: it is not made again (say in your report if it still matters)")
+	// the parent's delivery, checked against the policy before anything is made (a refused
+	// target would make a child whose every report is refused)
+	var deliver, failure string
+	var origin json.RawMessage
+	if err := s.mutate(func(f *File) (bool, error) {
+		p := f.Find(parent)
+		if p == nil {
+			return false, fmt.Errorf("no job %s", parent)
+		}
+		deliver, failure = orDefault(p.Str("deliver"), "origin"), p.Str("failure_deliver")
+		if p.Has("origin") {
+			origin = append(json.RawMessage{}, p.raw["origin"]...)
+		}
+		return false, nil
+	}); err != nil {
+		return nil, err
+	}
+	lanes := cronArgs{Deliver: &deliver}
+	if failure != "" {
+		lanes.FailureDeliver = &failure
+	}
+	if err := s.checkLanes(lanes, origin); err != nil {
+		return nil, fmt.Errorf("this job's delivery cannot take a recheck (%v): say in your report what should be checked", err)
 	}
 	var made *Job
-	existing := false
+	existing, took := false, false
 	err = s.mutate(func(f *File) (bool, error) {
 		p := f.Find(parent)
 		if p == nil {
@@ -179,17 +201,29 @@ func (s *Scheduler) recheck(parent, session string, a recheckArgs) (any, error) 
 		if max == 0 {
 			return false, errors.New("this job does not allow rechecks (agent.yaml schedules[].rechecks)")
 		}
+		if orDefault(p.Str("deliver"), "origin") != deliver || p.Str("failure_deliver") != failure {
+			return false, errors.New("this job's delivery changed while the recheck was being set: try again")
+		}
+		// under the jobs' lock, as a removal records its tombstone: a removal and this never cross
+		tomb, err := s.readTombstones()
+		if err != nil {
+			return false, fmt.Errorf("the removed rechecks cannot be read (%v): nothing is set", err)
+		}
+		if _, gone := tomb.Removed[key]; gone {
+			return false, errors.New("a person removed this recheck: it is not made again (say in your report if it still matters)")
+		}
 		for _, j := range f.Jobs {
 			if j.Str("recheck_key") == key {
 				made, existing = j, true
 				return false, nil
 			}
 		}
-		if !s.budget.take(session, max) {
+		if !s.budget.take(run, max) {
 			return false, fmt.Errorf("this run has set the %d recheck(s) its job allows", max)
 		}
+		took = true
 		day := now.In(s.loc()).Format("2006-01-02")
-		today, own := 0, 0
+		today, own := tomb.createdOn(day, s.loc()), 0
 		for _, j := range f.Jobs {
 			if strings.HasPrefix(j.Str("made_by"), "job:") {
 				if c, ok := parseStamp(j.Str("created_at")); ok && c.In(s.loc()).Format("2006-01-02") == day {
@@ -200,13 +234,10 @@ func (s *Scheduler) recheck(parent, session string, a recheckArgs) (any, error) 
 				own++
 			}
 		}
-		today += s.tombstonesOn(day)
 		if today >= MaxRunMadePerDay {
-			s.budget.give(session)
 			return false, fmt.Errorf("%d rechecks were set by scheduled runs today, the most there may be: say in your report what should be checked", MaxRunMadePerDay)
 		}
 		if own >= MaxAgentJobs {
-			s.budget.give(session)
 			return false, fmt.Errorf("you have %d jobs of your own, the most there may be: say in your report what should be checked", MaxAgentJobs)
 		}
 		j := NewJob()
@@ -215,6 +246,9 @@ func (s *Scheduler) recheck(parent, session string, a recheckArgs) (any, error) 
 		j.Set("prompt", a.Prompt)
 		j.Set("skills", orEmptyList(p.Skills()))
 		j.Set("script", nullable(p.Str("script")))
+		if p.Str("script") != "" && len(p.Strings("script_args")) > 0 {
+			j.Set("script_args", p.Strings("script_args")) // the parent's script as it runs it
+		}
 		j.Set("no_agent", false)
 		j.Set("schedule", sch)
 		j.Set("schedule_display", sch.Display)
@@ -240,12 +274,15 @@ func (s *Scheduler) recheck(parent, session string, a recheckArgs) (any, error) 
 		return true, nil
 	})
 	if err != nil {
+		if took {
+			s.budget.give(run) // nothing was made: the run keeps its allowance
+		}
 		return nil, err
 	}
 	if existing {
 		return map[string]any{"job": view(made), "note": "Already set: the same purpose on the same day is one recheck."}, nil
 	}
-	s.logf("job %s: run %s set recheck %s for %s", parent, session, made.ID(), made.Str("next_run_at"))
+	s.logf("job %s: run %s set recheck %s for %s", parent, run, made.ID(), made.Str("next_run_at"))
 	return map[string]any{"job": view(made), "note": "Set. It runs once then, with this job's skills and delivery; say in your report that you set it."}, nil
 }
 
@@ -263,69 +300,77 @@ func (s *Scheduler) loc() *time.Location {
 	return s.o.Location
 }
 
-// tombstones: the rechecks a person removed (their keys and when), so a recurring parent's
-// later run does not make them again. state/needletail/recheck-tombstones.json.
+// tombstones: the rechecks a person removed (their keys, when each was made and removed), so a
+// recurring parent's later run does not make them again, and a removed one still counts toward
+// the day it was made. state/needletail/recheck-tombstones.json.
 type tombstones struct {
-	V       int               `json:"v"`
-	Removed map[string]string `json:"removed"` // key → removed at (RFC 3339)
+	V       int                  `json:"v"`
+	Removed map[string]tombEntry `json:"removed"`
 }
 
-func (s *Scheduler) tombstonePath() string { return filepath.Join(s.state, "recheck-tombstones.json") }
-
-func (s *Scheduler) readTombstones() tombstones {
-	t := tombstones{V: 1, Removed: map[string]string{}}
-	b, err := os.ReadFile(s.tombstonePath())
-	if err == nil {
-		_ = json.Unmarshal(b, &t)
-	}
-	if t.Removed == nil {
-		t.Removed = map[string]string{}
-	}
-	return t
+type tombEntry struct {
+	Created string `json:"created"`
+	Removed string `json:"removed"`
 }
 
-func (s *Scheduler) tombstoned(key string) bool {
-	s.tombMu.Lock()
-	defer s.tombMu.Unlock()
-	_, ok := s.readTombstones().Removed[key]
-	return ok
-}
-
-// tombstonesOn counts the run-made rechecks removed on day (they spent that day's budget).
-func (s *Scheduler) tombstonesOn(day string) int {
-	s.tombMu.Lock()
-	defer s.tombMu.Unlock()
+// createdOn counts the removed rechecks made on day (loc's clock).
+func (t tombstones) createdOn(day string, loc *time.Location) int {
 	n := 0
-	for _, at := range s.readTombstones().Removed {
-		if t, ok := parseStamp(at); ok && t.In(s.loc()).Format("2006-01-02") == day {
+	for _, e := range t.Removed {
+		if c, ok := parseStamp(e.Created); ok && c.In(loc).Format("2006-01-02") == day {
 			n++
 		}
 	}
 	return n
 }
 
-// tombstone records a removed recheck (a person's removal is final), pruning old ones.
-func (s *Scheduler) tombstone(key string, now time.Time) {
+func (s *Scheduler) tombstonePath() string { return filepath.Join(s.state, "recheck-tombstones.json") }
+
+// readTombstones reads the file (none yet: empty); an unreadable one is an error, so nothing is
+// made from a removal that cannot be checked.
+func (s *Scheduler) readTombstones() (tombstones, error) {
+	s.tombMu.Lock()
+	defer s.tombMu.Unlock()
+	t := tombstones{V: 1, Removed: map[string]tombEntry{}}
+	b, err := os.ReadFile(s.tombstonePath())
+	if errors.Is(err, os.ErrNotExist) {
+		return t, nil
+	}
+	if err != nil {
+		return t, err
+	}
+	if err := json.Unmarshal(b, &t); err != nil {
+		return t, err
+	}
+	if t.Removed == nil {
+		t.Removed = map[string]tombEntry{}
+	}
+	return t, nil
+}
+
+// tombstone records a removed recheck (a person's removal is final), pruning old ones; the
+// removal waits for it (an unrecorded removal would let the recheck come back).
+func (s *Scheduler) tombstone(key, created string, now time.Time) error {
 	if key == "" {
-		return
+		return nil
+	}
+	t, err := s.readTombstones()
+	if err != nil {
+		return err
 	}
 	s.tombMu.Lock()
 	defer s.tombMu.Unlock()
-	t := s.readTombstones()
-	for k, at := range t.Removed {
-		if ts, ok := parseStamp(at); !ok || now.Sub(ts) > TombstoneKeep {
+	for k, e := range t.Removed {
+		if ts, ok := parseStamp(e.Removed); !ok || now.Sub(ts) > TombstoneKeep {
 			delete(t.Removed, k)
 		}
 	}
-	t.Removed[key] = s.at(now)
+	t.Removed[key] = tombEntry{Created: created, Removed: s.at(now)}
 	b, _ := json.MarshalIndent(t, "", " ")
 	if err := os.MkdirAll(s.state, 0o750); err != nil {
-		s.logf("recheck tombstone: %v", err)
-		return
+		return err
 	}
-	if err := fsx.WriteAtomic(s.tombstonePath(), b, 0o640); err != nil {
-		s.logf("recheck tombstone: %v", err)
-	}
+	return fsx.WriteAtomic(s.tombstonePath(), b, 0o640)
 }
 
 // recheckHint opens a run's prompt when its job allows rechecks.

@@ -1044,7 +1044,7 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 			}
 		}
 		okBools := true
-		s := Schedule{ID: str(j["id"]), Name: str(j["name"]), Every: str(j["every"]), Cron: str(j["cron"]), At: str(j["at"]), Prompt: str(j["prompt"]),
+		s := Schedule{ID: str(j["id"]), Name: str(j["name"]), Every: str(j["every"]), Cron: str(j["cron"]), At: atStr(j["at"]), Prompt: str(j["prompt"]),
 			Skills: anyStrs(j["skills"]), Script: str(j["script"]), Args: anyStrs(j["args"]), Monitor: str(j["monitor"]), Model: str(j["model"]),
 			Provider: str(j["provider"]), Tools: anyStrs(j["tools"]), Deliver: str(j["deliver"]), OnFailure: str(j["on_failure"]),
 			Note: str(j["note"]), Agent: true, Enabled: true}
@@ -1080,7 +1080,7 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 			req(s.Prompt != "" || s.Script != "", "%s: a schedule needs a prompt or a script", at),
 			req(s.Agent || s.Script != "", "%s: agent: false runs only a script; set script", at),
 			req(len(s.Args) == 0 || s.Script != "" || s.Monitor != "", "%s: args are for the schedule's script or monitor; set one", at),
-			req(len(s.Args) <= 16, "%s: at most 16 args", at),
+			req(validArgs(s.Args), "%s: args are at most 16, each one line of at most 256 bytes", at),
 		}
 		for _, e := range checks {
 			if e != nil {
@@ -1112,6 +1112,29 @@ func oneOf(v ...string) bool {
 		}
 	}
 	return n == 1
+}
+
+// atStr is a schedule's at as written: YAML reads an unquoted timestamp as a time, written back
+// in RFC 3339.
+func atStr(v any) string {
+	if t, ok := v.(time.Time); ok {
+		return t.Format(time.RFC3339)
+	}
+	return str(v)
+}
+
+// validArgs: at most 16 arguments, each one line (no NUL, CR or LF) of at most 256 bytes, as the
+// runtime takes them (needletail's sched.checkArgs).
+func validArgs(args []string) bool {
+	if len(args) > 16 {
+		return false
+	}
+	for _, a := range args {
+		if len(a) > 256 || strings.ContainsAny(a, "\x00\r\n") {
+			return false
+		}
+	}
+	return true
 }
 
 // validAt is an RFC 3339 time (with its offset), as a one-time schedule's at is written.

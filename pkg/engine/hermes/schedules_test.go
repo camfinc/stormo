@@ -3,6 +3,7 @@ package hermes
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/camfinc/stormo/pkg/instance"
@@ -82,26 +83,16 @@ func TestSchedulesRoundTrip(t *testing.T) {
 	}
 }
 
-// A one-time schedule (at) renders as the engine's "once" job with one run, and reads back.
-func TestOnceScheduleRoundTrip(t *testing.T) {
-	at := "2027-03-13T09:00:00+01:00"
-	rendered, err := renderJobs([]manifest.Schedule{{ID: "recheck", Name: "Recheck", At: at, Prompt: "Check", Agent: true, Enabled: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m struct{ Jobs []map[string]any }
-	if err := json.Unmarshal(rendered, &m); err != nil {
-		t.Fatal(err)
-	}
-	sch := m.Jobs[0]["schedule"].(map[string]any)
-	if sch["kind"] != "once" || sch["run_at"] != at || m.Jobs[0]["repeat"].(map[string]any)["times"] != float64(1) {
-		t.Fatalf("rendered: %v", m.Jobs[0])
-	}
-	read, err := New(&instance.Instance{}).ReadSchedules(rendered)
-	if err != nil || len(read) != 1 || read[0].At != at || read[0].Times != 0 || read[0].Done {
-		t.Fatalf("read: %+v %v", read, err)
-	}
-	if again, _ := renderJobs(read); string(again) != string(rendered) {
-		t.Errorf("render(read(render)) differs:\n%s\n%s", again, rendered)
+// What the Hermes runtime would drop silently (a one-time job, script args, rechecks) is refused
+// at render, never rendered without it.
+func TestHermesRefusesNeedletailOnlySchedules(t *testing.T) {
+	for _, s := range []manifest.Schedule{
+		{ID: "a", At: "2027-03-13T09:00:00+01:00", Prompt: "x", Agent: true},
+		{ID: "b", Every: "1h", Script: "c.py", Args: []string{"travel"}, Agent: true},
+		{ID: "c", Every: "1h", Prompt: "x", Agent: true, Rechecks: 1},
+	} {
+		if _, err := renderJobs([]manifest.Schedule{s}); err == nil || !strings.Contains(err.Error(), "not supported by the Hermes engine") {
+			t.Errorf("%s: %v", s.ID, err)
+		}
 	}
 }

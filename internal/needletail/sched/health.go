@@ -6,9 +6,26 @@ import (
 	"strings"
 )
 
-// healthNotedKey is the job key that remembers which unhealthy state a conversation was told
-// about, so the note comes once per change of health, not on every turn.
-const healthNotedKey = "health_noted"
+// healthNotedKey and healthNotedOwnerKey are the job keys that remember which unhealthy state
+// was told, to the conversation the job was made in and to the owner (their private conversation)
+// respectively, so each hears it once per change of health, not on every turn, and one telling
+// never silences the other.
+const (
+	healthNotedKey      = "health_noted"
+	healthNotedOwnerKey = "health_noted_owner"
+)
+
+// clearHealthNoted forgets what was told about j (it is healthy again).
+func clearHealthNoted(j *Job) bool {
+	changed := false
+	for _, k := range []string{healthNotedKey, healthNotedOwnerKey} {
+		if j.Str(k) != "" {
+			j.Set(k, nil)
+			changed = true
+		}
+	}
+	return changed
+}
 
 // healthState is a job's unhealthy state as a stable key ("" when healthy) and how it reads:
 // failing FailureNudgeAt runs or more in a row, auto-paused by the scheduler, or a report held
@@ -28,10 +45,12 @@ func healthState(j *Job) (key, words string) {
 
 // HealthNotes are the lines a conversation's turn gets about scheduled jobs whose health changed
 // since it was last told: the jobs made from that conversation (origin, as cronjob_manage stamps
-// it), or every job when all (the owner's own conversation). Each state is told once; a job that
-// is healthy again forgets it, so a later failure is told again. Runtime facts only.
-func (s *Scheduler) HealthNotes(origin json.RawMessage, all bool) []string {
-	if s == nil || (len(origin) == 0 && !all) {
+// it), and every job when owner (the owner's own private conversation: the caller decides, and
+// never passes a shared channel, where a job's name and error could reach others). Each state is
+// told once per audience; a job that is healthy again forgets it, so a later failure is told
+// again. Runtime facts only.
+func (s *Scheduler) HealthNotes(origin json.RawMessage, owner bool) []string {
+	if s == nil || (len(origin) == 0 && !owner) {
 		return nil
 	}
 	want := originKey(origin)
@@ -41,17 +60,20 @@ func (s *Scheduler) HealthNotes(origin json.RawMessage, all bool) []string {
 		for _, j := range f.Jobs {
 			key, words := healthState(j)
 			if key == "" {
-				if j.Str(healthNotedKey) != "" {
-					j.Set(healthNotedKey, nil)
+				if clearHealthNoted(j) {
 					changed = true
 				}
 				continue
 			}
-			if j.Str(healthNotedKey) == key {
-				continue
-			}
 			mine := want != "" && j.Has("origin") && originKey(j.raw["origin"]) == want
-			if !all && !mine {
+			marker := ""
+			switch {
+			case mine && j.Str(healthNotedKey) != key:
+				marker = healthNotedKey
+			case owner && j.Str(healthNotedOwnerKey) != key:
+				marker = healthNotedOwnerKey
+			}
+			if marker == "" {
 				continue
 			}
 			who := "your job"
@@ -59,7 +81,10 @@ func (s *Scheduler) HealthNotes(origin json.RawMessage, all bool) []string {
 				who = "the repo's job" // its prompt and script are agent.yaml's: a person changes them
 			}
 			lines = append(lines, fmt.Sprintf("- %s '%s' (%s) %s", who, j.Name(), j.ID(), words))
-			j.Set(healthNotedKey, key)
+			j.Set(marker, key)
+			if owner && mine {
+				j.Set(healthNotedOwnerKey, key) // told here, in the owner's own conversation: once
+			}
 			changed = true
 		}
 		return changed, nil

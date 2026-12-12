@@ -49,8 +49,13 @@ proposal for review. (Needletail never lets the agent change what a repo job run
   skips does not run that day.
 - **once** (`at: 2027-03-13T09:00:00+01:00` → `{kind: once, run_at: …}`, Hermes' one-time kind;
   `cronjob_manage` takes `once at <time>` on the agent's clock, 5 minutes to 400 days ahead): the job
-  runs once at that time and completes (its repeat is 1). The run's start clears `next_run_at`; a run
-  the runtime cut short is due again at boot. Missed while the agent was down, it runs at the next
+  runs once at that time and completes (its repeat is 1), **at most once**: the run's start clears
+  `next_run_at`, and a run the runtime cut short is completed as interrupted at boot, never run again
+  (it may have acted or reported; a person makes a new one). A merge that gives it the repo's
+  `enabled` and `state` back keeps its used run, so it stays done, and `resume` refuses it; a repo
+  that moves `at` moves a stored next run. Its gate result holds until it runs (a busy lane never
+  reruns its script). The Hermes adapter refuses `at`, `args` and `rechecks` (its runtime would drop
+  them) instead of rendering without them. Missed while the agent was down, it runs at the next
   boot and its prompt says it is late (over 15 minutes); missed by more than 7 days and never run
   (its run state lost), it completes as `expired` without running. A finished one-time job the agent
   made holds no slot of its 20 jobs, is pruned 30 days after it ran (never with a report held), and

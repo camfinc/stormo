@@ -251,15 +251,17 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 			return nil, err
 		}
 	}
-	if a.Notes != nil {
+	if a.Notes != nil || a.Waiting != nil {
 		if root, ok := a.Store.Root(tip); ok {
-			if rows, done := a.Notes(root); len(rows) > 0 {
-				stored, err := a.Store.Append(tip, rows...)
-				if err != nil {
-					return nil, err
+			if a.Notes != nil {
+				if rows, done := a.Notes(root); len(rows) > 0 {
+					stored, err := a.Store.Append(tip, rows...)
+					if err != nil {
+						return nil, err
+					}
+					history = append(history, stored...)
+					done()
 				}
-				history = append(history, stored...)
-				done()
 			}
 			if a.Waiting != nil {
 				if rows := a.Waiting(ctx, root); len(rows) > 0 {

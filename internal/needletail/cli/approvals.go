@@ -213,7 +213,10 @@ func (rt *runtime) turnNotes(ctx context.Context, root string) []wire.Message {
 		rows = svc.Waiting(root, approver)
 	}
 	if rt.sched != nil && rt.jobOrigin != nil {
-		if note := sched.HealthNote(rt.sched.HealthNotes(rt.jobOrigin(root), approver)); note != "" {
+		// every job's health only to the owner in private (the app, the API, an approver's DM):
+		// a job's name and last error never reach a shared channel through an approver there
+		private := owner || approver && privateConversation(root)
+		if note := sched.HealthNote(rt.sched.HealthNotes(rt.jobOrigin(root), private)); note != "" {
 			rows = append(rows, wire.Message{Role: "user", Kind: wire.KindApproval, Content: note})
 		}
 	}
@@ -700,4 +703,15 @@ func clipText(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// privateConversation is a one-to-one conversation: a Slack DM or a Telegram private chat.
+func privateConversation(root string) bool {
+	if channel, _, ok := slack.Origin(root); ok {
+		return strings.HasPrefix(channel, "D")
+	}
+	if chat, _, ok := telegram.Origin(root); ok {
+		return chat > 0
+	}
+	return false
 }

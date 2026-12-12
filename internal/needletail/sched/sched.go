@@ -463,13 +463,23 @@ func sameDefinition(a, b *Job) bool {
 func (s *Scheduler) Boot() error {
 	now := s.o.Now()
 	return s.mutate(func(f *File) (bool, error) {
-		changed := false
+		changed := pruneOnce(f, now)
 		for _, j := range f.Jobs {
 			if j.Bool("running") {
 				j.Set("running", false)
 				j.Set("last_status", wire.StatusError)
 				j.Set("last_error", "interrupted: the runtime stopped before the run finished")
 				j.Set("failure_streak", j.Int("failure_streak")+1)
+				if j.Schedule().Kind == "once" {
+					// a one-time job runs at most once: its run may have acted or reported before
+					// the stop, so it is not run again (the health note tells; a person reruns it)
+					_, done := j.Repeat()
+					j.SetCompleted(done + 1)
+					j.Set("enabled", false)
+					j.Set("state", "completed")
+					j.Set("next_run_at", nil)
+					j.Set("last_error", "interrupted: the runtime stopped during its one run; not run again (it may have acted)")
+				}
 				changed = true
 			}
 			if s.settleNext(j, now) {
@@ -536,6 +546,17 @@ func (s *Scheduler) reanchor(j *Job, next, now time.Time) bool {
 		if err != nil || c.Matches(next.In(s.o.Location)) || c.Matches(next) {
 			return false
 		}
+	case "once":
+		// the repo moved its time under a stored one: the new time (due now if it passed)
+		t, err := time.Parse(time.RFC3339, sch.RunAt)
+		if err != nil || t.Equal(next) {
+			return false
+		}
+		if t.Before(now) {
+			t = now
+		}
+		j.Set("next_run_at", s.at(t))
+		return true
 	case "interval":
 		if !next.After(now.Add(time.Duration(sch.Minutes) * time.Minute)) {
 			return false
@@ -891,6 +912,10 @@ func dueAt(j *Job, now time.Time) time.Time {
 // nextAfter is the job's schedule's next time after now (now when it has none): how long a
 // waiting job's gate result stays fresh.
 func (s *Scheduler) nextAfter(j *Job, now time.Time) time.Time {
+	if j.Schedule().Kind == "once" {
+		// its one occurrence: the gate's result holds until it runs (or its definition changes)
+		return now.Add(MaxOnceAhead)
+	}
 	n, err := s.nextRun(j, now)
 	if err != nil {
 		return now
@@ -1106,7 +1131,7 @@ func (s *Scheduler) turn(ctx context.Context, j *Job, slot *Slot, session, promp
 
 func (s *Scheduler) runTurn(ctx context.Context, j *Job, slot *Slot, session, prompt string, gate *gateResult) outcome {
 	id := j.ID()
-	defer s.budget.end(session) // the run's recheck count ends with it
+	defer s.budget.end(runTokenOf(ctx)) // the run's recheck count ends with it
 	s.unwait(id)
 	s.warnOnce("busy:"+id, "")
 	s.warnOnce("yield:"+id, "")
@@ -1465,6 +1490,9 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 			}
 		}
 		live.Set("running", false)
+		if k, _ := healthState(live); k == "" {
+			clearHealthNoted(live) // healthy again: a later failure is told again
+		}
 		return true, nil
 	})
 	if err != nil {

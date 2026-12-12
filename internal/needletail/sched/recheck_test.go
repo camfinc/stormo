@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -71,7 +72,8 @@ func TestRecheckOfferedOnlyToOptedInRepoJobs(t *testing.T) {
 func TestRecheckMakesOneBoundedChild(t *testing.T) {
 	r, call := recheckRig(t)
 	args := map[string]any{"at": "2026-11-20 09:00", "purpose": "Bogota  sale opening", "prompt": "Check whether the sale opened; [SILENT] if not."}
-	v, failed := call(runCtx("review"), "cron-review-1", args)
+	run1 := runCtx("review") // one run: its allowance holds whatever its session becomes
+	v, failed := call(run1, "cron-review-1", args)
 	if failed {
 		t.Fatalf("made: %v", v)
 	}
@@ -86,8 +88,8 @@ func TestRecheckMakesOneBoundedChild(t *testing.T) {
 	if failed || again["job"].(map[string]any)["job_id"] != id || !strings.Contains(again["note"].(string), "Already set") {
 		t.Fatalf("again: %v", again)
 	}
-	// the run's own cap (rechecks: 1)
-	if v, failed := call(runCtx("review"), "cron-review-1", map[string]any{"at": "2026-11-21 09:00", "purpose": "other", "prompt": "x"}); !failed {
+	// the run's own cap (rechecks: 1), even from a compacted session
+	if v, failed := call(run1, "cron-review-1-compacted", map[string]any{"at": "2026-11-21 09:00", "purpose": "other", "prompt": "x"}); !failed {
 		t.Fatalf("over the run's cap: %v", v)
 	}
 	// a job that does not allow it, and a conversation
@@ -135,5 +137,44 @@ func TestRecheckHintInRunPrompt(t *testing.T) {
 	calls := r.turns.taken()
 	if len(calls) != 1 || !strings.Contains(calls[0].input, RecheckTool) {
 		t.Fatalf("run input lacks the hint: %+v", calls)
+	}
+}
+
+// A recheck runs the parent's script with its args; a parent whose delivery the policy refuses
+// makes none; an unreadable tombstone file refuses (a removal could not be checked).
+func TestRecheckArgsTargetsAndTombstoneFailure(t *testing.T) {
+	r, call := recheckRig(t)
+	_ = r.s.mutate(func(f *File) (bool, error) {
+		p := f.Find("review")
+		p.Set("script", "collect.sh")
+		p.Set("script_args", []string{"travel"})
+		return true, nil
+	})
+	v, failed := call(runCtx("review"), "s1", map[string]any{"at": "2026-11-20 09:00", "purpose": "p1", "prompt": "x"})
+	if failed {
+		t.Fatalf("made: %v", v)
+	}
+	child := r.job(v["job"].(map[string]any)["job_id"].(string))
+	if child.Str("script") != "collect.sh" || !slices.Equal(child.Strings("script_args"), []string{"travel"}) {
+		t.Fatalf("child script: %s", child.raw)
+	}
+	r.s.SetTargetCheck(func(t Target) error { return fmt.Errorf("not allowed") })
+	if v, failed := call(runCtx("review"), "s2", map[string]any{"at": "2026-11-21 09:00", "purpose": "p2", "prompt": "x"}); !failed || !strings.Contains(fmt.Sprint(v["error"]), "delivery") {
+		t.Fatalf("refused target: %v", v)
+	}
+	r.s.SetTargetCheck(nil)
+	if err := os.MkdirAll(r.s.state, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.s.tombstonePath(), []byte("{not json"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if v, failed := call(runCtx("review"), "s3", map[string]any{"at": "2026-11-22 09:00", "purpose": "p3", "prompt": "x"}); !failed || !strings.Contains(fmt.Sprint(v["error"]), "cannot be read") {
+		t.Fatalf("unreadable tombstones: %v", v)
+	}
+	// and a removal that cannot be recorded keeps the recheck
+	cron := onceTool(t, r)
+	if out := cron(map[string]any{"action": "remove", "job_id": child.ID()}); out["failed"] != true {
+		t.Fatalf("removal without a tombstone: %v", out)
 	}
 }

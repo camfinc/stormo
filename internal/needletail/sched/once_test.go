@@ -167,3 +167,33 @@ func TestOnceMadeRecurring(t *testing.T) {
 		t.Fatalf("repeat times %d after becoming recurring", times)
 	}
 }
+
+// A completed one-time job stays done when a merge gives it the repo's enabled and state back
+// (its run is kept), and resume refuses it; one the runtime stopped during its run is not run
+// again; a repo that moves its time moves a stored next run.
+func TestOnceLifecycleAcrossRestarts(t *testing.T) {
+	t0, _ := time.Parse(time.RFC3339, t0String)
+	at := t0.Add(-2 * time.Hour).Format(time.RFC3339)
+	r := bareRig(t, t0,
+		`{"id":"merged","name":"m","prompt":"x","schedule":{"kind":"once","run_at":"`+at+`"},"enabled":true,"state":"scheduled","deliver":"local","repeat":{"times":1,"completed":1}}`,
+		`{"id":"cut","name":"c","prompt":"x","schedule":{"kind":"once","run_at":"`+at+`"},"enabled":true,"state":"scheduled","running":true,"deliver":"local","repeat":{"times":1,"completed":0}}`,
+		`{"id":"moved","name":"v","prompt":"x","schedule":{"kind":"once","run_at":"`+t0.Add(48*time.Hour).Format(time.RFC3339)+`"},"enabled":true,"state":"scheduled","next_run_at":"`+t0.Add(24*time.Hour).Format(time.RFC3339)+`","deliver":"local","repeat":{"times":1,"completed":0}}`)
+	if err := r.s.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	r.turns.reply("merged", "again?")
+	r.turns.reply("cut", "again?")
+	r.tick()
+	if runs := r.turns.taken(); len(runs) != 0 {
+		t.Fatalf("a finished one-time job ran again: %+v", runs)
+	}
+	if j := r.job("cut"); j.Str("state") != "completed" || !strings.Contains(j.Str("last_error"), "not run again") {
+		t.Fatalf("cut: %s", j.raw)
+	}
+	if got := r.job("moved").Str("next_run_at"); got != t0.Add(48*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("moved: next %s", got)
+	}
+	if v := onceTool(t, r)(map[string]any{"action": "resume", "job_id": "merged"}); v["failed"] != true {
+		t.Fatalf("resumed a finished one-time job: %v", v)
+	}
+}

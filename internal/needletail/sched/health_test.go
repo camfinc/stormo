@@ -26,8 +26,13 @@ func TestHealthNotes(t *testing.T) {
 	if other := r.s.HealthNotes(json.RawMessage(`{"platform":"slack","chat_id":"D0000000002","thread_id":null}`), false); len(other) != 0 {
 		t.Fatalf("another conversation told: %v", other)
 	}
-	if owner := r.s.HealthNotes(nil, true); len(owner) != 1 || !strings.Contains(owner[0], "the repo's job 'Repo job'") {
+	// the owner, in private, hears every job once, even one its own conversation was told about
+	owner := r.s.HealthNotes(nil, true)
+	if len(owner) != 2 || !strings.Contains(strings.Join(owner, "\n"), "the repo's job 'Repo job'") {
 		t.Fatalf("owner: %v", owner)
+	}
+	if again := r.s.HealthNotes(nil, true); len(again) != 0 {
+		t.Fatalf("owner told twice: %v", again)
 	}
 	// healthy again: forgotten; failing again: told again
 	_ = r.s.mutate(func(f *File) (bool, error) { f.Find("mine").Set("failure_streak", 0); return true, nil })

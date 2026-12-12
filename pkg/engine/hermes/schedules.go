@@ -217,18 +217,23 @@ func renderJobs(schedules []manifest.Schedule) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString("{\n  \"jobs\": [")
 	for i, s := range schedules {
+		// what this engine's runtime would drop silently is refused: a one-time job, script
+		// arguments, run-made rechecks (needletail's; docs/schedules.md)
+		switch {
+		case s.At != "":
+			return nil, fmt.Errorf("schedule %s: at (a one-time job) is not supported by the Hermes engine", s.ID)
+		case len(s.Args) > 0:
+			return nil, fmt.Errorf("schedule %s: args are not supported by the Hermes engine", s.ID)
+		case s.Rechecks > 0:
+			return nil, fmt.Errorf("schedule %s: rechecks are not supported by the Hermes engine", s.ID)
+		}
 		var schedule any
 		display := s.Cron
 		times := any(nil)
 		if s.Times > 0 {
 			times = s.Times
 		}
-		if s.At != "" {
-			// one time (Hermes' "once"): it runs once and completes, so its repeat is 1
-			display = "once at " + s.At
-			schedule = ordered{{"kind", "once"}, {"run_at", s.At}, {"display", display}}
-			times = 1
-		} else if m := s.Minutes(); m > 0 {
+		if m := s.Minutes(); m > 0 {
 			display = fmt.Sprintf("every %dm", m)
 			schedule = ordered{{"kind", "interval"}, {"minutes", m}, {"display", display}}
 		} else {

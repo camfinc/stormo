@@ -393,8 +393,10 @@ func Collect(inst *instance.Instance, ids []string, since string) (*Report, erro
 						cron = []CronIssue{{"(" + L.Schedules + ")", "unreadable"}}
 					} else {
 						cron = AnalyzeSchedules(jobs, now)
-						in := SummarizeInitiative(jobs, now)
-						initiative = &in
+						if m.Engine.Kind == "needletail" { // the engine that records who made a job
+							in := SummarizeInitiative(jobs, now)
+							initiative = &in
+						}
 					}
 				}
 			}
