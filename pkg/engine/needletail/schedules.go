@@ -57,6 +57,16 @@ func (n *Needletail) Schedules(body []byte) ([]engine.ScheduleStatus, error) {
 		if t, err := time.Parse(time.RFC3339Nano, str("next_run_at")); err == nil {
 			s.NextRunAt = t
 		}
+		s.State, s.PausedReason, s.MadeBy = str("state"), str("paused_reason"), str("made_by")
+		if t, err := time.Parse(time.RFC3339Nano, str("created_at")); err == nil {
+			s.AgentMade, s.CreatedAt = true, t
+		}
+		if sch, ok := j["schedule"].(map[string]any); ok {
+			s.OneTime = sch["kind"] == "once"
+		}
+		if n, ok := j["held_streak"].(float64); ok {
+			s.HeldStreak = int(n)
+		}
 		out = append(out, s)
 	}
 	return out, nil

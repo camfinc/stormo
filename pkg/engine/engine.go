@@ -156,6 +156,17 @@ type ScheduleStatus struct {
 	FailureStreak int
 	// NextRunAt is zero when unknown.
 	NextRunAt time.Time
+	// What the review counts of initiative (zero where an engine does not say): the job's state
+	// (scheduled, paused, completed…) and why it was paused, whether the agent made it at runtime
+	// (AgentMade; CreatedAt when), who (MadeBy: "job:<id>" for a scheduled run's recheck), whether
+	// it runs once (OneTime) and its reports held for a person in a row (HeldStreak).
+	State        string
+	PausedReason string
+	AgentMade    bool
+	CreatedAt    time.Time
+	MadeBy       string
+	OneTime      bool
+	HeldStreak   int
 }
 
 // LogNoise is engine log output already understood, which a review counts but does not flag.

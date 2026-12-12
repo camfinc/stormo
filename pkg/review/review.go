@@ -7,12 +7,14 @@ package review
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +46,9 @@ func AnalyzeSchedules(jobs []engine.ScheduleStatus, now time.Time) []CronIssue {
 	out := []CronIssue{}
 	for _, j := range jobs {
 		if !j.Enabled {
+			if strings.HasPrefix(j.PausedReason, "Auto-paused") {
+				out = append(out, CronIssue{j.Name, "auto-paused: " + clip(j.PausedReason, 160)})
+			}
 			continue
 		}
 		if j.Failed {
@@ -269,6 +274,51 @@ type AgentReport struct {
 	Naps       NapFreshness    `json:"naps"`
 	Logs       LogSummary      `json:"logs"`
 	Learnings  Learnings       `json:"learnings"`
+	// Initiative is what the agent scheduled of its own (nil when its schedules were not read).
+	Initiative *Initiative `json:"initiative,omitempty"`
+}
+
+// Initiative counts the jobs an agent made at runtime (docs/schedules.md §7): how many it keeps
+// and of which kind, those made in the last 7 days, the rechecks its scheduled runs set, how they
+// ended, and those a person needs to look at (auto-paused, reports held).
+type Initiative struct {
+	Jobs       int            `json:"jobs"`
+	OneTime    int            `json:"oneTime"`
+	RunMade    int            `json:"runMade"`
+	Last7Days  int            `json:"last7Days"`
+	Outcomes   map[string]int `json:"outcomes"`
+	AutoPaused int            `json:"autoPaused"`
+	Held       int            `json:"held"`
+}
+
+// SummarizeInitiative is the Initiative of an agent's jobs at now.
+func SummarizeInitiative(jobs []engine.ScheduleStatus, now time.Time) Initiative {
+	in := Initiative{Outcomes: map[string]int{}}
+	for _, j := range jobs {
+		if !j.AgentMade {
+			continue
+		}
+		in.Jobs++
+		if j.OneTime {
+			in.OneTime++
+		}
+		if strings.HasPrefix(j.MadeBy, "job:") {
+			in.RunMade++
+		}
+		if now.Sub(j.CreatedAt) <= 7*24*time.Hour {
+			in.Last7Days++
+		}
+		if j.LastStatus != "" {
+			in.Outcomes[j.LastStatus]++
+		}
+		if strings.HasPrefix(j.PausedReason, "Auto-paused") {
+			in.AutoPaused++
+		}
+		if j.HeldStreak > 0 {
+			in.Held++
+		}
+	}
+	return in
 }
 
 type CoreReport struct {
@@ -335,6 +385,7 @@ func Collect(inst *instance.Instance, ids []string, since string) (*Report, erro
 			}
 		}
 		cron := []CronIssue{}
+		var initiative *Initiative
 		if agent != nil && agent.State == "running" {
 			if L := eng.Layout(); L.Schedules != "" {
 				if ok, out := sh(false, "docker", "exec", agentID, "cat", L.Home+"/"+L.Schedules); ok {
@@ -342,6 +393,8 @@ func Collect(inst *instance.Instance, ids []string, since string) (*Report, erro
 						cron = []CronIssue{{"(" + L.Schedules + ")", "unreadable"}}
 					} else {
 						cron = AnalyzeSchedules(jobs, now)
+						in := SummarizeInitiative(jobs, now)
+						initiative = &in
 					}
 				}
 			}
@@ -365,7 +418,7 @@ func Collect(inst *instance.Instance, ids []string, since string) (*Report, erro
 		fresh := Freshness(naps, interval, now)
 		fresh.Count = len(naps)
 		a := AgentReport{ID: id, Unit: m.Unit, Model: m.Engine.Model, Container: agent, NapSidecar: nap, Platforms: json.RawMessage("null"),
-			Cron: cron, Naps: fresh, Logs: SummarizeLogs(logs, eng.LogNoise()...), Learnings: Learnings{proposed, len(props)}}
+			Cron: cron, Naps: fresh, Logs: SummarizeLogs(logs, eng.LogNoise()...), Learnings: Learnings{proposed, len(props)}, Initiative: initiative}
 		if m.Engine.Local != nil {
 			a.LocalModel = m.Engine.Local.Model
 		}
@@ -453,7 +506,22 @@ func Render(r *Report) string {
 			}
 			cron = strings.Join(parts, "; ")
 		}
-		lines = append(lines, "- cron: "+cron, fmt.Sprintf("- logs: %d errors, %d warnings", a.Logs.Errors, a.Logs.Warnings))
+		lines = append(lines, "- cron: "+cron)
+		if in := a.Initiative; in != nil {
+			outs := []string{}
+			for _, k := range slices.Sorted(maps.Keys(in.Outcomes)) {
+				outs = append(outs, fmt.Sprintf("%s %d", k, in.Outcomes[k]))
+			}
+			line := fmt.Sprintf("- initiative: %d jobs of its own (%d one-time, %d set by its runs), %d made in 7 days", in.Jobs, in.OneTime, in.RunMade, in.Last7Days)
+			if len(outs) > 0 {
+				line += "; last runs: " + strings.Join(outs, ", ")
+			}
+			if in.AutoPaused > 0 || in.Held > 0 {
+				line += fmt.Sprintf("; needs a look: %d auto-paused, %d holding reports", in.AutoPaused, in.Held)
+			}
+			lines = append(lines, line)
+		}
+		lines = append(lines, fmt.Sprintf("- logs: %d errors, %d warnings", a.Logs.Errors, a.Logs.Warnings))
 		for _, t := range a.Logs.Top {
 			known := ""
 			if t.Known != "" {

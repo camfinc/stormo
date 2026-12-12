@@ -181,7 +181,10 @@ Hermes (v2026.9.24) records silent and unchanged runs as `ok` (its statuses are 
 `delivery_failed`, plus `blocked_config` and `delivery_queued`); `silent` and `no_change` are
 needletail's finer names for them, which the adapters read as successes. `stormo review` (Engine.Schedules)
 flags a job whose last status is none of `ok`, `silent`, `no_change`, a failure streak, a delivery
-error, and a job overdue by more than 15 minutes.
+error, a job overdue by more than 15 minutes and one the scheduler auto-paused (paused jobs are
+otherwise skipped). Its `initiative` line (2026-12-12, `review.SummarizeInitiative`) counts the jobs
+the agent made at runtime: one-time ones, rechecks its runs set (`made_by: job:…`), those made in the
+last 7 days, their last outcomes, and those that need a person (auto-paused, holding reports).
 
 - **Silence**: `[SILENT]` (or `SILENT`, `NO_REPLY`, `NO REPLY`), any case, as the whole reply or as
   its own first or last line. The token inside a sentence is content, delivered.

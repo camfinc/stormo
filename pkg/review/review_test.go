@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/camfinc/stormo/pkg/engine"
 	"github.com/camfinc/stormo/pkg/engine/hermes"
 	"github.com/camfinc/stormo/pkg/instance"
 )
@@ -74,5 +75,30 @@ func TestFreshness(t *testing.T) {
 	}
 	if f := Freshness(nil, 900, now); f.Latest != nil || !f.Stale {
 		t.Errorf("%+v", f)
+	}
+}
+
+// The initiative summary counts only the jobs the agent made: kinds, run-made rechecks, recent
+// ones, last outcomes and the ones that need a person; auto-paused jobs are issues too.
+func TestInitiative(t *testing.T) {
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	jobs := []engine.ScheduleStatus{
+		{Name: "repo", Enabled: true, LastStatus: "ok"},
+		{Name: "trip", Enabled: true, AgentMade: true, CreatedAt: now.Add(-48 * time.Hour), OneTime: true},
+		{Name: "recheck", Enabled: false, AgentMade: true, CreatedAt: now.Add(-24 * time.Hour), OneTime: true, MadeBy: "job:review", State: "completed", LastStatus: "silent"},
+		{Name: "daily", Enabled: false, AgentMade: true, CreatedAt: now.Add(-40 * 24 * time.Hour), LastStatus: "ok", HeldStreak: 3,
+			PausedReason: "Auto-paused by the scheduler: its last 3 reports waited for a person's approval."},
+	}
+	in := SummarizeInitiative(jobs, now)
+	if in.Jobs != 3 || in.OneTime != 2 || in.RunMade != 1 || in.Last7Days != 2 || in.AutoPaused != 1 || in.Held != 1 || in.Outcomes["silent"] != 1 || in.Outcomes["ok"] != 1 {
+		t.Fatalf("initiative = %+v", in)
+	}
+	issues := AnalyzeSchedules(jobs, now)
+	if len(issues) != 1 || issues[0].Job != "daily" || !strings.HasPrefix(issues[0].Problem, "auto-paused") {
+		t.Fatalf("issues = %+v", issues)
+	}
+	out := Render(&Report{Agents: []AgentReport{{ID: "atlas", Initiative: &in}}})
+	if !strings.Contains(out, "- initiative: 3 jobs of its own (2 one-time, 1 set by its runs), 2 made in 7 days; last runs: ok 1, silent 1; needs a look: 1 auto-paused, 1 holding reports") {
+		t.Fatalf("render:\n%s", out)
 	}
 }
