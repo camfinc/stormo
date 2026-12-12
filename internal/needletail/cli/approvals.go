@@ -16,6 +16,7 @@ import (
 	"github.com/camfinc/stormo/internal/needletail/attach"
 	"github.com/camfinc/stormo/internal/needletail/followup"
 	"github.com/camfinc/stormo/internal/needletail/fsx"
+	"github.com/camfinc/stormo/internal/needletail/mcp"
 	"github.com/camfinc/stormo/internal/needletail/memory"
 	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"github.com/camfinc/stormo/internal/needletail/sched"
@@ -303,7 +304,7 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 	}
 	req, err := svc.Request(ctx, approvals.Ask{Action: approvals.Action{Kind: approvals.KindTool, Tool: tool, Args: args, Filtered: need.Filtered, Bind: bind}, Conversation: root, Session: session,
 		Origin: origin, Card: card, Why: need.Why, Reason: messaging.ReasonOf(ctx), Taint: rt.store.Taint(root), Trust: need.Trust && tainted && trustAt != nil, TrustAt: trustAt,
-		Outcome: messaging.ApprovalOutcome(ctx), HumanOnly: need.HumanOnly})
+		Outcome: messaging.ApprovalOutcome(ctx), HumanOnly: need.HumanOnly || messaging.ScreenedWhy(ctx) != "" || rt.store.Screened(root) != ""})
 	if err != nil {
 		return nil, fmt.Errorf("%v; it was not put to a person: %v", need, err)
 	}
@@ -440,6 +441,23 @@ func (rt *runtime) describeBound(env *tools.Env, tool string, raw json.RawMessag
 			lines = append(lines, fmt.Sprintf("%s (%s, %d KB, sha256 %s…)", f.Name, f.Path, (len(f.Data)+1023)/1024, f.SHA256[:12]))
 		}
 		card.Title += fmt.Sprintf(" with %d file(s)", len(files))
+		card.Payload += "\n\nFiles:\n" + strings.Join(lines, "\n")
+	case tool == mcp.Prefix+"whatsapp_send" && (str("image") != "" || str("file") != ""):
+		// the image or file as the card shows it is what goes: its sha256 is bound, and one changed
+		// after the card was made is refused when the approved send runs (mcp.CheckBoundFiles)
+		lines := []string{}
+		for _, k := range []string{"image", "file"} {
+			p := str(k)
+			if p == "" {
+				continue
+			}
+			sum, size, err := mcp.FileSHA256(p)
+			if err != nil {
+				return card, nil, fmt.Errorf("its %s cannot be shown: %w", k, err)
+			}
+			bind[mcp.BindFile+p] = sum
+			lines = append(lines, fmt.Sprintf("%s: %s (%d KB, sha256 %s…)", k, p, (size+1023)/1024, sum[:12]))
+		}
 		card.Payload += "\n\nFiles:\n" + strings.Join(lines, "\n")
 	case tool == "memory" && env != nil && env.Memory != nil && (str("action") == "replace" || str("action") == "remove"):
 		entries, err := env.Memory.Entries(str("target"))

@@ -111,7 +111,11 @@ func (c *Call) screenedSave(ctx context.Context) bool {
 // screenedChange refuses a screened run's change (binding) of a record not saved from the web
 // (memory.Store.ScreenedMay): a script cannot put it to a person.
 func (c *Call) screenedChange(mem *memory.Store, binding, id string) error {
-	if may, err := mem.ScreenedMay(c.audience(mem), id); err == nil && !may {
+	may, err := mem.ScreenedMay(c.audience(mem), id)
+	if err != nil {
+		return memoryErr(binding, err)
+	}
+	if !may {
 		return errf("refused", "%s: this run read web content: it changes only records saved from the web; a person changes %s", binding, id)
 	}
 	return nil
@@ -343,7 +347,10 @@ func memoryDelete(ctx context.Context, c *Call, in json.RawMessage) (any, error)
 			return nil, err
 		}
 	}
-	if err := mem.Delete(c.audience(mem), id, true); err != nil {
+	if err := mem.DeleteAs(c.audience(mem), id, true, c.screenedSave(ctx)); err != nil {
+		if errors.Is(err, memory.ErrScreenedRecord) {
+			return nil, errf("refused", "delete_memory: %v", err)
+		}
 		return nil, memoryErr("delete_memory", err)
 	}
 	return map[string]any{"deleted": id}, nil

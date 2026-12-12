@@ -80,10 +80,11 @@ type Options struct {
 	// (origin its conversation, where its destination): true posts it without marking where it
 	// lands. nil: it is marked there, as before.
 	ScreenOut func(ctx context.Context, origin, where, text string) bool
-	// Rescreen, when set, is whether a turn's reply or a scheduled report the agent's before_send
-	// handlers rewrote may go to people from session (true unless the conversation holds screened
-	// web content and the outbound screen does not pass the rewrite; docs/needletail.md §7).
-	Rescreen func(ctx context.Context, session, text string) bool
+	// Rescreen, when set, is whether text may go to people from session: true unless the
+	// conversation holds screened web content, or screened says the text itself was made from
+	// some (a follow-up, a report, a handler's answer), and the outbound screen does not pass it
+	// (docs/needletail.md §7, "Screened web content").
+	Rescreen func(ctx context.Context, session, text string, screened bool) bool
 	// Chats are the conversations the agent has on Telegram (their session ids): send_message's
 	// targets.
 	Chats func() []string
@@ -740,6 +741,9 @@ func (g *Gateway) dispatch(session string, jobs []job) []job {
 		switch v.Action {
 		case "reply":
 			text, err := g.beforeSend(g.base, messaging.Outgoing{Kind: messaging.KindHandlerReply, Session: session, Text: v.Text}, g.target(j.msg.Chat.ID, j.topic), false)
+			if err == nil && v.Untrusted == "" && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(g.base, session, text, true)) {
+				err = fmt.Errorf("%w: the handler's reply was made from screened web content and the screen did not clear it", messaging.ErrBlocked)
+			}
 			if err == nil {
 				_, err = g.post(g.base, j.msg.Chat.ID, j.topic, g.replyTo(j), text)
 			}
@@ -1011,10 +1015,16 @@ func (g *Gateway) turn(session string, jobs []job, images []llm.Image) {
 // before_send handlers, an Ogg Opus note in the agent's voice, then the text when it goes too.
 // Anything that keeps the note from being made or sent posts the text instead (logged).
 func (g *Gateway) sayVoice(ctx context.Context, session string, chat int64, topic, replyTo int, text string, q voice.Request) (int, error) {
-	text, err := g.beforeSend(ctx, messaging.Outgoing{Kind: messaging.KindReply, Session: session, Text: text}, g.target(chat, topic), false)
+	final, err := g.beforeSend(ctx, messaging.Outgoing{Kind: messaging.KindReply, Session: session, Text: text}, g.target(chat, topic), false)
 	if err != nil {
 		return 0, err
 	}
+	if text == loop.HeldReply || final != g.o.Redact(text) && g.o.Rescreen != nil && !g.o.Rescreen(ctx, session, final, false) ||
+		strings.TrimSpace(q.Say) != "" && g.o.Rescreen != nil && !g.o.Rescreen(ctx, session, final+"\n\n[spoken as a voice note] "+q.Say, false) {
+		// held (or what it would say or speak was not cleared): the note, nothing spoken
+		return g.post(ctx, chat, topic, replyTo, loop.HeldReply)
+	}
+	text = final
 	id, withText, err := g.sendVoice(ctx, chat, topic, replyTo, text, q)
 	if err != nil {
 		g.logf("telegram: %s: the voice note was not sent, the text goes instead: %v", session, err)

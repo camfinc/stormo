@@ -1577,18 +1577,19 @@ func (s *Scheduler) deliver(ctx context.Context, j *Job, o outcome) (errText, he
 	if len(targets) == 0 {
 		return "", "" // local: the run record is the delivery, tainted or not
 	}
+	if messaging.ScreenedWhy(ctx) != "" && !Silent(o.text) {
+		// a run that took in screened web content (a mark beside it or not): its report goes only
+		// as the screen passes it, else it is held for a person (docs/needletail.md §7, "Screened
+		// web content"); each deliverer screens it again as its handlers leave it (Delivery.Screened)
+		if messaging.ScreenOutbound(ctx, "the report of scheduled job "+j.Name(), o.text) != nil {
+			return "", s.hold(ctx, j, o, targets)
+		}
+	}
 	if messaging.UntrustedWhy(ctx) != "" {
 		if !s.admits(ctx, j, o, targets) {
 			return "", s.hold(ctx, j, o, targets)
 		}
 		return s.enqueue(ctx, j, o, targets, true), ""
-	}
-	if messaging.ScreenedWhy(ctx) != "" && !Silent(o.text) {
-		// a run that took in screened web content: its report goes only as the screen passes it,
-		// else it is held for a person as a marked run's (docs/needletail.md §7, "Screened web content")
-		if messaging.ScreenOutbound(ctx, "the report of scheduled job "+j.Name(), o.text) != nil {
-			return "", s.hold(ctx, j, o, targets)
-		}
 	}
 	return s.enqueueDelivery(ctx, j, o, targets), ""
 }

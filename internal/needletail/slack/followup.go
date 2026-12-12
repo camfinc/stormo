@@ -68,10 +68,8 @@ func (g *Gateway) FollowUp(ctx context.Context, p FollowUpPost) error {
 		if err := g.checkIn(channel, thread); err != nil {
 			return err
 		}
-		if (p.Untrusted || p.Screened || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin)) && !g.screenedOut(ctx, p.Origin, "its own conversation", text) {
-			if err := g.quarantineDestination(channel, thread); err != nil {
-				return err
-			}
+		if err := g.followUpGate(ctx, p, "its own conversation", text, func() error { return g.quarantineDestination(channel, thread) }); err != nil {
+			return err
 		}
 		_, err = g.postAs(ctx, channel, thread, text, false)
 		return err
@@ -96,13 +94,32 @@ func (g *Gateway) FollowUp(ctx context.Context, p FollowUpPost) error {
 	case channel == "":
 		channel = g.o.HomeChannel
 	}
-	if (p.Untrusted || p.Screened || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin)) && !g.screenedOut(ctx, p.Origin, t.String(), text) {
-		if err := g.quarantineDestination(channel, t.Thread); err != nil {
-			return err
-		}
+	if err := g.followUpGate(ctx, p, t.String(), text, func() error { return g.quarantineDestination(channel, t.Thread) }); err != nil {
+		return err
 	}
 	_, err = g.postAs(ctx, channel, t.Thread, text, false)
 	return err
+}
+
+// ErrFollowUpHeld: a follow-up made from screened web content whose text the outbound screen did
+// not pass is not posted (it waits in the agent's record; nothing is marked).
+var ErrFollowUpHeld = errors.New("the follow-up was made from screened web content and the screen did not clear its text: not posted")
+
+// followUpGate decides a follow-up's post (text, as the handlers left it, to where): a marked one
+// (its own mark, the run's, its conversation's) goes once the exit scan passes it, else its
+// destination is marked first (mark); one made from screened web content (and no mark) goes only
+// as the outbound screen passes it, else it is held (ErrFollowUpHeld) and nothing is marked.
+func (g *Gateway) followUpGate(ctx context.Context, p FollowUpPost, where, text string, mark func() error) error {
+	if p.Untrusted || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin) {
+		if !g.screenedOut(ctx, p.Origin, where, text) {
+			return mark()
+		}
+		return nil
+	}
+	if p.Screened && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, p.Origin, text, true)) {
+		return ErrFollowUpHeld
+	}
+	return nil
 }
 
 // CheckFollowUp is the messaging policy for a follow-up's target ("" its own conversation,

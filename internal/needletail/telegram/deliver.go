@@ -122,7 +122,7 @@ func (g *Gateway) say(ctx context.Context, kind, session string, chat int64, top
 	if err != nil {
 		return 0, err
 	}
-	if kind != messaging.KindNotice && final != g.o.Redact(text) && g.o.Rescreen != nil && !g.o.Rescreen(ctx, session, final) {
+	if kind != messaging.KindNotice && final != g.o.Redact(text) && g.o.Rescreen != nil && !g.o.Rescreen(ctx, session, final, false) {
 		final = loop.HeldReply // the handlers' rewrite of a screened conversation's reply was not cleared
 	}
 	return g.post(ctx, chat, topic, replyTo, final)
@@ -185,6 +185,10 @@ func (g *Gateway) beforeSend(ctx context.Context, o messaging.Outgoing, target m
 		}
 		return "", fmt.Errorf("%w (%s)", messaging.ErrBlocked, v.By)
 	case "rewrite":
+		if v.Untrusted == "" && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, o.Session, v.Text, true)) {
+			// a rewrite made from screened web content that the screen did not clear
+			return "", fmt.Errorf("%w (%s: its rewrite was made from screened web content and the screen did not clear it)", messaging.ErrBlocked, v.By)
+		}
 		return v.Text, nil
 	}
 	return o.Text, nil
@@ -415,7 +419,7 @@ func (g *Gateway) Deliver(ctx context.Context, d sched.Delivery) error {
 	if err != nil {
 		return err
 	}
-	if text != g.o.Redact(d.Text) && messaging.Endorsed(ctx) == "" && g.o.Rescreen != nil && !g.o.Rescreen(ctx, d.Session, text) {
+	if (text != g.o.Redact(d.Text) || d.Screened) && messaging.Endorsed(ctx) == "" && g.o.Rescreen != nil && !g.o.Rescreen(ctx, d.Session, text, d.Screened) {
 		return messaging.Deferred("scheduled Telegram delivery", messaging.HeldOutbound+" (as the agent's before_send handlers rewrote it)")
 	}
 	if messaging.Endorsed(ctx) != "" && text != g.o.Redact(d.Text) {
@@ -563,10 +567,13 @@ func (g *Gateway) FollowUp(ctx context.Context, p slack.FollowUpPost) error {
 	if err != nil {
 		return err
 	}
-	// a marked follow-up, or one made from screened web content, is screened as it is posted
-	check := untrusted || p.Screened || messaging.UntrustedWhy(ctx) != ""
-	screened := check && g.o.ScreenOut != nil && g.o.ScreenOut(ctx, p.Origin, t.String(), text)
-	if check && !screened {
+	hard := untrusted || messaging.UntrustedWhy(ctx) != ""
+	if !hard && p.Screened && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, p.Origin, text, true)) {
+		// made from screened web content and not cleared: held, nothing marked
+		return slack.ErrFollowUpHeld
+	}
+	screened := hard && g.o.ScreenOut != nil && g.o.ScreenOut(ctx, p.Origin, t.String(), text)
+	if hard && !screened {
 		// marked text: its destination conversation is created and marked before it is posted
 		// (unless approvals.endorse.exit's screen passed it)
 		if g.o.Quarantine == nil {

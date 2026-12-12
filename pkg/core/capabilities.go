@@ -660,7 +660,11 @@ func (b *Broker) finish(q queued, out []byte, files []string, err error) {
 	} else if len(files) > 0 {
 		body += fmt.Sprintf("\nIt wrote %d file(s) to %s.", len(files), q.out)
 	}
-	if e := b.o.Notify(q.agent, subject, body, clipList(files, 10)); e != nil {
+	attach := clipList(files, 10)
+	if web {
+		attach = nil // a browser's files reach the agent through cap_status, judged there
+	}
+	if e := b.o.Notify(q.agent, subject, body, attach); e != nil {
 		log.Printf("capabilities: notice for job %d: %v", q.id, e)
 	}
 }

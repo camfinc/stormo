@@ -395,6 +395,9 @@ func (s *Server) channelRun(req wire.ChannelTurn, root string) {
 	if err == nil && res.Held {
 		voiced = false // a held reply speaks nothing the turn queued
 	}
+	if err == nil && s.store.Screened(res.Session) != "" {
+		q.Say = "" // a screened conversation's note speaks the reply the screen judged, nothing else
+	}
 	out := wire.ChannelTurnStatus{Execution: req.Execution, Acted: exec.Acted()}
 	switch {
 	case err != nil:

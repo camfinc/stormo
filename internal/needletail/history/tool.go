@@ -94,7 +94,8 @@ func Tool(ix *Index, audience func(session string) Visible, persist ...func(sess
 				if err := messaging.MarkUntrusted(ctx, "read marked conversation history"); err != nil {
 					return nil, err
 				}
-			} else if screenedResult(result) {
+			}
+			if screenedResult(result) {
 				// rows written from screened web content: taken in as such, never a mark
 				if err := messaging.MarkScreened(ctx, "read conversation history written from screened web content"); err != nil {
 					return nil, err

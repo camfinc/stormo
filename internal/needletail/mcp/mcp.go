@@ -11,12 +11,15 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -362,6 +365,9 @@ func (c *Client) Tools(list []ToolInfo) []tools.Tool {
 				if why == "" {
 					screened = tools.AuthorityWhy(ctx, env)
 				}
+				if err := CheckBoundFiles(ctx, name, args); err != nil {
+					return nil, err
+				}
 				if err := ScreenCoreSend(ctx, name, args); err != nil {
 					// a run that took in screened web content: what it sends to people is
 					// screened first (docs/needletail.md §7, "Screened web content")
@@ -426,7 +432,7 @@ func (c *Client) WebResult(ctx context.Context, tool, text string) (string, erro
 	if tool == "cap_jobs" && len(c.WebCapabilities) > 0 {
 		return c.webJobs(text), nil
 	}
-	if tool != "cap_run" && tool != "cap_status" || len(c.WebCapabilities) == 0 {
+	if tool != "cap_run" && tool != "cap_status" && tool != "cap_cancel" || len(c.WebCapabilities) == 0 {
 		return text, nil
 	}
 	var job struct {
@@ -469,6 +475,51 @@ func (c *Client) WebResult(ctx context.Context, tool, text string) (string, erro
 		return "", fmt.Errorf("refused: the job's answer is web content and this run cannot be marked (%v)", err)
 	}
 	return text, nil
+}
+
+// BindFile prefixes an approval's binding of a file a core send carries (whatsapp_send's image or
+// file): its sha256 when the card was made.
+const BindFile = "core_file:"
+
+// FileSHA256 is a file's sha256 (hex) and size, as an approval card binds it.
+func FileSHA256(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// CheckBoundFiles refuses an approved core send whose image or file changed since its card was
+// made (BindFile): what goes is what the person saw.
+func CheckBoundFiles(ctx context.Context, name string, args json.RawMessage) error {
+	if messaging.Endorsed(ctx) == "" || !messaging.OutboundCoreTool(name) {
+		return nil
+	}
+	var a struct {
+		Image string `json:"image"`
+		File  string `json:"file"`
+	}
+	_ = json.Unmarshal(args, &a)
+	for _, p := range []string{a.Image, a.File} {
+		if p == "" {
+			continue
+		}
+		want := messaging.Bound(ctx, BindFile+p)
+		if want == "" {
+			continue
+		}
+		if got, _, err := FileSHA256(p); err != nil || got != want {
+			return fmt.Errorf("refused: %s changed after the approval card was shown: it is not sent", p)
+		}
+	}
+	return nil
 }
 
 // ScreenCoreSend is the outbound screen on a core write that reaches people (OutboundCoreTool) from

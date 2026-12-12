@@ -50,7 +50,7 @@ func (g *Gateway) Deliver(ctx context.Context, d sched.Delivery) error {
 		// (which never act under the endorsement) would change it
 		return fmt.Errorf("%w: the agent's before_send handlers would change the report the owner approved; it is not delivered altered", messaging.ErrBlocked)
 	}
-	if text != g.o.Redact(d.Text) && g.o.Rescreen != nil && !g.o.Rescreen(ctx, d.Session, text) {
+	if (text != g.o.Redact(d.Text) || d.Screened) && messaging.Endorsed(ctx) == "" && g.o.Rescreen != nil && !g.o.Rescreen(ctx, d.Session, text, d.Screened) {
 		return messaging.Deferred("scheduled Slack delivery", messaging.HeldOutbound+" (as the agent's before_send handlers rewrote it)")
 	}
 	if why := g.deliveryQuarantine(ctx, d); why != "" {
@@ -266,7 +266,11 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 		if r.Voice != nil && strings.TrimSpace(r.Voice.Say) != "" {
 			judged += "\n\n[spoken as a voice note] " + r.Voice.Say
 		}
-		gate = messaging.ScreenOutboundWith(ctx, "send_message to "+t.String(), judged, len(r.Files) > 0)
+		what := "send_message to " + t.String()
+		if r.Broadcast {
+			what += " (a broadcast to everyone in the channel)"
+		}
+		gate = messaging.ScreenOutboundWith(ctx, what, judged, len(r.Files) > 0)
 	}
 	if _, ok := messaging.AsApproval(gate); !ok && gate != nil {
 		return messaging.Sent{}, gate

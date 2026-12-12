@@ -99,6 +99,8 @@ type pendingDelivery struct {
 	Failure     bool   `json:"failure"`
 	Trusted     bool   `json:"trusted"`
 	Quarantined bool   `json:"quarantined"`
+	// Screened: the run took in screened web content (Delivery.Screened; additive, 2026-12-12)
+	Screened bool `json:"screened,omitempty"`
 	// Admitted: the run was marked, but under approvals.marked internal the deliverer admitted
 	// every target (Admitter): it goes, and the deliverer checks each attempt again (additive).
 	Admitted      bool             `json:"admitted,omitempty"`
@@ -214,7 +216,7 @@ func (s *Scheduler) enqueue(ctx context.Context, j *Job, o outcome, targets []Ta
 	if _, e = rand.Read(b); e != nil {
 		return "Could not allocate delivery ID."
 	}
-	p := &pendingDelivery{ID: hex.EncodeToString(b), JobID: j.ID(), JobName: j.Name(), Session: o.session, Text: o.text, Failure: o.failed(), Trusted: s.trusted(j), Quarantined: !admitted && messaging.UntrustedWhy(ctx) != "", Admitted: admitted}
+	p := &pendingDelivery{ID: hex.EncodeToString(b), JobID: j.ID(), JobName: j.Name(), Session: o.session, Text: o.text, Failure: o.failed(), Trusted: s.trusted(j), Quarantined: !admitted && messaging.UntrustedWhy(ctx) != "", Admitted: admitted, Screened: messaging.ScreenedWhy(ctx) != ""}
 	for _, t := range targets {
 		p.Targets = append(p.Targets, deliveryTarget{Target: t})
 	}
@@ -259,7 +261,7 @@ func (s *Scheduler) attemptDelivery(ctx context.Context, f *deliveryFile, p *pen
 				// context): the gateway decides again whether its target is inside
 				dctx = messaging.WithUntrusted(ctx, admittedMark)
 			}
-			e := s.o.Deliver.Deliver(dctx, Delivery{JobID: p.JobID, JobName: p.JobName, Target: t.Target, Text: p.Text, Failure: p.Failure, Session: p.Session, Trusted: p.Trusted})
+			e := s.o.Deliver.Deliver(dctx, Delivery{JobID: p.JobID, JobName: p.JobName, Target: t.Target, Text: p.Text, Failure: p.Failure, Session: p.Session, Trusted: p.Trusted, Screened: p.Screened})
 			s.deliveryMu.Lock()
 			if e != nil && (ctx.Err() != nil || errors.Is(e, context.Canceled)) {
 				// the runtime stopping (or the attempt's own deadline) is not the destination's

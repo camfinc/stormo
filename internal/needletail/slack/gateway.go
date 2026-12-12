@@ -138,10 +138,11 @@ type Options struct {
 	// (origin its conversation, where its destination): true posts it without marking where it
 	// lands. nil: it is marked there, as before.
 	ScreenOut func(ctx context.Context, origin, where, text string) bool
-	// Rescreen, when set, is whether a turn's reply or a scheduled report the agent's before_send
-	// handlers rewrote may go to people from session (true unless the conversation holds screened
-	// web content and the outbound screen does not pass the rewrite; docs/needletail.md §7).
-	Rescreen func(ctx context.Context, session, text string) bool
+	// Rescreen, when set, is whether text may go to people from session: true unless the
+	// conversation holds screened web content, or screened says the text itself was made from
+	// some (a follow-up, a report, a handler's answer), and the outbound screen does not pass it
+	// (docs/needletail.md §7, "Screened web content").
+	Rescreen func(ctx context.Context, session, text string, screened bool) bool
 	// Files keeps the files messages carry (files/<conversation>/); nil: none are fetched (the
 	// turn is told they were not). STT transcribes voice notes (nil: off). Sees is whether the
 	// model is shown images (nil: yes).
@@ -1266,6 +1267,9 @@ func (g *Gateway) handlerReply(session string, j job, v messaging.Verdict) error
 	if err != nil {
 		return err
 	}
+	if v.Untrusted == "" && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(g.base, session, text, true)) {
+		return fmt.Errorf("%w: the handler's reply was made from screened web content and the screen did not clear it", messaging.ErrBlocked)
+	}
 	if j.dm {
 		_, err = g.postAs(g.base, j.channel, j.thread, text, false)
 		return err
@@ -1373,6 +1377,10 @@ func (g *Gateway) beforeSendAs(ctx context.Context, o messaging.Outgoing, target
 		}
 		return "", fmt.Errorf("%w (%s)", messaging.ErrBlocked, v.By)
 	case "rewrite":
+		if v.Untrusted == "" && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, o.Session, v.Text, true)) {
+			// a rewrite made from screened web content that the screen did not clear
+			return "", fmt.Errorf("%w (%s: its rewrite was made from screened web content and the screen did not clear it)", messaging.ErrBlocked, v.By)
+		}
 		return v.Text, nil
 	}
 	return o.Text, nil
@@ -1392,7 +1400,7 @@ func (g *Gateway) say(ctx context.Context, kind, session, channel, thread, text 
 // rescreened is the reply final as the handlers left it, or HeldReply when they rewrote it in a
 // conversation that holds screened web content and the outbound screen does not pass the rewrite.
 func (g *Gateway) rescreened(ctx context.Context, kind, session, original, final string) string {
-	if kind == messaging.KindNotice || g.o.Rescreen == nil || final == g.o.Redact(original) || g.o.Rescreen(ctx, session, final) {
+	if kind == messaging.KindNotice || g.o.Rescreen == nil || final == g.o.Redact(original) || g.o.Rescreen(ctx, session, final, false) {
 		return final
 	}
 	return loop.HeldReply
@@ -1409,6 +1417,9 @@ func (g *Gateway) sayVoice(ctx context.Context, kind, session, channel, thread, 
 	}
 	if text = g.rescreened(ctx, kind, session, text, final); text == loop.HeldReply {
 		return g.post(ctx, channel, thread, text) // held: nothing is spoken
+	}
+	if strings.TrimSpace(q.Say) != "" && g.o.Rescreen != nil && !g.o.Rescreen(ctx, session, text+"\n\n[spoken as a voice note] "+q.Say, false) {
+		return g.post(ctx, channel, thread, loop.HeldReply) // what it would speak was not cleared
 	}
 	spoken, withText, err := g.o.Speaker.Prepare(g.o.Redact(text), q)
 	if err == nil {

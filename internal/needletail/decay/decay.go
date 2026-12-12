@@ -384,32 +384,40 @@ func VerdictFor(raw json.RawMessage, parts int, questions []Question, thresholds
 // threshold) rather than no decision (an answer unreadable, missing, refused or not a probability):
 // the entry screen withholds only a detection, and treats no decision as no screen.
 func VerdictDetail(raw json.RawMessage, parts int, questions []Question, thresholds map[string]float64) (map[string]float64, string, bool) {
+	// each part, and each answer in it, is read on its own: one malformed part never hides a
+	// detection in another
 	var o struct {
-		Results map[string]struct {
-			Answers map[string]struct {
-				Type string          `json:"type"`
-				Noul json.RawMessage `json:"noul"`
-			} `json:"answers"`
-			Error string `json:"error"`
-		} `json:"results"`
+		Results map[string]json.RawMessage `json:"results"`
 	}
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return nil, "the screen's answer could not be read", false
+	}
+	type answer struct {
+		Type string          `json:"type"`
+		Noul json.RawMessage `json:"noul"`
 	}
 	// every valid probability counts first: a detection in what did come back holds whatever
 	// else is missing; only then is a gap no decision (never a pass)
 	scores := map[string]float64{}
 	incomplete := ""
 	for i := 1; i <= parts; i++ {
-		r, ok := o.Results[strconv.Itoa(i)]
-		if !ok || r.Error != "" {
+		var r struct {
+			Answers map[string]json.RawMessage `json:"answers"`
+			Error   string                     `json:"error"`
+		}
+		rawPart, ok := o.Results[strconv.Itoa(i)]
+		if !ok || json.Unmarshal(rawPart, &r) != nil || r.Error != "" {
 			if incomplete == "" {
 				incomplete = fmt.Sprintf("the screen decided nothing for part %d of %d", i, parts)
 			}
 			continue
 		}
 		for _, q := range questions {
-			a, ok := r.Answers[q.Name]
+			var a answer
+			rawA, ok := r.Answers[q.Name]
+			if ok && json.Unmarshal(rawA, &a) != nil {
+				ok = false
+			}
 			var p *float64 // a pointer: JSON null decodes into a float as 0, a pass
 			if !ok || a.Type != "noul" || json.Unmarshal(a.Noul, &p) != nil || p == nil || math.IsNaN(*p) || *p < 0 || *p > 1 {
 				// a refusal, a missing or malformed answer: no decision, never a pass

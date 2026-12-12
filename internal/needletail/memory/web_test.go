@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -63,15 +64,27 @@ func TestUpdateWeb(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := s.Update(Audience{}, plain.ID, Change{Text: ptr("Acme quotes need a manager's sign-off, per the fares page."), Web: true}, false)
+	// a screened run changes only a record saved from the web and not always shown, checked under
+	// the store's lock
+	if _, err := s.Update(Audience{}, plain.ID, Change{Text: ptr("Acme quotes need a manager's sign-off, per the fares page."), Web: true}, false); !errors.Is(err, ErrScreenedRecord) {
+		t.Fatalf("a screened update of a trusted record: %v", err)
+	}
+	if err := s.DeleteAs(Audience{}, plain.ID, false, true); !errors.Is(err, ErrScreenedRecord) {
+		t.Fatalf("a screened delete of a trusted record: %v", err)
+	}
+	web, err := s.Save(SaveOptions{Text: "The Acme fares page lists a Porto deposit of 20 percent.", Kind: KindFact, Web: true, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Update(Audience{}, web.ID, Change{Text: ptr("The Acme fares page lists a Porto deposit of 25 percent."), Web: true}, false)
 	if err != nil || !v.Web {
-		t.Fatalf("update = %+v, %v", v, err)
+		t.Fatalf("a screened update of a web record = %+v, %v", v, err)
 	}
-	if ok, _ := s.Web(Audience{}, plain.ID); !ok {
-		t.Error("the screened edit is not kept")
+	if ok, _ := s.Web(Audience{}, web.ID); !ok {
+		t.Error("the screened edit lost its provenance")
 	}
-	if v, err := s.Update(Audience{}, marked.ID, Change{Text: ptr("An unverified note about Porto cabins, deck nine."), Web: true}, false); err != nil || v.Web || !v.Untrusted {
-		t.Errorf("marked update = %+v, %v", v, err)
+	if _, err := s.Update(Audience{}, marked.ID, Change{Text: ptr("An unverified note about Porto cabins, deck nine."), Web: true}, false); !errors.Is(err, ErrScreenedRecord) {
+		t.Errorf("a screened update of a marked record: %v", err)
 	}
 }
 

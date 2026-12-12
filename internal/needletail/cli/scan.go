@@ -356,8 +356,8 @@ func (s *scanner) entry(ctx context.Context, source, text string) messaging.Scre
 	if strings.TrimSpace(text) == "" {
 		return messaging.ScreenUnknown
 	}
-	h := sha256.Sum256([]byte(scanEntry + "\x00" + text))
-	exact := hex.EncodeToString(h[:]) // the pass is for these bytes only
+	h := sha256.Sum256([]byte(scanEntry + "\x00" + source + "\x00" + text))
+	exact := hex.EncodeToString(h[:]) // the pass is for these bytes (and source) only
 	key := scanKey(scanEntry, text)   // a hold sticks to the text however it is varied
 	e := map[string]any{"event": "entry_withheld", "source": source, "by": "screen:" + s.cfg.Screen, "hash": exact[:16], "bytes": len(text)}
 	if c := messaging.SessionOf(ctx); c != "" {
@@ -601,8 +601,8 @@ func (s *scanner) sweepOnce(ctx context.Context) {
 
 // rescreen is a gateway's Rescreen: a reply or report the agent's before_send handlers rewrote
 // goes when its conversation holds no screened web content, or the outbound screen passes it.
-func (rt *runtime) rescreen(ctx context.Context, session, text string) bool {
-	if rt.store.Screened(session) == "" {
+func (rt *runtime) rescreen(ctx context.Context, session, text string, screened bool) bool {
+	if !screened && (session == "" || rt.store.Screened(session) == "") {
 		return true
 	}
 	ctx = messaging.WithSession(ctx, session)

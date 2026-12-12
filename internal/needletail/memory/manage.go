@@ -284,7 +284,8 @@ type Change struct {
 	Tags       *[]string
 	Importance *int
 	Expires    *string
-	// Web: the change comes from a run that took in screened web content: a new text keeps that
+	// Web: the change comes from a run that took in screened web content: only a record saved
+	// from the web and not always shown may change (ErrScreenedRecord), and a new text keeps that
 	// provenance (Record.Web).
 	Web bool
 }
@@ -345,6 +346,11 @@ func (s *Store) Update(a Audience, id string, ch Change, archiveOnly bool) (View
 	}
 	if archiveOnly && r.Hot > 0 {
 		return View{}, ErrHotRecord
+	}
+	if ch.Web && (!r.Web || r.Hot > 0) {
+		// a screened run's change, checked under the lock: only a record saved from the web and
+		// not always shown
+		return View{}, ErrScreenedRecord
 	}
 	n := r.clone()
 	if ch.Text != nil {
@@ -418,6 +424,16 @@ func (s *Store) Update(a Audience, id string, ch Change, archiveOnly bool) (View
 // Delete removes a record a may see (from its hot file too). archiveOnly refuses hot records
 // (Luau).
 func (s *Store) Delete(a Audience, id string, archiveOnly bool) error {
+	return s.DeleteAs(a, id, archiveOnly, false)
+}
+
+// ErrScreenedRecord refuses a change by a run that took in screened web content to a record it
+// may not change on its own (one not saved from the web, or in the always-shown memory).
+var ErrScreenedRecord = errors.New("this run read web content: it changes only records saved from the web and not always shown; a person changes this one")
+
+// DeleteAs is Delete; screened: by a run that took in screened web content, which deletes only a
+// record saved from the web and not always shown (checked under the store's lock: ErrScreenedRecord).
+func (s *Store) DeleteAs(a Audience, id string, archiveOnly, screened bool) error {
 	defer s.lock()()
 	st, err := s.writable()
 	if err != nil {
@@ -429,6 +445,9 @@ func (s *Store) Delete(a Audience, id string, archiveOnly bool) error {
 	}
 	if archiveOnly && r.Hot > 0 {
 		return ErrHotRecord
+	}
+	if screened && (!r.Web || r.Hot > 0) {
+		return ErrScreenedRecord
 	}
 	var changed []string
 	if r.Hot > 0 {

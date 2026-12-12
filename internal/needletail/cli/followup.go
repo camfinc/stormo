@@ -189,18 +189,22 @@ func (f *followUps) message(ctx context.Context, it followup.Item) error {
 func untrustedText(it followup.Item) bool { return it.Untrusted }
 
 func (f *followUps) appendReply(tip, text string, untrusted, screened bool) error {
-	if _, err := f.store.Append(tip, wire.Message{Role: "assistant", Kind: wire.KindFollowUp, Content: text, Untrusted: untrusted}); err != nil {
+	screened = screened && !untrusted
+	if screened {
+		// its text was made from screened web content: the conversation takes that in again,
+		// recorded before the row is (docs/needletail.md §7, "Screened web content")
+		if err := f.store.MarkScreened(tip, "a follow-up made from screened web content"); err != nil {
+			if errors.Is(err, sessions.ErrNotFound) || errors.Is(err, sessions.ErrEnded) {
+				return followup.ErrGone
+			}
+			return err
+		}
+	}
+	if _, err := f.store.Append(tip, wire.Message{Role: "assistant", Kind: wire.KindFollowUp, Content: text, Untrusted: untrusted, Screened: screened}); err != nil {
 		if errors.Is(err, sessions.ErrNotFound) || errors.Is(err, sessions.ErrEnded) {
 			return followup.ErrGone // deleted, or ended (a oneshot's, once the command exited)
 		}
 		return err
-	}
-	if screened && !untrusted {
-		// its text was made from screened web content: the conversation takes that in again
-		// (docs/needletail.md §7, "Screened web content")
-		if err := f.store.MarkScreened(tip, "a follow-up made from screened web content"); err != nil {
-			return err
-		}
 	}
 	return f.store.Sync(tip)
 }

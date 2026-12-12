@@ -355,7 +355,11 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 			}
 		}
 		if screened != "" && id != "" {
-			if may, err := mem.ScreenedMay(aud, id); err == nil && !may {
+			may, err := mem.ScreenedMay(aud, id)
+			if err != nil {
+				return nil, err
+			}
+			if !may {
 				return nil, messaging.NeedsApproval(fmt.Sprintf("a memory %s of %s (a record not saved from web content, or always shown)", a.Action, id), screened)
 			}
 		}
@@ -457,6 +461,9 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 			return nil, err
 		}
 		v, err := mem.Update(aud, id, memory.Change{Text: a.Text, Kind: a.Kind, Tags: a.Tags, Importance: a.Importance, Expires: a.Expires, Web: screened != ""}, false)
+		if errors.Is(err, memory.ErrScreenedRecord) {
+			return nil, messaging.NeedsApproval(fmt.Sprintf("a memory update of %s (a record not saved from web content, or always shown)", id), screened)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -476,7 +483,10 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 		if err := needID(); err != nil {
 			return nil, err
 		}
-		if err := mem.Delete(aud, id, false); err != nil {
+		if err := mem.DeleteAs(aud, id, false, screened != ""); err != nil {
+			if errors.Is(err, memory.ErrScreenedRecord) {
+				return nil, messaging.NeedsApproval(fmt.Sprintf("a memory delete of %s (a record not saved from web content, or always shown)", id), screened)
+			}
 			return nil, err
 		}
 		return map[string]any{"success": true, "deleted": id}, nil

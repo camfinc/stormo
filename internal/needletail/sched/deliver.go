@@ -41,6 +41,9 @@ type Delivery struct {
 	// and the deliverer takes them as they are. Any other job's targets (a job the agent made)
 	// go through the messaging policy.
 	Trusted bool
+	// Screened: the run took in screened web content: the deliverer screens what it posts as
+	// its handlers leave it (docs/needletail.md §7, "Screened web content").
+	Screened bool
 }
 
 // DeliveryEvent is metadata from a durably retained failed delivery report or
