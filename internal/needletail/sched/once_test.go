@@ -227,3 +227,31 @@ func TestOnceReanchorPastAndTombstonedAtBoot(t *testing.T) {
 		t.Fatal("a tombstoned recheck survived boot")
 	}
 }
+
+// Run now on a one-time job not yet due runs it now (its later time does not pull it back), and
+// one that ended interrupted or expired is told to its conversation (no silent loss).
+func TestOnceRunNowAndToldWhenLost(t *testing.T) {
+	t0, _ := time.Parse(time.RFC3339, t0String)
+	dm := `{"platform":"slack","chat_id":"D0000000001","thread_id":null}`
+	r := bareRig(t, t0,
+		`{"id":"later","name":"Later","prompt":"x","schedule":{"kind":"once","run_at":"`+t0.Add(72*time.Hour).Format(time.RFC3339)+`"},"enabled":true,"state":"scheduled","created_at":"2026-10-01T00:00:00Z","deliver":"local","repeat":{"times":1,"completed":0}}`,
+		`{"id":"lost","name":"Trip reminder","prompt":"x","schedule":{"kind":"once","run_at":"`+t0.Add(-time.Hour).Format(time.RFC3339)+`"},"enabled":true,"state":"scheduled","running":true,"created_at":"2026-10-01T00:00:00Z","origin":`+dm+`,"deliver":"origin","repeat":{"times":1,"completed":0}}`)
+	if err := r.s.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	if v := onceTool(t, r)(map[string]any{"action": "run", "job_id": "later"}); v["failed"] == true {
+		t.Fatalf("run: %v", v)
+	}
+	r.turns.reply("later", "done early")
+	r.tick()
+	if runs := r.turns.taken(); len(runs) != 1 || jobOf(runs[0].session) != "later" {
+		t.Fatalf("run now did not run: %+v", runs)
+	}
+	lines := r.s.HealthNotes(json.RawMessage(dm), false)
+	if len(lines) != 1 || !strings.Contains(lines[0], "'Trip reminder'") || !strings.Contains(lines[0], "did not run as planned") {
+		t.Fatalf("lost one-time job not told: %v", lines)
+	}
+	if again := r.s.HealthNotes(json.RawMessage(dm), false); len(again) != 0 {
+		t.Fatalf("told twice: %v", again)
+	}
+}

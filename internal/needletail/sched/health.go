@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/camfinc/stormo/internal/needletail/wire"
 )
 
 // healthNotedKey and healthNotedOwnerKey are the job keys that remember which unhealthy state
@@ -36,6 +38,9 @@ func healthState(j *Job) (key, words string) {
 		return "paused:" + j.Str("paused_at"), "was auto-paused: " + clip(j.Str("paused_reason"), 200)
 	case j.Bool("delivery_hold"):
 		return "held", "has a report waiting for delivery (cronjob_manage list shows its delivery_recovery: retry_delivery or discard_delivery)"
+	case finishedOnce(j) && (j.Str("last_status") == "expired" || j.Str("last_status") == wire.StatusError):
+		// a one-time job has no next run to fix it: one that did not run as planned is told once
+		return "once:" + j.Str("last_status"), "was one-time and did not run as planned (" + clip(orDefault(j.Str("last_error"), j.Str("last_status")), 200) + "); make a new one-time job if it still matters"
 	case j.Enabled() && j.Int("failure_streak") >= failureNudgeAt:
 		why := clip(orDefault(j.Str("last_error"), j.Str("last_status")), 200)
 		return fmt.Sprintf("failing:%d", failureNudgeAt), fmt.Sprintf("has failed %d runs in a row (last: %s)", j.Int("failure_streak"), why)

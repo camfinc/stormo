@@ -350,6 +350,9 @@ func (s *Scheduler) manage(a cronArgs, origin json.RawMessage, untrusted string)
 			// and so its place in line, stays as it is
 			if next, ok := parseStamp(j.Str("next_run_at")); !ok || next.After(now) {
 				j.Set("next_run_at", s.at(now))
+				if j.Schedule().Kind == "once" {
+					j.Set("run_now", true) // its time no longer moves it back (reanchor)
+				}
 			}
 			s.request(a.JobID) // running: once this run ends
 			kick = true

@@ -545,7 +545,11 @@ func (s *Scheduler) settleNext(j *Job, now time.Time) bool {
 // when it changed the job.
 func (s *Scheduler) reanchor(j *Job, next, now time.Time) bool {
 	if sch := j.Schedule(); sch.Kind == "once" {
-		// one occurrence: a stored time the repo moved (past or future) follows the new time
+		// one occurrence: a stored time the repo moved (past or future) follows the new time,
+		// unless a person asked for it now (cronjob_manage run): that stands
+		if j.Bool("run_now") {
+			return false
+		}
 		t, err := time.Parse(time.RFC3339, sch.RunAt)
 		if err != nil || t.Equal(next) || !t.After(now) && !next.After(now) {
 			return false // unchanged, or both passed: it stays due
@@ -613,8 +617,9 @@ func (s *Scheduler) noNext(j *Job, why string) bool {
 func (s *Scheduler) advanceNext(j *Job, from, now time.Time) bool {
 	if j.Schedule().Kind == "once" {
 		// its one run starts: no time after it (the finish completes it; a run the runtime cut
-		// short is due again at boot, its time having passed)
+		// short is completed as interrupted at boot)
 		j.Set("next_run_at", nil)
+		j.Set("run_now", nil)
 		return true
 	}
 	n, err := s.nextRun(j, from)
