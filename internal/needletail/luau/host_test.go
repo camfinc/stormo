@@ -1185,7 +1185,7 @@ func TestHeaderCloseIsLuaus(t *testing.T) {
 	// as a schedule script it never runs
 	write(t, filepath.Join(rt.Home, "scripts", "p.luau"), payload)
 	real, _ := filepath.EvalSymlinks(filepath.Join(rt.Home, "scripts", "p.luau"))
-	if ok, out := rt.RunScript(context.Background(), real, "p.luau"); ok || !strings.Contains(out, "]]") {
+	if ok, out := rt.RunScript(context.Background(), real, "p.luau", nil); ok || !strings.Contains(out, "]]") {
 		t.Fatalf("ran: %v %s", ok, out)
 	}
 	if _, err := os.Stat(filepath.Join(rt.Home, "pwned.txt")); err == nil {
@@ -1262,7 +1262,7 @@ func TestToolTimeout(t *testing.T) {
 	// a schedule's script keeps script_timeout
 	write(t, filepath.Join(rt.Home, "scripts", "s.luau"), "--[[needletail\nformat: 1\n]]\nreturn 1\n")
 	real, _ := filepath.EvalSymlinks(filepath.Join(rt.Home, "scripts", "s.luau")) // as the scheduler resolves it
-	if ok, out := rt.RunScript(context.Background(), real, "s.luau"); !ok || rec.last() != 900*time.Second {
+	if ok, out := rt.RunScript(context.Background(), real, "s.luau", nil); !ok || rec.last() != 900*time.Second {
 		t.Errorf("script: %v %s, bound %s", ok, out, rec.last())
 	}
 }
@@ -1340,7 +1340,7 @@ func TestRunScript(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, out := rt.RunScript(context.Background(), real, name)
+		ok, out := rt.RunScript(context.Background(), real, name, nil)
 		if ok != want.ok || !strings.Contains(out, strings.Replace(want.out, "runtime: ok", "runtime: ", 1)) {
 			t.Errorf("%s: %v %q, want %v %q", name, ok, out, want.ok, want.out)
 		}
@@ -1358,7 +1358,7 @@ func TestRunScript(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			if ok, out := rt.RunScript(context.Background(), filepath.Join(real, name), name); ok || !strings.Contains(out, "not a regular file") {
+			if ok, out := rt.RunScript(context.Background(), filepath.Join(real, name), name, nil); ok || !strings.Contains(out, "not a regular file") {
 				t.Errorf("%s: %v %q", name, ok, out)
 			}
 		}()

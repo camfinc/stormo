@@ -105,8 +105,10 @@ a shared or unit value alone. A config-only export carries no value and no data.
 
 ## The standard's new neutral sections
 
-- `schedules:` replaces `engine/hermes/cron.jobs.json`: `{id, every|cron, prompt, skills, script,
-  deliver: home|<channel>, enabled}`. No runtime fields (`last_run_at` and the rest live in the
+- `schedules:` replaces `engine/hermes/cron.jobs.json`: `{id, every|cron|at, prompt, skills, script,
+  args, deliver: home|<channel>, enabled, times, rechecks}` (`at`: one time, RFC 3339, the job runs once;
+  `rechecks: 0-3`: a run may set that many one-time rechecks of its own, needletail only,
+  docs/schedules.md §7). No runtime fields (`last_run_at` and the rest live in the
   engine home). The Hermes adapter renders `cron/jobs.json` and merges runtime state as rehydrate
   does now.
 - `memory: {budget: {agent, user}}` replaces `learning.memory_char_limit/user_char_limit` (the old

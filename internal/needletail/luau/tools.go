@@ -463,7 +463,7 @@ func SampleEvent(event string) map[string]any {
 // (format 1 and the caps it uses; name and description are optional), its bound the script
 // timeout (or the header's, when lower). The output is what it printed, then what it returned (a
 // string as it is, anything else as JSON); a failure is the error and the output.
-func (rt *Runtime) RunScript(ctx context.Context, real, name string) (bool, string) {
+func (rt *Runtime) RunScript(ctx context.Context, real, name string, args []string) (bool, string) {
 	// real is resolved (no symlink in it): read by descriptor from the filesystem's root, every
 	// component with O_NOFOLLOW, so nothing a command swaps in since (a FIFO, a link to a device
 	// or to a file outside scripts/) is read
@@ -480,7 +480,11 @@ func (rt *Runtime) RunScript(ctx context.Context, real, name string) (bool, stri
 	if err != nil {
 		return false, fmt.Sprintf("script %s: %v", name, err)
 	}
-	res, call, err := rt.Exec(ctx, Exec{Name: name, Session: "schedule", Source: body, Header: h, Script: true})
+	if args == nil {
+		args = []string{}
+	}
+	argsJSON, _ := json.Marshal(args) // the job's script_args: nt.args (and a returned function's argument)
+	res, call, err := rt.Exec(ctx, Exec{Name: name, Session: "schedule", Source: body, Header: h, Script: true, Args: argsJSON})
 	if err != nil {
 		return false, fmt.Sprintf("script %s: %v", name, err)
 	}

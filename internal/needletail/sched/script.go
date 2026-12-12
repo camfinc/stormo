@@ -24,7 +24,7 @@ const maxScriptOutput = 1 << 20
 // terminal's environment, the script timeout, its whole
 // process group killed at the end. It returns whether it exited 0 and its trimmed, redacted
 // stdout, or a description of the failure (exit code, stderr, stdout).
-func (s *Scheduler) runScript(ctx context.Context, script string) (bool, string) {
+func (s *Scheduler) runScript(ctx context.Context, script string, args []string) (bool, string) {
 	path, err := s.scriptPath(script)
 	if err != nil {
 		return false, err.Error()
@@ -38,10 +38,11 @@ func (s *Scheduler) runScript(ctx context.Context, script string) (bool, string)
 			return false, fmt.Sprintf("%s: Luau is not available in this runtime", script)
 		}
 		// in the Luau sandbox, bounded by the script timeout (limits.script_timeout)
-		return s.o.Luau(ctx, path, script)
+		return s.o.Luau(ctx, path, script, args)
 	default:
 		argv = []string{"python3", path}
 	}
+	argv = append(argv, args...) // the job's script_args, as its definition holds them
 	cctx, cancel := context.WithTimeout(ctx, s.o.ScriptTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)

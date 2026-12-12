@@ -38,6 +38,7 @@ const toolSchema = `{"type":"object","properties":{
 "failure_deliver":{"type":"string","description":"Optional target for failure notices only (same grammar); 'local' keeps them out of chat. Omit: failures follow deliver. On update, '' clears."},
 "skills":{"type":"array","items":{"type":"string"},"description":"Optional skills loaded before the prompt, in order. On update, [] clears."},
 "script":{"type":"string","description":"Optional script in the home's scripts/ (.sh/.bash with bash, else python3) run each time first; its stdout goes into the prompt (with no_agent it is the job). On update, '' clears."},
+"args":{"type":"array","items":{"type":"string"},"description":"Optional arguments the job's script and monitor get each run (argv; a .luau script's nt.args), at most 16 of 256 bytes: one script serves several jobs. On update, [] clears."},
 "monitor":{"type":"string","description":"Optional change detector: a script in scripts/ run first each time; output identical to the last run's skips the run entirely, changed output runs it with the diff in the prompt. The first run always runs. Its output must be deterministic (no timestamps). Not with no_agent. On update, '' clears."},
 "no_agent":{"type":"boolean","description":"True: no model; the script runs on schedule and its stdout is delivered as it is (empty stdout sends nothing)."},
 "enabled_toolsets":{"type":"array","items":{"type":"string"},"description":"Optional toolsets the run may use (terminal, file, skills, memory). Omit for every tool. On update, [] clears."},
@@ -62,6 +63,7 @@ type cronArgs struct {
 	Skills          *[]string `json:"skills"`
 	Skill           *string   `json:"skill"`
 	Script          *string   `json:"script"`
+	Args            *[]string `json:"args"`
 	Monitor         *string   `json:"monitor"`
 	MonitorScript   *string   `json:"monitor_script"`
 	NoAgent         *bool     `json:"no_agent"`
@@ -159,6 +161,7 @@ type jobView struct {
 	Prompt            string         `json:"prompt,omitempty"`
 	Skills            []string       `json:"skills,omitempty"`
 	Script            string         `json:"script,omitempty"`
+	Args              []string       `json:"args,omitempty"`
 	Monitor           string         `json:"monitor,omitempty"`
 	NoAgent           bool           `json:"no_agent,omitempty"`
 	Deliver           string         `json:"deliver,omitempty"`
@@ -178,7 +181,7 @@ type jobView struct {
 
 func view(j *Job) jobView {
 	v := jobView{DeliveryHold: j.Bool("delivery_hold"), JobID: j.ID(), Name: j.Name(), Schedule: j.Schedule().Display, Enabled: j.Enabled(), State: j.Str("state"),
-		Prompt: clip(j.Str("prompt"), 300), Skills: j.Skills(), Script: j.Str("script"), Monitor: j.Str("monitor_script"),
+		Prompt: clip(j.Str("prompt"), 300), Skills: j.Skills(), Script: j.Str("script"), Args: j.Strings("script_args"), Monitor: j.Str("monitor_script"),
 		NoAgent: j.Bool("no_agent"), Deliver: j.Str("deliver"), FailureDeliver: j.Str("failure_deliver"), Toolsets: j.Strings("enabled_toolsets"),
 		NextRunAt: j.Str("next_run_at"), LastRunAt: j.Str("last_run_at"), LastStatus: j.Str("last_status"), LastError: clip(j.Str("last_error"), 300),
 		LastDeliveryError: clip(j.Str("last_delivery_error"), 300), FailureStreak: j.Int("failure_streak"), Running: j.Bool("running"), PausedReason: j.Str("paused_reason")}
@@ -303,6 +306,9 @@ func (s *Scheduler) manage(a cronArgs, origin json.RawMessage, untrusted string)
 		case "remove":
 			if s.isRunning(a.JobID) {
 				return false, errors.New("wait for the active run and its delivery to settle before removing the job")
+			}
+			if key := j.Str("recheck_key"); key != "" {
+				s.tombstone(key, now) // removed: a later run of its parent does not make it again
 			}
 			f.Remove(a.JobID)
 			_ = os.Remove(filepath.Join(s.state, "monitor", safeID(a.JobID)+".out"))
@@ -483,7 +489,7 @@ func repoFixed(a cronArgs) []string {
 	for _, f := range []struct {
 		name string
 		set  bool
-	}{{"prompt", a.Prompt != nil}, {"skills", a.Skills != nil}, {"script", a.Script != nil}, {"monitor", a.Monitor != nil},
+	}{{"prompt", a.Prompt != nil}, {"skills", a.Skills != nil}, {"script", a.Script != nil}, {"args", a.Args != nil}, {"monitor", a.Monitor != nil},
 		{"no_agent", a.NoAgent != nil}, {"enabled_toolsets", a.EnabledToolsets != nil}, {"name", a.Name != nil}} {
 		if f.set {
 			out = append(out, f.name)
@@ -606,6 +612,12 @@ func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) erro
 		}
 		j.Set("script", nullable(rel))
 	}
+	if a.Args != nil {
+		if err := checkArgs(*a.Args); err != nil {
+			return err
+		}
+		j.Set("script_args", orEmptyList(*a.Args))
+	}
 	if a.Monitor != nil {
 		rel, err := s.checkScript(*a.Monitor)
 		if err != nil {
@@ -719,4 +731,27 @@ func (s *Scheduler) markedJob(id string) bool {
 		return false, nil
 	})
 	return marked
+}
+
+// Bounds on a job's script arguments.
+const (
+	MaxArgs     = 16
+	MaxArgBytes = 256
+)
+
+// checkArgs refuses more than MaxArgs arguments, one over MaxArgBytes, or one with a NUL or a
+// newline (an argument is one value, never a second line of anything).
+func checkArgs(args []string) error {
+	if len(args) > MaxArgs {
+		return fmt.Errorf("at most %d args", MaxArgs)
+	}
+	for _, a := range args {
+		if len(a) > MaxArgBytes {
+			return fmt.Errorf("an arg is at most %d bytes", MaxArgBytes)
+		}
+		if strings.ContainsAny(a, "\x00\n\r") {
+			return errors.New("an arg is one line, without NUL")
+		}
+	}
+	return nil
 }

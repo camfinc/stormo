@@ -140,6 +140,8 @@ removing capabilities (`stormo capability set|remove`, the app) edits stormo.yam
 before it is written; the core loads it at its next restart. Every start, cancel, wake and sleep is
 audited.
 
+**The roster** (`agent_list`, `pkg/core/roster.go`, 2026-12-12): who the swarm's agents are, so an agent sees who already covers something before building its own watch and whom to ask or hand a dated check to: each agent's id, name, unit and role as its owner wrote them in agent.yaml, whether it runs, its channel kinds and the capabilities granted to it, the caller marked `you`; `unit` filters. Never jobs, prompts, conversations, endpoints or chat ids: what an agent learns about a colleague is what the owner published. A read (`messaging.ReadOnlyCoreTool`): a marked run may call it.
+
 `stormo core up` starts it in the background (pid and log in `.swarm/core/`), `stormo core down`
 stops it, `stormo core serve` runs it in the foreground. A launchd plist can come later.
 

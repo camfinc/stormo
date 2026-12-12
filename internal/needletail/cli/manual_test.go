@@ -227,7 +227,7 @@ func TestWriteManual(t *testing.T) {
 	logf := func(s string) { logs = append(logs, s) }
 	g := fullGuide()
 	written, err := writeManual(home, manualPages(g), logf)
-	if err != nil || len(written) != 3 {
+	if err != nil || len(written) != 4 {
 		t.Fatalf("written %v: %v", written, err)
 	}
 	if info, err := os.Stat(filepath.Join(home, "manual")); err != nil || !info.IsDir() || info.Mode().Perm() != 0o750 {
@@ -245,7 +245,7 @@ func TestWriteManual(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.Luau = false
-	if written, err = writeManual(home, manualPages(g), logf); err != nil || len(written) != 2 {
+	if written, err = writeManual(home, manualPages(g), logf); err != nil || len(written) != 3 {
 		t.Fatalf("written %v: %v", written, err)
 	}
 	if _, err := os.Stat(filepath.Join(home, "manual", manualLuau)); !os.IsNotExist(err) {

@@ -540,7 +540,7 @@ func StartCore(o CoreOptions) (*Core, error) {
 		return nil, err
 	}
 	tables.Refresh(true)
-	mcp := NewMCP(keys, BusTools(bus), WorkdirTools(workdir), CapabilityTools(broker), WhatsAppTools(func() *Core { return c }), TableTools(tables))
+	mcp := NewMCP(keys, BusTools(bus), WorkdirTools(workdir), CapabilityTools(broker), WhatsAppTools(func() *Core { return c }), TableTools(tables), AgentTools(func() *Fleet { return fleet }, broker))
 	mcp.Guard = func(tool string, call ToolCall) error {
 		if c.Returns == nil {
 			return nil

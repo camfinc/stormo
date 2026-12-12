@@ -226,7 +226,9 @@ type Schedule struct {
 	Prompt string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 	Skills []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 	Script string   `json:"script,omitempty" yaml:"script,omitempty"`
-	Agent  bool     `json:"agent" yaml:"agent"`
+	// Args are the arguments Script and Monitor get each run (argv; a .luau script's nt.args).
+	Args  []string `json:"args,omitempty" yaml:"args,omitempty"`
+	Agent bool     `json:"agent" yaml:"agent"`
 	// Monitor is a script in scripts/ that decides whether the job needs to run at all.
 	Monitor string `json:"monitor,omitempty" yaml:"monitor,omitempty"`
 	// Model and Provider override the agent's model for this job.
@@ -242,6 +244,9 @@ type Schedule struct {
 	Note string `json:"note,omitempty" yaml:"note,omitempty"`
 	// Times stops the job after that many runs (0: no limit).
 	Times int `json:"times,omitempty" yaml:"times,omitempty"`
+	// Rechecks lets a run of this job set up to that many one-time rechecks of its own (0: none,
+	// at most MaxRechecks): the owner's opt-in to a scheduled run planning a later check.
+	Rechecks int `json:"rechecks,omitempty" yaml:"rechecks,omitempty"`
 	// Done is a live job that finished (state completed), read from the engine's jobs; never
 	// written to agent.yaml.
 	Done bool `json:"-" yaml:"-"`
@@ -1030,7 +1035,7 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 	seen := map[string]bool{}
 	known := map[string]bool{"id": true, "name": true, "every": true, "cron": true, "at": true, "prompt": true, "skills": true, "script": true,
 		"agent": true, "monitor": true, "model": true, "provider": true, "tools": true, "deliver": true, "on_failure": true,
-		"enabled": true, "note": true, "times": true}
+		"enabled": true, "note": true, "times": true, "rechecks": true, "args": true}
 	for i, j := range m.Schedules {
 		at := fmt.Sprintf("%s: schedules[%d]", where, i)
 		for k := range j {
@@ -1040,7 +1045,7 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 		}
 		okBools := true
 		s := Schedule{ID: str(j["id"]), Name: str(j["name"]), Every: str(j["every"]), Cron: str(j["cron"]), At: str(j["at"]), Prompt: str(j["prompt"]),
-			Skills: anyStrs(j["skills"]), Script: str(j["script"]), Monitor: str(j["monitor"]), Model: str(j["model"]),
+			Skills: anyStrs(j["skills"]), Script: str(j["script"]), Args: anyStrs(j["args"]), Monitor: str(j["monitor"]), Model: str(j["model"]),
 			Provider: str(j["provider"]), Tools: anyStrs(j["tools"]), Deliver: str(j["deliver"]), OnFailure: str(j["on_failure"]),
 			Note: str(j["note"]), Agent: true, Enabled: true}
 		if b := optBool(j["agent"], &okBools); b != nil {
@@ -1055,6 +1060,12 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 			}
 			s.Times = int(v)
 		}
+		if v, ok := num(j["rechecks"]); ok {
+			if err := req(v >= 0 && v <= MaxRechecks && v == math.Trunc(v), "%s: rechecks must be a whole number from 0 to %d", at, MaxRechecks); err != nil {
+				return nil, err
+			}
+			s.Rechecks = int(v)
+		}
 		if s.Name != "" {
 			at = fmt.Sprintf("%s: schedule %q", where, s.Name)
 		}
@@ -1068,6 +1079,8 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 			req(s.Cron == "" || cronRe.MatchString(s.Cron), "%s: cron is five fields (minute hour day month weekday)", at),
 			req(s.Prompt != "" || s.Script != "", "%s: a schedule needs a prompt or a script", at),
 			req(s.Agent || s.Script != "", "%s: agent: false runs only a script; set script", at),
+			req(len(s.Args) == 0 || s.Script != "" || s.Monitor != "", "%s: args are for the schedule's script or monitor; set one", at),
+			req(len(s.Args) <= 16, "%s: at most 16 args", at),
 		}
 		for _, e := range checks {
 			if e != nil {
@@ -1086,6 +1099,9 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 	}
 	return out, nil
 }
+
+// MaxRechecks is the most one-time rechecks a schedule's run may set (Schedule.Rechecks).
+const MaxRechecks = 3
 
 // oneOf is whether exactly one of the values is set.
 func oneOf(v ...string) bool {

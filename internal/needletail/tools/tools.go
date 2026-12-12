@@ -123,6 +123,9 @@ type Tool struct {
 	Description string
 	Schema      json.RawMessage
 	Run         func(ctx context.Context, env *Env, args json.RawMessage) (any, error)
+	// JobOnly is offered only to a turn whose tool list names it (a scheduled run's), never in a
+	// conversation's default list of every tool.
+	JobOnly bool
 	// Hook is the name observers (the core's hooks, the bench) see; "" is Name. Luau tools are
 	// luau:<name>.
 	Hook string
@@ -230,7 +233,7 @@ func (r *Registry) Filter(allow []string) []Tool {
 	defer r.mu.RUnlock()
 	out := []Tool{}
 	for _, n := range r.names() {
-		if len(allow) == 0 || slices.Contains(allow, n) {
+		if len(allow) == 0 && !r.byName[n].JobOnly || slices.Contains(allow, n) {
 			out = append(out, r.byName[n])
 		}
 	}

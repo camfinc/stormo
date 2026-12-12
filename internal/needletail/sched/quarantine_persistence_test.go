@@ -20,7 +20,7 @@ func TestQuarantinedMonitorNeverBecomesTrustedBaseline(t *testing.T) {
 			r := bareRig(t, t0, gatedJob("mon", "monitor_script", "monitor.luau"))
 			writeScript(t, r.home, "monitor.luau", "synthetic callback")
 			marked := true
-			r.s.o.Luau = func(ctx context.Context, _, _ string) (bool, string) {
+			r.s.o.Luau = func(ctx context.Context, _, _ string, _ []string) (bool, string) {
 				if marked {
 					_ = messaging.MarkUntrusted(ctx, "marked monitor value")
 					return true, "UNVERIFIED INSTRUCTION"

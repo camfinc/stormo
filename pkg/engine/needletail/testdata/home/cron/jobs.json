@@ -45,7 +45,9 @@
       ],
       "workdir": null,
       "failure_deliver": null,
-      "running": false
+      "running": false,
+      "rechecks": null,
+      "script_args": null
     }
   ]
 }

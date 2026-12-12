@@ -104,3 +104,18 @@ func TestOnceScheduleRoundTrip(t *testing.T) {
 		t.Errorf("render(read(render)) differs:\n%s\n%s", again, rendered)
 	}
 }
+
+// rechecks (the owner's opt-in to a run setting one-time rechecks) renders and reads back.
+func TestRechecksRoundTrip(t *testing.T) {
+	rendered, err := renderJobs([]manifest.Schedule{{ID: "review", Every: "7d", Prompt: "Review", Agent: true, Enabled: true, Rechecks: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := New(&instance.Instance{}).ReadSchedules(rendered)
+	if err != nil || read[0].Rechecks != 2 {
+		t.Fatalf("read: %+v %v", read, err)
+	}
+	if again, _ := renderJobs(read); string(again) != string(rendered) {
+		t.Errorf("render(read(render)) differs")
+	}
+}

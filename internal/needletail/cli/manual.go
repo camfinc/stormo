@@ -31,11 +31,12 @@ const (
 	manualEnvironment = "environment.md"
 	manualSwarm       = "swarm.md"
 	manualLuau        = "luau.md"
+	manualTime        = "time.md"
 )
 
 // manualNames are every page the runtime may write: one this boot does not write (Luau off, no
 // core) is removed, and nothing else in manual/ is touched.
-var manualNames = []string{manualEnvironment, manualSwarm, manualLuau}
+var manualNames = []string{manualEnvironment, manualSwarm, manualLuau, manualTime}
 
 // page is one page of the manual: its file name in manual/, the guide's line about it (when to
 // read it), its text.
@@ -43,12 +44,15 @@ type page struct {
 	Name, About, Body string
 }
 
-// manualPages are this runtime's pages: the environment always, the swarm with a core, Luau when
+// manualPages are this runtime's pages: the environment and time always, the swarm with a core, Luau when
 // the Luau engine runs.
 func manualPages(g guide) []page {
 	pages := []page{{Name: manualEnvironment,
 		About: "read before you rely on a program or a Python module, keep a file across restarts, or when a command fails with a permission or network error",
 		Body:  environmentPage(g)}}
+	pages = append(pages, page{Name: manualTime,
+		About: "read before you set a timer, a job, a watch or a script callback, or when a finding has a date in it",
+		Body:  timePage(g)})
 	if g.Core {
 		pages = append(pages, page{Name: manualSwarm,
 			About: "read before you message another agent, change a shared file, or start a capability job",
@@ -608,7 +612,7 @@ func swarmPage(g guide) string {
 		b.WriteString("-")
 	}
 	b.WriteString(" Your commands see your id as $SWARM_AGENT and your unit as $SWARM_UNIT. Who the others are and what they do: " +
-		"your SOUL.md and your skills.\n\n")
+		"agent_list (each one's unit, role as your owner wrote it, channels and capabilities), and your SOUL.md and skills.\n\n")
 	b.WriteString("## Other agents\n" +
 		"- msg_send writes to another agent by its id (people are reached on their own channels, never here). msg_inbox lists what " +
 		"came to you, msg_read and msg_thread read it, msg_ack says you dealt with it.\n" +

@@ -192,6 +192,9 @@ func TestSchedules(t *testing.T) {
 	if o, err := parseAs(t, base+"  - {id: once, at: \"2027-03-13T09:00:00+01:00\", prompt: Check}\n"); err != nil || o.Schedules[0].At != "2027-03-13T09:00:00+01:00" {
 		t.Errorf("one-time schedule: %+v %v", o, err)
 	}
+	if r, err := parseAs(t, base+"  - {id: rv, every: 7d, prompt: Review, rechecks: 2}\n"); err != nil || r.Schedules[0].Rechecks != 2 {
+		t.Errorf("rechecks: %+v %v", r, err)
+	}
 	if none, _ := parseAs(t, atlasHead+"engine:\n  kind: hermes\n  version: 0.21.5\nmodel: {name: x}\n"); none.Schedules != nil {
 		t.Error("no schedules: must read as nil (the engine's own file, format 0)")
 	}
@@ -208,6 +211,8 @@ func TestSchedules(t *testing.T) {
 		"  - {every: 1h, prompt: p}\n":                                           "id is required",
 		"  - {id: a, every: 1h, at: \"2027-03-13T09:00:00+01:00\", prompt: p}\n": "exactly one of every",
 		"  - {id: a, at: \"2027-03-13 09:00\", prompt: p}\n":                     "RFC 3339",
+		"  - {id: a, every: 1h, prompt: p, rechecks: 4}\n":                       "rechecks must be",
+		"  - {id: a, every: 1h, prompt: p, args: [x]}\n":                         "args are for the schedule's script",
 	} {
 		if _, err := parseAs(t, base+body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: want %q, got %v", body, want, err)

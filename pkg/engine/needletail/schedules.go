@@ -195,11 +195,11 @@ var (
 	jobKeys = []string{"id", "name", "prompt", "skills", "skill", "model", "provider", "base_url", "script", "no_agent",
 		"monitor_script", "monitor_url", "monitor_state", "context_from", "schedule", "schedule_display", "repeat", "enabled",
 		"state", "paused_at", "paused_reason", "created_at", "next_run_at", "last_run_at", "last_status", "last_error",
-		"last_delivery_error", "deliver", "origin", "enabled_toolsets", "workdir", "failure_deliver", "running"}
+		"last_delivery_error", "deliver", "origin", "enabled_toolsets", "workdir", "failure_deliver", "running", "rechecks", "script_args"}
 	definitionKeys = map[string]bool{"id": true, "name": true, "prompt": true, "skills": true, "skill": true, "model": true,
 		"provider": true, "base_url": true, "script": true, "no_agent": true, "monitor_script": true, "monitor_url": true,
 		"context_from": true, "schedule": true, "schedule_display": true, "enabled": true, "state": true, "paused_reason": true,
-		"deliver": true, "enabled_toolsets": true, "workdir": true, "failure_deliver": true}
+		"deliver": true, "enabled_toolsets": true, "workdir": true, "failure_deliver": true, "rechecks": true, "script_args": true}
 )
 
 // renderJobs is cron/jobs.json for the agent's schedules: every key of a job record, run state empty
@@ -234,7 +234,7 @@ func renderJobs(schedules []manifest.Schedule) ([]byte, error) {
 			"monitor_script": null(s.Monitor), "schedule": schedule, "schedule_display": display,
 			"repeat": ordered{{"times", times}, {"completed", 0}}, "enabled": s.Enabled, "state": state,
 			"paused_reason": null(s.Note), "deliver": null(s.Deliver), "enabled_toolsets": nullList(s.Tools),
-			"failure_deliver": null(s.OnFailure), "running": false}
+			"failure_deliver": null(s.OnFailure), "running": false, "rechecks": nullInt(s.Rechecks), "script_args": nullList(s.Args)}
 		job := ordered{}
 		for _, k := range jobKeys {
 			job = append(job, kv{k, v[k]})
@@ -312,6 +312,16 @@ func (n *Needletail) ReadSchedules(body []byte) ([]manifest.Schedule, error) {
 			if t, ok := r["times"].(float64); ok {
 				s.Times = int(t)
 			}
+		}
+		if l, ok := j["script_args"].([]any); ok {
+			for _, x := range l {
+				if t, ok := x.(string); ok {
+					s.Args = append(s.Args, t)
+				}
+			}
+		}
+		if r, ok := j["rechecks"].(float64); ok {
+			s.Rechecks = int(r)
 		}
 		if s.At != "" {
 			s.Times = 0 // a one-time job's single run is its schedule's, not a repeat agent.yaml writes
@@ -517,4 +527,12 @@ func (n *Needletail) DropSchedules(body []byte, ids []string) ([]byte, error) {
 	}
 	pretty.WriteByte('\n')
 	return pretty.Bytes(), nil
+}
+
+// nullInt is n, or null for 0.
+func nullInt(n int) any {
+	if n == 0 {
+		return nil
+	}
+	return n
 }

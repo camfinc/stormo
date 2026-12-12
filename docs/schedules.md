@@ -259,6 +259,10 @@ an allowed user's DM), as `send_message` does: `cronjob_manage` refuses a `deliv
 
 ## 7. The agent's own jobs
 
+**Script arguments** (2026-12-12): a job's `args` (`cronjob_manage`; agent.yaml `args:`; stored as `script_args`, part of its definition: a repo job's stay agent.yaml's) reach its `script` and `monitor` each run, as argv after the script's path, or as `nt.args` (and a returned function's argument) for a `.luau` script; at most 16, each one line of at most 256 bytes. One script serves several jobs (needletail only).
+
+**A scheduled run never makes or changes jobs** (`cronjob_manage` and `follow_up` are not offered to it, and its prompt says so), with one opt-in: a repo job whose agent.yaml sets `rechecks: N` (1-3) offers its runs `schedule_recheck`, which makes **one-time rechecks** of the run's own (5 minutes to 400 days ahead) with the parent's skills, script, delivery and toolsets, stamped `made_by: job:<parent>`, unable to schedule in turn; one per purpose and day (`recheck_key`), at most N per run and 3 per agent per day, never from a run that read untrusted input, and never again once a person removed it (tombstoned 400 days). Without it, a run that finds something to check later says in its report what, when and who (docs/needletail.md, `schedule_recheck`).
+
 The agent manages jobs with `cronjob_manage` (Hermes' tool, toolset `cronjob`): `list`, `create`
 (`schedule`, `prompt` unless `no_agent`, and optionally `name`, `skills`, `script`, `monitor`,
 `no_agent`, `repeat`, `deliver` (default `origin`), `failure_deliver`, `enabled_toolsets`,

@@ -315,6 +315,7 @@ func schedulesNode(list []manifest.Schedule) *yaml.Node {
 		str("prompt", s.Prompt)
 		list("skills", s.Skills)
 		str("script", s.Script)
+		list("args", s.Args)
 		if !s.Agent {
 			add("agent", scalar("false", "!!bool"))
 		}
@@ -326,6 +327,9 @@ func schedulesNode(list []manifest.Schedule) *yaml.Node {
 		str("on_failure", s.OnFailure)
 		if s.Times > 0 {
 			add("times", scalar(strconv.Itoa(s.Times), "!!int"))
+		}
+		if s.Rechecks > 0 {
+			add("rechecks", scalar(strconv.Itoa(s.Rechecks), "!!int"))
 		}
 		seq.Content = append(seq.Content, j)
 	}

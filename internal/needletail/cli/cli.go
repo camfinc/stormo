@@ -131,6 +131,8 @@ type runtime struct {
 	// approvals are serve's human approvals (approvals.go; nil in a oneshot, and until serve
 	// starts them): what a tainted run or a risky command needs a person for
 	approvals atomic.Pointer[approvals.Service]
+	// jobOrigin is a conversation's origin as cronjob_manage stamps it on the jobs made there.
+	jobOrigin func(session string) json.RawMessage
 	// risky are the risky-command rules (approvals.commands over the defaults)
 	risky *approvals.Commands
 	// files are people's uploads (files/<conversation>/; view_file, the Slack gateway's)
@@ -304,6 +306,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 		return policy, nil
 	}
 	agent.Tools.Add(s.Tool(origin(store)))
+	agent.Tools.Add(s.RecheckToolDef()) // job-only: offered to the runs of jobs agent.yaml allows (rechecks)
 	// people's uploads (§4.9, §6): the gateway keeps them, view_file looks at a conversation's own
 	files := &attach.Store{Home: cfg.Home, Retention: cfg.FileRetention(), Log: logf}
 	agent.Tools.Add(files.Tool(slack.Neutralise))
@@ -327,6 +330,8 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 			MarkedInternal: cfg.Approvals.Internal(), TaintedCommands: js.launcher != nil && js.abi >= jail.TaintedABI,
 			Agent: cfg.Agent, Unit: cfg.Unit, Core: cfg.Core != nil, Clock: cfg.Location.String(), TerminalTZ: os.Getenv("TZ"),
 			StateRoot: stateRoot(cfg.StateRoot)}}
+	rt.jobOrigin = origin(store)
+	agent.Waiting = rt.turnNotes // approvals' waiting requests (once they start) and jobs' health
 	// the manual first (manual.go): the guide names only the pages written
 	written, err := writeManual(cfg.Home, manualPages(rt.guide), logf)
 	if err != nil {

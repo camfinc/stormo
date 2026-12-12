@@ -89,7 +89,7 @@ type Options struct {
 	Location *time.Location
 	// Luau runs a .luau script (its real path, and its name as the job gives it): whether it
 	// succeeded and its output (nil: .luau scripts fail as unsupported).
-	Luau          func(ctx context.Context, real, name string) (bool, string)
+	Luau          func(ctx context.Context, real, name string, args []string) (bool, string)
 	Now           func() time.Time
 	Log           func(string)
 	ScriptTimeout time.Duration
@@ -114,6 +114,8 @@ type Options struct {
 
 // Scheduler runs one home's jobs. Safe for concurrent use.
 type Scheduler struct {
+	budget                recheckBudget // rechecks made per run (RecheckTool)
+	tombMu                sync.Mutex    // the recheck tombstones' file
 	o                     Options
 	path, state, tmp, out string
 	deliverySendMu        sync.Mutex
@@ -443,7 +445,7 @@ func (s *Scheduler) at(t time.Time) string { return stamp(t.In(s.o.Location)) }
 
 // definitionKeys are what a job's gate result depends on: what it runs and how (its scripts,
 // prompt, skills, schedule), and what its on_schedule handlers are told about it.
-var definitionKeys = []string{"name", "prompt", "skills", "skill", "script", "monitor_script", "no_agent", "schedule",
+var definitionKeys = []string{"name", "prompt", "skills", "skill", "script", "script_args", "monitor_script", "no_agent", "schedule",
 	"enabled_toolsets", "deliver", "failure_deliver", "model", "provider"}
 
 // sameDefinition is whether a and b are the same job definition (definitionKeys, as stored).
@@ -619,7 +621,7 @@ func (s *Scheduler) trusted(j *Job) bool {
 // and a repo job always is.
 func (s *Scheduler) runContext(j *Job) context.Context {
 	// no person is in the loop of a scheduled run: what would need approval is refused there
-	ctx := messaging.WithScheduled(s.runCtx)
+	ctx := withRunJob(messaging.WithScheduled(s.runCtx), j.ID())
 	if !s.trusted(j) && j.Bool("untrusted") {
 		return messaging.WithQuarantine(messaging.WithUntrusted(ctx, "this scheduled run's job was made from words you may not obey"), nil)
 	}
@@ -930,7 +932,7 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 		if script == "" {
 			return outcome{status: wire.StatusError, err: "a no_agent job needs a script", pause: "a no_agent job needs a script"}
 		}
-		ok, out := s.runScript(ctx, script)
+		ok, out := s.runScript(ctx, script, j.Strings("script_args"))
 		switch {
 		case !ok && s.isStopping():
 			return interrupted("")
@@ -950,7 +952,7 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 	}
 	runContext, commit := "", func() {}
 	if mon := strings.TrimSpace(j.Str("monitor_script")); mon != "" {
-		ok, out := s.runScript(ctx, mon)
+		ok, out := s.runScript(ctx, mon, j.Strings("script_args"))
 		if !ok && s.isStopping() {
 			return interrupted("")
 		}
@@ -975,7 +977,7 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 	}
 	scriptBlock, scriptOut := "", ""
 	if sc := strings.TrimSpace(j.Str("script")); sc != "" {
-		ok, out := s.runScript(ctx, sc)
+		ok, out := s.runScript(ctx, sc, j.Strings("script_args"))
 		scriptOut = out
 		switch {
 		case !ok && s.isStopping():
@@ -1104,6 +1106,7 @@ func (s *Scheduler) turn(ctx context.Context, j *Job, slot *Slot, session, promp
 
 func (s *Scheduler) runTurn(ctx context.Context, j *Job, slot *Slot, session, prompt string, gate *gateResult) outcome {
 	id := j.ID()
+	defer s.budget.end(session) // the run's recheck count ends with it
 	s.unwait(id)
 	s.warnOnce("busy:"+id, "")
 	s.warnOnce("yield:"+id, "")
@@ -1209,7 +1212,8 @@ const cronHint = "[Scheduled job: you are running as a scheduled job, not in a c
 	"with exactly \"[SILENT]\" and nothing else; it is a control token, so never translate it or add to it. If " +
 	"the run cannot do its task and must count as failed, put [CRON_FAILURE] alone on the first line and say why " +
 	"below it. This is one run of an existing job: do not create or change scheduled jobs because the task " +
-	"below mentions a schedule.]\n\n"
+	"below mentions a schedule. If what you find calls for a later check (a date, a condition), say in your report " +
+	"what to check, when, and who should.]\n\n"
 
 // lateGrace is how late a one-time job's run may start before its prompt says so.
 const lateGrace = 15 * time.Minute
@@ -1236,7 +1240,7 @@ func (s *Scheduler) buildPrompt(j *Job, session, prompt, scriptBlock, runContext
 	if runContext != "" {
 		p += "\n\n## Run Context\n" + runContext
 	}
-	p = cronHint + lateNote(j, s.o.Now(), s.o.Location) + scriptBlock + p
+	p = cronHint + s.recheckHint(j) + lateNote(j, s.o.Now(), s.o.Location) + scriptBlock + p
 	names := j.Skills()
 	if len(names) == 0 {
 		return p

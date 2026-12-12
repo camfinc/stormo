@@ -161,7 +161,6 @@ func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *pla
 	}
 	rt.approvals.Store(svc)
 	rt.agent.Notes = svc.Notes
-	rt.agent.Waiting = func(ctx context.Context, root string) []wire.Message { return rt.waiting(ctx, svc, root) }
 	svc.BringBackUnread(outcomeFresh) // what was decided while it was down, now that turns can read it
 	rt.sched.SetApprovals(rt.askDelivery)
 	rt.sched.SetOwners(svc.Approvers)
@@ -183,28 +182,42 @@ func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *pla
 
 func (rt *runtime) logf(s string) { rt.logger.Println(s) }
 
-// waiting is the note a turn a person takes part in gets about the requests still waiting for a
-// decision (approvals.Service.Waiting): those of its own conversation, or all of the agent's
-// when an approver writes (in Slack or Telegram, by id) or it is the owner's own conversation (the
-// app, the API). None for a turn no person is in: a scheduled run, a follow-up's or an outcome's
-// turn, a swarm thread, or an unverified author's.
-func (rt *runtime) waiting(ctx context.Context, svc *approvals.Service, root string) []wire.Message {
+// turnNotes are the runtime notes a turn a person takes part in gets (loop.Agent.Waiting): the
+// requests still waiting for a decision (approvals.Service.Waiting) and the scheduled jobs whose
+// health changed (sched.HealthNotes). The requests and jobs are those of its own conversation, or
+// all of the agent's when an approver writes (in Slack or Telegram, by id) or it is the owner's own
+// conversation (the app, the API). None for a turn no person is in: a scheduled run, a
+// follow-up's or an outcome's turn, a swarm thread, or an unverified author's.
+func (rt *runtime) turnNotes(ctx context.Context, root string) []wire.Message {
 	if messaging.Scheduled(ctx) || messaging.ApprovalOutcome(ctx) || followup.Firing(ctx) != "" || strings.HasPrefix(root, "swarm-bus-") {
 		return nil
 	}
 	if e := messaging.ExecutionOf(ctx); e != nil && messaging.BringsBack(e.Kind) {
 		return nil
 	}
-	approver := rt.operators.has(root)
+	svc := rt.approvals.Load()
+	owner := rt.operators.has(root)
+	approver := owner
 	if in, ok := messaging.InputOf(ctx); ok {
 		if !in.Verified || in.Ambient {
 			return nil
 		}
-		for _, u := range in.Users {
-			approver = approver || slices.Contains(svc.Approvers(), u)
+		if svc != nil {
+			for _, u := range in.Users {
+				approver = approver || slices.Contains(svc.Approvers(), u)
+			}
 		}
 	}
-	return svc.Waiting(root, approver)
+	var rows []wire.Message
+	if svc != nil {
+		rows = svc.Waiting(root, approver)
+	}
+	if rt.sched != nil && rt.jobOrigin != nil {
+		if note := sched.HealthNote(rt.sched.HealthNotes(rt.jobOrigin(root), approver)); note != "" {
+			rows = append(rows, wire.Message{Role: "user", Kind: wire.KindApproval, Content: note})
+		}
+	}
+	return rows
 }
 
 // trustWait is how long a "trust thread" waits for a turn running in its conversation (the
