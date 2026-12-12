@@ -163,7 +163,7 @@ func (l *Library) bundleRevision(s Skill) (string, error) {
 // serialize persistence against durable session quarantine. Context checks alone
 // cannot provide that atomic authorization boundary.
 func (l *Library) StagePatch(ctx context.Context, r PatchRequest) (SkillPatch, error) {
-	if why := messaging.UntrustedWhy(ctx); why != "" {
+	if why := messaging.AuthorityWhy(ctx); why != "" {
 		return SkillPatch{}, messaging.Deferred("staging a persistent skill proposal", why)
 	}
 	if strings.TrimSpace(r.Root) == "" || strings.TrimSpace(r.Audience) == "" || len(r.Root) > 256 || len(r.Audience) > 256 {
@@ -247,7 +247,7 @@ func (l *Library) StagePatch(ctx context.Context, r PatchRequest) (SkillPatch, e
 	if len(body)+1 > proposalBytes {
 		return SkillPatch{}, fmt.Errorf("skill proposal store exceeds limit")
 	}
-	if why := messaging.UntrustedWhy(ctx); why != "" {
+	if why := messaging.AuthorityWhy(ctx); why != "" {
 		return SkillPatch{}, messaging.Deferred("staging a persistent skill proposal", why)
 	}
 	if err := fsx.WriteAtomicBelow(l.Home, ProposalsFile, l.tmp(), append(body, '\n'), 0600); err != nil {

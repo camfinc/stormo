@@ -51,6 +51,16 @@ func (f *fakeCore) CallMarked(_ context.Context, name string, args json.RawMessa
 	return &mcp.Result{Text: `{"done":true}`}, nil
 }
 
+func (f *fakeCore) CallScreened(ctx context.Context, name string, args json.RawMessage, screened string) (*mcp.Result, error) {
+	r, err := f.CallMarked(ctx, name, args, "")
+	if screened != "" {
+		f.mu.Lock()
+		f.calls[len(f.calls)-1] += " screened: " + screened
+		f.mu.Unlock()
+	}
+	return r, err
+}
+
 func (f *fakeCore) got() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

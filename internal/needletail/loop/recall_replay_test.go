@@ -29,7 +29,7 @@ func TestRecallReplayRequestsAndTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc := &memory.Recaller{Store: ms, Auto: true, Root: a.Store.Root}
-	a.Recall = rc.Block
+	a.Recall = rc.BlockWeb
 	session := "recall-replay"
 	query := "What payment do Acme ferry deposits require?"
 	run := func(want string) {

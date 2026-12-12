@@ -418,7 +418,8 @@ func (b *Bus) send(sender string, req SendRequest) (*SendResult, error) {
 			if err != nil {
 				return nil, toolErr("%s is not a file the core keeps for you (it was never yours, or it is past its %d days)", p, int(RelayKeep/(24*time.Hour)))
 			}
-			if f.Marked && untrusted == "" {
+			if f.Marked && (untrusted == "" || strings.HasPrefix(untrusted, ScreenedMarkPrefix)) {
+				// an outsider's file is a mark: it outranks a sender's screened provenance
 				untrusted = "it carries a file from someone who may not instruct agents (" + f.Ref() + ")"
 			}
 			outsiderFile = outsiderFile || f.Marked
@@ -1176,6 +1177,12 @@ const (
 	settleNo   = 30 * time.Second
 	settleKeep = 24 * time.Hour
 )
+
+// ScreenedMarkPrefix starts a sender's screened provenance (a runtime's run that took in web content
+// its entry screen passed: not a mark; needletail's messaging.ScreenedMarkPrefix, pinned equal by
+// its tests). The core keeps it as any mark, but a mark it adds itself (an outsider's relay file)
+// replaces it.
+const ScreenedMarkPrefix = "screened web content, not a mark: "
 
 // settle clears the marks their senders' owners have since endorsed (docs/core.md, "Marked
 // messages"): for a marked message that names the conversation it came from, the sender's

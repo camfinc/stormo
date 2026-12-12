@@ -94,6 +94,11 @@ func Tool(ix *Index, audience func(session string) Visible, persist ...func(sess
 				if err := messaging.MarkUntrusted(ctx, "read marked conversation history"); err != nil {
 					return nil, err
 				}
+			} else if screenedResult(result) {
+				// rows written from screened web content: taken in as such, never a mark
+				if err := messaging.MarkScreened(ctx, "read conversation history written from screened web content"); err != nil {
+					return nil, err
+				}
 			}
 			return result, nil
 		},
@@ -165,6 +170,25 @@ func hookArgs(args string) string {
 	}
 	b, _ := json.Marshal(out)
 	return string(b)
+}
+
+// screenedResult is whether a result shows a row written from screened web content (typed flags).
+func screenedResult(result any) bool {
+	var ms []Msg
+	switch r := result.(type) {
+	case Result:
+		for _, h := range r.Results {
+			ms = append(ms, h.Messages...)
+		}
+	case ScrollResult:
+		ms = r.Messages
+	}
+	for _, m := range ms {
+		if m.Screened {
+			return true
+		}
+	}
+	return false
 }
 
 // Inspect typed result flags, never source text: quoted JSON must not mark an unrelated reader.

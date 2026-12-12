@@ -33,7 +33,7 @@ func testMachine() machine {
 func fullGuide() guide {
 	g := guide{Home: "/opt/data", Shared: []string{"/shared/group", "/shared/sales"}, Split: true, Jailed: true, TmpDir: "/opt/data/.tmp", Luau: true,
 		Grants: []string{"fs.read:home", "fs.write:home", "core:msg_*", "http:api.example.com", "message:slack"}, LuauTimeout: 30, ScriptTimeout: 900,
-		Slack: true, Broadcast: false, Recall: true, CommandTimeout: 180, Machine: testMachine(), TaintedCommands: true,
+		Slack: true, Broadcast: false, Recall: true, CommandTimeout: 180, Machine: testMachine(), TaintedCommands: true, ScreenedWeb: true, ScreenedMinutes: 5,
 		Agent: "atlas", Unit: "sales", Core: true, Clock: "America/Panama", StateRoot: "acme-state"}
 	g.Manual = manualPages(g)
 	return g

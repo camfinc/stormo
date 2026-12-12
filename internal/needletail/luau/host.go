@@ -43,6 +43,9 @@ type CoreCaller interface {
 	// CallMarked calls tool name from a run holding untrusted input for why ("" when it does not):
 	// mcp.Client.CallMarked.
 	CallMarked(ctx context.Context, name string, args json.RawMessage, why string) (*mcp.Result, error)
+	// CallScreened calls tool name from a run that took in screened web content (screened: why;
+	// no mark): mcp.Client.CallScreened.
+	CallScreened(ctx context.Context, name string, args json.RawMessage, screened string) (*mcp.Result, error)
 }
 
 // Runtime is what Luau runs against in one agent home. Fields are set once at boot.
@@ -876,7 +879,23 @@ func (c *Call) core(ctx context.Context, tool string, args map[string]any) (any,
 	if err != nil {
 		return nil, errf("bad_args", "%s: %v", tool, err)
 	}
-	res, err := c.rt.Core.CallMarked(ctx, tool, b, why)
+	screened := ""
+	if why == "" {
+		screened = messaging.ScreenedWhy(ctx)
+	}
+	if err := mcp.ScreenCoreSend(ctx, tool, b); err != nil {
+		// a run that took in screened web content: what it sends to people is screened first
+		if a, ok := messaging.AsApproval(err); ok {
+			return c.approval(ctx, "mcp_core_"+tool, b, a)
+		}
+		return nil, errf("refused", "%v", err)
+	}
+	var res *mcp.Result
+	if screened != "" {
+		res, err = c.rt.Core.CallScreened(ctx, tool, b, screened)
+	} else {
+		res, err = c.rt.Core.CallMarked(ctx, tool, b, why)
+	}
 	if err != nil {
 		if mcp.Away(err) {
 			return nil, errf("core_away", "%s: the swarm core is unreachable right now", tool)
@@ -887,8 +906,24 @@ func (c *Call) core(ctx context.Context, tool string, args map[string]any) (any,
 	if res.IsError {
 		return nil, errf("core", "%s: %s", tool, text)
 	}
-	if mark := mcp.ReadMark(tool, text); mark != "" {
-		// a marked message's words reach the script only in a run marked by them
+	if w, ok := c.rt.Core.(interface {
+		WebResult(ctx context.Context, tool, text string) (string, error)
+	}); ok {
+		if text, err = w.WebResult(ctx, tool, text); err != nil {
+			return nil, errf("refused", "%s: %v", tool, err)
+		}
+	}
+	if p, ok := c.rt.Core.(interface {
+		ReadProvenance(ctx context.Context, tool, text string) error
+	}); ok {
+		if err := p.ReadProvenance(ctx, tool, text); err != nil {
+			return nil, errf("refused", "%s: %v", tool, err)
+		}
+	} else if mark := mcp.ReadMark(tool, text); mark != "" || mcp.ReadScreened(tool, text) != "" {
+		// a marked (or screened) message's words reach the script only in a run marked by them
+		if mark == "" {
+			mark = mcp.ReadScreened(tool, text)
+		}
 		if err := messaging.MarkUntrusted(ctx, mark); err != nil {
 			return nil, errf("refused", "%s: the message carries untrusted input and this run cannot be marked (%v)", tool, err)
 		}

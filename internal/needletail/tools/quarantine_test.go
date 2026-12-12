@@ -134,7 +134,7 @@ func TestTaintedCommandSpecIsCopiedAndWorkCannotAlias(t *testing.T) {
 	env.Jail = &jail.Launcher{Self: "/runtime", Spec: jail.Spec{Home: env.Home, Shared: env.Sandbox.Shared}}
 	env.TaintedDrop = []string{"SWARM_CORE_KEY", "CRM_TOKEN"}
 	env.Environ = func() []string { return []string{"SWARM_CORE_KEY=k", "CRM_TOKEN=c", "PLAIN=1"} }
-	prepared, err := readOnlyCommandEnv(env, "may not obey")
+	prepared, err := readOnlyCommandEnv(env, "may not obey", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestTaintedCommandSpecIsCopiedAndWorkCannotAlias(t *testing.T) {
 	// a symlink planted where the conversation's directory goes is moved aside, never granted
 	os.RemoveAll(work)
 	os.Symlink(env.Sandbox.Shared[0], work)
-	prepared, err = readOnlyCommandEnv(env, "may not obey")
+	prepared, err = readOnlyCommandEnv(env, "may not obey", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestTaintedCommandSpecIsCopiedAndWorkCannotAlias(t *testing.T) {
 	// work/ itself a symlink: no work area at all
 	os.RemoveAll(filepath.Join(env.Home, "work"))
 	os.Symlink(env.Sandbox.Shared[0], filepath.Join(env.Home, "work"))
-	if _, err := readOnlyCommandEnv(env, "may not obey"); err == nil {
+	if _, err := readOnlyCommandEnv(env, "may not obey", false); err == nil {
 		t.Fatal("a symlinked work area accepted")
 	}
 }

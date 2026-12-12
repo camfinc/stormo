@@ -142,6 +142,11 @@ func memoryTool() Tool {
 				}
 				return out, nil
 			}
+			if sw := AuthorityWhy(ctx, env); sw != "" {
+				// the always-shown memory is read as the agent's own every turn: a page never puts
+				// anything there (docs/needletail.md §7, "Screened web content")
+				return nil, messaging.NeedsApproval("a change to your always-shown memory ("+a.Action+")", sw)
+			}
 			var u memory.Usage
 			switch a.Action {
 			case "add":
@@ -224,14 +229,20 @@ func memorySearchTool() Tool {
 			// a marked record taints its reader before its text reaches the model (persisted
 			// first: no mark, no data), unless the owner's screen passed its text (screened); every
 			// marked one is spotlighted as information
-			marked, shown := false, false
+			marked, shown, web := false, false, false
 			for _, r := range res.Results {
 				shown = shown || r.Untrusted
 				marked = marked || r.Untrusted && !r.Screened
+				web = web || r.Web
 			}
 			if marked {
 				if err := messaging.MarkUntrusted(ctx, "read a memory record saved from untrusted input"); err != nil {
 					return nil, fmt.Errorf("a marked record cannot be shown: %w", err)
+				}
+			}
+			if web {
+				if err := messaging.MarkScreened(ctx, "read a memory record saved from screened web content"); err != nil {
+					return nil, fmt.Errorf("a record saved from web content cannot be shown: %w", err)
 				}
 			}
 			if shown {
@@ -328,6 +339,13 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 	// or delete its marked ones; changing an unmarked record, and any pin or unpin, needs a
 	// person. Pinning a marked record needs the owner in any run (approving it endorses it).
 	why := UntrustedWhy(ctx, env)
+	// a run that took in screened web content (and no mark): its records keep that provenance
+	// (memory.Record.Web), and it changes no other record, nor the always-shown memory, on its own
+	// (docs/needletail.md §7, "Screened web content")
+	screened := ""
+	if why == "" {
+		screened = AuthorityWhy(ctx, env)
+	}
 	endorsed := messaging.Endorsed(ctx) != ""
 	switch a.Action {
 	case "update", "delete":
@@ -336,14 +354,29 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 				return nil, messaging.NeedsApproval(fmt.Sprintf("a memory %s of %s (a record kept as trusted)", a.Action, id), why)
 			}
 		}
+		if screened != "" && id != "" {
+			if may, err := mem.ScreenedMay(aud, id); err == nil && !may {
+				return nil, messaging.NeedsApproval(fmt.Sprintf("a memory %s of %s (a record not saved from web content, or always shown)", a.Action, id), screened)
+			}
+		}
 	case "pin", "unpin":
 		if why != "" {
 			return nil, messaging.NeedsApproval(fmt.Sprintf("a memory %s of %s", a.Action, id), why)
+		}
+		if screened != "" {
+			return nil, messaging.NeedsApproval(fmt.Sprintf("a memory %s of %s", a.Action, id), screened)
 		}
 		if a.Action == "pin" && id != "" && !endorsed {
 			if marked, err := mem.Marked(aud, id); err == nil && marked {
 				return nil, messaging.NeedsApprovalRisky(fmt.Sprintf("a pin of %s into the always-shown memory", id), "the record holds untrusted data: the owner's approval endorses it")
 			}
+			if web, err := mem.Web(aud, id); err == nil && web {
+				return nil, messaging.NeedsApprovalRisky(fmt.Sprintf("a pin of %s into the always-shown memory", id), "the record was saved from web content: a page never puts anything in the always-shown memory without a person")
+			}
+		}
+	case "save":
+		if screened != "" && a.Hot {
+			return nil, messaging.NeedsApproval("a save into your always-shown memory (hot)", screened)
 		}
 	}
 	switch a.Action {
@@ -351,7 +384,7 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 		if a.Text == nil {
 			return nil, errors.New("save needs text")
 		}
-		o := memory.SaveOptions{Text: *a.Text, Hot: a.Hot, Force: a.Force, Src: memorySource(env), Audience: aud, Scope: a.Scope, Untrusted: why != ""}
+		o := memory.SaveOptions{Text: *a.Text, Hot: a.Hot, Force: a.Force, Src: memorySource(env), Audience: aud, Scope: a.Scope, Untrusted: why != "", Web: screened != ""}
 		if o.Untrusted {
 			o.Screened = screenNote(ctx, env, *a.Text)
 		}
@@ -376,6 +409,14 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 			if sim.Untrusted && !sim.Screened {
 				if err := messaging.MarkUntrusted(ctx, "read a memory record saved from untrusted input"); err != nil {
 					return nil, fmt.Errorf("a marked record cannot be shown: %w", err)
+				}
+				break
+			}
+		}
+		for _, sim := range res.Similar {
+			if sim.Web {
+				if err := messaging.MarkScreened(ctx, "read a memory record saved from screened web content"); err != nil {
+					return nil, fmt.Errorf("a record saved from web content cannot be shown: %w", err)
 				}
 				break
 			}
@@ -415,7 +456,7 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 		if err := needID(); err != nil {
 			return nil, err
 		}
-		v, err := mem.Update(aud, id, memory.Change{Text: a.Text, Kind: a.Kind, Tags: a.Tags, Importance: a.Importance, Expires: a.Expires}, false)
+		v, err := mem.Update(aud, id, memory.Change{Text: a.Text, Kind: a.Kind, Tags: a.Tags, Importance: a.Importance, Expires: a.Expires, Web: screened != ""}, false)
 		if err != nil {
 			return nil, err
 		}
@@ -423,6 +464,11 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 			// its echo shows a marked record's text: the reader is marked first
 			if err := messaging.MarkUntrusted(ctx, "read a memory record saved from untrusted input"); err != nil {
 				return nil, fmt.Errorf("the record changed, but its marked text cannot be shown: %w", err)
+			}
+		}
+		if v.Web {
+			if err := messaging.MarkScreened(ctx, "read a memory record saved from screened web content"); err != nil {
+				return nil, fmt.Errorf("the record changed, but its text cannot be shown: %w", err)
 			}
 		}
 		return map[string]any{"success": true, "record": v}, nil

@@ -321,6 +321,7 @@ const (
 // (it fails closed); the runtime's own notices go out despite it.
 type Verdict struct {
 	Untrusted string // marked data read by a handler; persist before using its output
+	Screened  string // screened web content read by a handler (no mark): its turn takes it in
 	Action    string
 	Text      string
 	// To and Note are a route's: where the message goes (an agent id, or a Slack target) and the
@@ -386,6 +387,9 @@ type Input struct {
 	Relayed     bool
 	RelayUsers  []string
 	NotesMarked bool
+	// NotesScreened: a handler's notes made from screened web content (a record saved from the
+	// web): the turn takes that in (docs/needletail.md §7, "Screened web content").
+	NotesScreened string
 }
 
 // Untrusted is whether the run handles content the agent must not obey: an author allowed_users

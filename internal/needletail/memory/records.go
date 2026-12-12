@@ -70,7 +70,12 @@ type Record struct {
 	// Screened: a marked record whose text passed the owner's screen (approvals.endorse.exit);
 	// valid only while its hash matches Text (ScreenedNow).
 	Screened *Screened
-	Text     string
+	// Web: saved (or its text last changed) by a run that took in web content the entry screen
+	// passed (docs/needletail.md §7, "Screened web content"): not marked, recalled and searched as
+	// any record, but whoever is shown it takes in screened web content, and it never becomes hot
+	// or pinned without a person. Added 2026-12-12; absent: none.
+	Web  bool
+	Text string
 
 	extra map[string]json.RawMessage // header keys this version does not know, kept
 
@@ -249,6 +254,9 @@ func (r *Record) header(b *bytes.Buffer) {
 	}
 	if r.Untrusted {
 		b.WriteString(`,"untrusted":true`)
+	}
+	if r.Web {
+		b.WriteString(`,"web":true`)
 	}
 	if sc := r.Screened; sc != nil {
 		b.WriteString(`,"screened":{"by":`)
@@ -558,6 +566,7 @@ type recordHeader struct {
 	Scope     string    `json:"scope"`
 	Untrusted bool      `json:"untrusted"`
 	Screened  *Screened `json:"screened"`
+	Web       bool      `json:"web"`
 }
 
 // Screened is a marked record's pass through the owner's screen (approvals.endorse.exit, added
@@ -599,7 +608,7 @@ func parseRecord(e string) (*Record, bool) {
 			return nil, false
 		}
 		h = recordHeader{}
-		for _, k := range []string{"id", "kind", "tags", "imp", "hot", "src", "created", "updated", "expires", "pii", "scope", "untrusted", "screened"} {
+		for _, k := range []string{"id", "kind", "tags", "imp", "hot", "src", "created", "updated", "expires", "pii", "scope", "untrusted", "screened", "web"} {
 			delete(all, k)
 		}
 		if json.Unmarshal([]byte(m[1]), &h) != nil {
@@ -608,7 +617,7 @@ func parseRecord(e string) (*Record, bool) {
 		extra = all
 	}
 	r := &Record{ID: h.ID, Kind: h.Kind, Tags: h.Tags, Imp: h.Imp, Hot: h.Hot, Src: h.Src, Created: h.Created, Updated: h.Updated,
-		Expires: h.Expires, PII: h.PII, Scope: h.Scope, Untrusted: h.Untrusted, Screened: h.Screened, Text: trim(text)}
+		Expires: h.Expires, PII: h.PII, Scope: h.Scope, Untrusted: h.Untrusted, Screened: h.Screened, Web: h.Web, Text: trim(text)}
 	if !ValidID(r.ID) || !slices.Contains(Kinds, r.Kind) || r.Text == "" {
 		return nil, false
 	}

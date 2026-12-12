@@ -100,7 +100,7 @@ func (l *Library) readDecisions() (decisionStore, error) {
 	return s, nil
 }
 func trustedDecision(ctx context.Context) error {
-	if why := messaging.UntrustedWhy(ctx); why != "" {
+	if why := messaging.AuthorityWhy(ctx); why != "" {
 		return messaging.Deferred("owner skill decision", why)
 	}
 	return nil

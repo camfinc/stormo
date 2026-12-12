@@ -163,11 +163,17 @@ var System = []Rule{
 // command's (docs/needletail.md §7): the home read-only, entry by entry, but for its hidden
 // entries and work/; its one Writable directory (its conversation's work/<conversation>, or the
 // home's .tmp) read-write; the shared layers read-only; no TCP (TaintedABI).
+//
+// SharedWritable (only with ReadOnlyHome) is a screened run's command's (docs/needletail.md §7,
+// "Screened web content"): as a tainted one's, but the shared layers read-write, so it can make the
+// swarm's shared work products while it still cannot change what runs later as the agent's own
+// (skills/, scripts/, the home) nor connect anywhere.
 type Spec struct {
-	Home         string
-	Shared       []string
-	ReadOnlyHome bool
-	Writable     []string
+	Home           string
+	Shared         []string
+	ReadOnlyHome   bool
+	SharedWritable bool
+	Writable       []string
 }
 
 // TaintedABI is the Landlock ABI a tainted command's jail needs: 3 denies truncation, 4 TCP
@@ -189,8 +195,12 @@ func (s Spec) Rules() []Rule {
 	// below it (Landlock grants beneath a path, and has no rule that takes a right away)
 	out := []Rule{{Path: s.Home, Required: true}}
 	out = append(out, homeEntries(s.Home)...)
+	shared := RO
+	if s.SharedWritable {
+		shared = RW
+	}
 	for _, d := range s.Shared {
-		out = append(out, Rule{Path: d, Access: RO})
+		out = append(out, Rule{Path: d, Access: shared})
 	}
 	for _, d := range s.Writable {
 		out = append(out, Rule{Path: d, Access: RW, Required: true, NoFollow: true})
@@ -232,6 +242,9 @@ func (s Spec) Args() []string {
 	}
 	if s.ReadOnlyHome {
 		out = append(out, "--read-only-home")
+	}
+	if s.SharedWritable {
+		out = append(out, "--shared-writable")
 	}
 	for _, d := range s.Writable {
 		out = append(out, "--writable", d)
@@ -292,6 +305,7 @@ func parse(args []string) (Spec, string, []string, error) {
 	var s Spec
 	fs.StringVar(&s.Home, "home", "", "")
 	fs.BoolVar(&s.ReadOnlyHome, "read-only-home", false, "")
+	fs.BoolVar(&s.SharedWritable, "shared-writable", false, "")
 	fs.Func("writable", "", func(v string) error { s.Writable = append(s.Writable, v); return nil })
 	fs.Func("shared", "", func(v string) error { s.Shared = append(s.Shared, v); return nil })
 	if err := fs.Parse(args); err != nil {
@@ -311,6 +325,8 @@ func parse(args []string) (Spec, string, []string, error) {
 		}
 	} else if len(s.Writable) != 0 {
 		return Spec{}, "", nil, errors.New("writable overrides require read-only home")
+	} else if s.SharedWritable {
+		return Spec{}, "", nil, errors.New("--shared-writable requires read-only home")
 	}
 	for _, d := range s.Shared {
 		if !strings.HasPrefix(d, "/") {

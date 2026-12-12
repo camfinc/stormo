@@ -40,6 +40,7 @@ func startDecay(rt *runtime) *decay.Decay {
 		Log:   func(s string) { rt.logger.Println(s) },
 	}
 	rt.agent.Decay = func(ctx context.Context, tip string) {
+		endScreened(rt, d, tip)
 		if !d.Due(tip) {
 			return
 		}
@@ -51,6 +52,18 @@ func startDecay(rt *runtime) *decay.Decay {
 	}
 	rt.logger.Printf("taint decay: after %s without new marked data, screened by %s", d.After(), a.Endorse.Screen)
 	return d
+}
+
+// endScreened ends tip's screened web content once taint decay's wait passed with no new screened
+// read and no mark (sessions.Store.EndScreened), audited.
+func endScreened(rt *runtime, d *decay.Decay, tip string) {
+	ended, err := rt.store.EndScreened(tip, d.After())
+	switch {
+	case err != nil:
+		rt.logger.Printf("decay: %s: screened web content not ended: %v", tip, err)
+	case ended:
+		d.Audit(map[string]any{"event": "screened_ended", "conversation": tip, "by": "decay", "after_minutes": int(d.After() / time.Minute)})
+	}
 }
 
 // screen runs the screen capability as the agent's own job through the core (cap_run) and answers
@@ -92,6 +105,17 @@ func sweepDecay(ctx context.Context, rt *runtime, srv *api.Server, d *decay.Deca
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+		for _, tip := range rt.store.ScreenedDue(d.After()) {
+			if ctx.Err() != nil {
+				return
+			}
+			release, err := srv.Hold(tip)
+			if err != nil {
+				continue // a turn runs there (its next start ends it), or the runtime is closing
+			}
+			endScreened(rt, d, tip)
+			release()
 		}
 		for _, tip := range rt.store.Marked() {
 			if ctx.Err() != nil {

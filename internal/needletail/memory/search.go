@@ -50,11 +50,13 @@ type View struct {
 	Untrusted bool `json:"untrusted,omitempty"`
 	// Screened: a marked record whose text passed the owner's screen: showing it marks no reader.
 	Screened bool `json:"screened,omitempty"`
+	// Web: saved from web content the entry screen passed: whoever is shown it takes that in.
+	Web bool `json:"web,omitempty"`
 }
 
 func (st *state) view(r *Record, now time.Time, score float64, short bool) View {
 	v := View{ID: r.ID, Kind: r.Kind, Tags: append([]string{}, r.Tags...), Hot: r.Hot, Imp: r.Imp, Created: r.Created, Updated: r.Updated,
-		Expires: r.Expires, Expired: r.Expired(now), PII: r.PII, Scope: r.Scope, Src: r.Src, Score: round(score), Text: r.Text, Untrusted: r.Untrusted, Screened: r.ScreenedNow()}
+		Expires: r.Expires, Expired: r.Expired(now), PII: r.PII, Scope: r.Scope, Src: r.Src, Score: round(score), Text: r.Text, Untrusted: r.Untrusted, Screened: r.ScreenedNow(), Web: r.Web}
 	if short {
 		v.Text = cut(r.Text, searchCut)
 		v.Cut = v.Text != r.Text

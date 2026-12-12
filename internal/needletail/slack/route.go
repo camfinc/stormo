@@ -101,6 +101,9 @@ func (g *Gateway) routeTaint(ctx context.Context, session string, j job, v messa
 		return "the handler's answer was made from unverified thread context or marked data"
 	case g.o.Untrusted != nil && g.o.Untrusted(session):
 		return messaging.UntrustedConversation
+	case v.Screened != "" || j.notesScreened != "" || messaging.ScreenedWhy(ctx) != "":
+		// screened web content: it travels as such (a reader takes it in, never as a mark)
+		return messaging.ScreenedMarkPrefix + "a handler's route made from screened web content"
 	}
 	return ""
 }

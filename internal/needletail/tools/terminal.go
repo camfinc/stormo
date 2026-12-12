@@ -256,9 +256,15 @@ func CommandContext(ctx context.Context, cmd *exec.Cmd, env *Env) error {
 // closed. The taint is the run's and its conversation's, whatever approval let the command
 // through: an approval lifts the gate (a risky command's), never the jail.
 func commandEnv(ctx context.Context, env *Env) (*Env, error) {
-	why := jailWhy(ctx, env)
+	why, sharedWritable := jailWhy(ctx, env), false
 	if why == "" {
-		return env, nil
+		// a run that took in screened web content: the screened jail (the shared layers
+		// writable, the rest as a tainted run's), so no command changes what runs later as the
+		// agent's own or reaches out (docs/needletail.md §7, "Screened web content")
+		if why = screenedJailWhy(ctx, env); why == "" {
+			return env, nil
+		}
+		sharedWritable = true
 	}
 	if env.Jail == nil {
 		return nil, messaging.Deferred("terminal execution: a read-only Landlock jail is unavailable", why)
@@ -267,7 +273,20 @@ func commandEnv(ctx context.Context, env *Env) (*Env, error) {
 	if err != nil || abi < jail.TaintedABI {
 		return nil, messaging.Deferred(fmt.Sprintf("terminal execution: a tainted run requires Landlock ABI %d or newer (truncation and TCP denied)", jail.TaintedABI), why)
 	}
-	return readOnlyCommandEnv(env, why)
+	return readOnlyCommandEnv(env, why, sharedWritable)
+}
+
+// screenedJailWhy is why a command of an unmarked run must run in the screened jail: the run or
+// its conversation took in screened web content, whether or not an approval endorses the command.
+func screenedJailWhy(ctx context.Context, env *Env) string {
+	ctx = messaging.WithoutEndorsed(ctx)
+	if why := messaging.ScreenedWhy(ctx); why != "" {
+		return why
+	}
+	if env != nil && env.Screened != nil && env.Screened(ctx, env.Session) != "" {
+		return messaging.ScreenedConversation
+	}
+	return ""
 }
 
 // jailWhy is why a command must run in the tainted jail ("" when not): its run's taint or its
@@ -285,7 +304,7 @@ func jailWhy(ctx context.Context, env *Env) string {
 
 // readOnlyCommandEnv copies the launcher, so a tainted background command retains its
 // restriction and cannot alter another trusted command's policy.
-func readOnlyCommandEnv(env *Env, why string) (*Env, error) {
+func readOnlyCommandEnv(env *Env, why string, sharedWritable bool) (*Env, error) {
 	home, err := filepath.Abs(env.Home)
 	if err != nil {
 		return nil, messaging.Deferred("terminal execution: invalid home", why)
@@ -302,6 +321,7 @@ func readOnlyCommandEnv(env *Env, why string) (*Env, error) {
 	launcher := *env.Jail
 	launcher.Spec = env.Jail.Spec
 	launcher.Spec.ReadOnlyHome = true
+	launcher.Spec.SharedWritable = sharedWritable
 	launcher.Spec.Writable = []string{work}
 	copy.Jail = &launcher
 	copy.TmpDir = filepath.Join(work, ".tmp")

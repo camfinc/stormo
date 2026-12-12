@@ -42,6 +42,8 @@ type SaveOptions struct {
 	// Screened: the owner's screen passed the text (approvals.endorse.exit); kept with a marked
 	// record only, and only when its Hash is the saved text's (ScreenHash of CleanText's).
 	Screened *Screened
+	// Web: a save by a run that took in screened web content (Record.Web).
+	Web bool
 }
 
 // Similar is a record a save found too close to its text.
@@ -53,6 +55,8 @@ type Similar struct {
 	// Screened (its text passed the owner's screen).
 	Untrusted bool `json:"untrusted,omitempty"`
 	Screened  bool `json:"screened,omitempty"`
+	// Web: saved from screened web content: whoever is shown it takes that in (Record.Web).
+	Web bool `json:"web,omitempty"`
 }
 
 // SaveResult is a save's answer: created (ID the new record), exists (ID the record with the same
@@ -206,7 +210,7 @@ func (s *Store) Save(o SaveOptions) (SaveResult, error) {
 	}
 	r := st.create(kind, c, o.Src, now)
 	st.unbury(target, c)
-	r.Tags, r.Imp, r.Expires, r.Scope, r.Untrusted = tags, imp, exp, scope, o.Untrusted
+	r.Tags, r.Imp, r.Expires, r.Scope, r.Untrusted, r.Web = tags, imp, exp, scope, o.Untrusted, o.Web && !o.Untrusted
 	if o.Untrusted && o.Screened != nil && o.Screened.Hash == ScreenHash(c) {
 		// the pass binds only to the very text the screen judged (CleanText's)
 		sc := *o.Screened
@@ -268,7 +272,7 @@ func (st *state) similar(text string, n int, ok func(*Record) bool) []Similar {
 		if len(out) == n {
 			break
 		}
-		out = append(out, Similar{ID: c.d.rec.ID, Text: cut(c.d.rec.Text, searchCut), Score: round(c.c), Untrusted: c.d.rec.Untrusted, Screened: c.d.rec.ScreenedNow()})
+		out = append(out, Similar{ID: c.d.rec.ID, Text: cut(c.d.rec.Text, searchCut), Score: round(c.c), Untrusted: c.d.rec.Untrusted, Screened: c.d.rec.ScreenedNow(), Web: c.d.rec.Web})
 	}
 	return out
 }
@@ -280,6 +284,9 @@ type Change struct {
 	Tags       *[]string
 	Importance *int
 	Expires    *string
+	// Web: the change comes from a run that took in screened web content: a new text keeps that
+	// provenance (Record.Web).
+	Web bool
 }
 
 // ErrHotRecord refuses a script's change to a hot record (those are the model's).
@@ -343,6 +350,9 @@ func (s *Store) Update(a Audience, id string, ch Change, archiveOnly bool) (View
 	if ch.Text != nil {
 		if n.Text, err = s.recordText(*ch.Text, r.Hot > 0 || archiveOnly); err != nil {
 			return View{}, err
+		}
+		if ch.Web && !n.Untrusted {
+			n.Web = true
 		}
 	}
 	if ch.Kind != nil {
@@ -479,6 +489,7 @@ func (s *Store) pin(a Audience, id string, endorse bool) (View, Usage, error) {
 	}
 	r.Hot = len(before) + 1
 	r.Untrusted = false // only an endorsed pin reaches here with a marked record: its mark goes with it
+	r.Web = false       // a pin of a record saved from the web is a person's decision: it is theirs now
 	st.use.used(r.ID, now)
 	return st.view(r, now, 0, false), u, s.commit(st, t)
 }
@@ -499,6 +510,53 @@ func (s *Store) Marked(a Audience, id string) (bool, error) {
 		return false, err
 	}
 	return r.Untrusted, nil
+}
+
+// Web is whether record id (which a may see) holds screened web content (Record.Web).
+func (s *Store) Web(a Audience, id string) (bool, error) {
+	defer s.lock()()
+	st, err := s.load()
+	if err != nil {
+		return false, err
+	}
+	r, err := s.byID(st, a, id)
+	if err != nil {
+		return false, err
+	}
+	return r.Web, nil
+}
+
+// ScreenedMay is whether a run that took in screened web content may change record id (which a may
+// see) on its own: only one saved from the web and not in the always-shown memory (Record.Web).
+func (s *Store) ScreenedMay(a Audience, id string) (bool, error) {
+	defer s.lock()()
+	st, err := s.load()
+	if err != nil {
+		return false, err
+	}
+	r, err := s.byID(st, a, id)
+	if err != nil {
+		return false, err
+	}
+	return r.Web && r.Hot == 0, nil
+}
+
+// AnyWeb is whether any record of ids holds screened web content (a recall's: Recaller.BlockWeb).
+func (s *Store) AnyWeb(ids []string) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	defer s.lock()()
+	st, err := s.load()
+	if err != nil {
+		return true // unknown: as if it did
+	}
+	for _, id := range ids {
+		if r := st.byID[id]; r != nil && r.Web {
+			return true
+		}
+	}
+	return false
 }
 
 // Endorse clears a record's mark: the owner approved it (an approval card's pin).

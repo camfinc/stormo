@@ -40,6 +40,13 @@ const RecallFooter = "</memory-context>"
 // the gate), and their ids. skip optionally excludes caller-selected records. Each
 // recalled record counts a recall, not a use.
 func (s *Store) Recall(a Audience, input string, skip func(id string) bool, max, budget int) (string, []string) {
+	block, ids, _ := s.RecallWeb(a, input, skip, max, budget)
+	return block, ids
+}
+
+// RecallWeb is Recall, and whether a recalled record holds screened web content (Record.Web),
+// read in the same snapshot as the block.
+func (s *Store) RecallWeb(a Audience, input string, skip func(id string) bool, max, budget int) (string, []string, bool) {
 	if max <= 0 {
 		max = DefaultRecallMax
 	}
@@ -47,7 +54,7 @@ func (s *Store) Recall(a Audience, input string, skip func(id string) bool, max,
 		budget = DefaultRecallBudget
 	}
 	if trivial.MatchString(input) {
-		return "", nil
+		return "", nil, false
 	}
 	if r := []rune(input); len(r) > recallQuery {
 		input = string(r[len(r)-recallQuery:])
@@ -57,12 +64,12 @@ func (s *Store) Recall(a Audience, input string, skip func(id string) bool, max,
 		terms = append(terms, t)
 	}
 	if len(terms) < 2 {
-		return "", nil
+		return "", nil, false
 	}
 	defer s.lockRead()()
 	st, err := s.load()
 	if err != nil {
-		return "", nil
+		return "", nil, false
 	}
 	archive := 0
 	for _, r := range st.recs {
@@ -71,7 +78,7 @@ func (s *Store) Recall(a Audience, input string, skip func(id string) bool, max,
 		}
 	}
 	if archive == 0 {
-		return "", nil
+		return "", nil, false
 	}
 	now := s.now()
 	hits := []*hit{}
@@ -83,7 +90,7 @@ func (s *Store) Recall(a Audience, input string, skip func(id string) bool, max,
 		hits = append(hits, h)
 	}
 	var b strings.Builder
-	ids := []string{}
+	ids, web := []string{}, false
 	picked := []map[string]bool{}
 	used := 0
 	for _, c := range st.rank(hits, now) {
@@ -117,15 +124,16 @@ func (s *Store) Recall(a Audience, input string, skip func(id string) bool, max,
 		b.WriteString(line)
 		picked = append(picked, set)
 		ids = append(ids, c.r.ID)
+		web = web || c.r.Web
 	}
 	if len(ids) == 0 {
-		return "", nil
+		return "", nil, false
 	}
 	for _, id := range ids {
 		st.use.recalled(id, now)
 	}
 	s.flushUsage(st, false)
-	return RecallHeader + b.String() + RecallFooter, ids
+	return RecallHeader + b.String() + RecallFooter, ids, web
 }
 
 func max1(n int) int { return max(1, n) }
@@ -194,12 +202,19 @@ type Recaller struct {
 
 // Block selects current, visible records afresh for this turn.
 func (rc *Recaller) Block(session, input string, job bool) string {
+	block, _ := rc.BlockWeb(session, input, job)
+	return block
+}
+
+// BlockWeb is Block, and whether a recalled record holds screened web content (Record.Web): the
+// turn then takes that in (messaging.MarkScreened) before the block reaches the model.
+func (rc *Recaller) BlockWeb(session, input string, job bool) (string, bool) {
 	if rc == nil || rc.Store == nil || !rc.Auto || job && !rc.Jobs {
-		return ""
+		return "", false
 	}
-	block, ids := rc.Store.Recall(rc.Store.AudienceOf(session), input, nil, rc.Max, rc.Budget)
+	block, ids, web := rc.Store.RecallWeb(rc.Store.AudienceOf(session), input, nil, rc.Max, rc.Budget)
 	if len(ids) > 0 && rc.Log != nil {
 		rc.Log(fmt.Sprintf("memory: recalled %s for session=%s", strings.Join(ids, ","), session))
 	}
-	return block
+	return block, web
 }

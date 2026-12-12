@@ -47,15 +47,20 @@ func (s *Scheduler) hold(ctx context.Context, j *Job, o outcome, targets []Targe
 	for _, t := range targets {
 		d.Targets = append(d.Targets, lane(t))
 	}
+	why, what := messaging.UntrustedWhy(ctx), "The run read untrusted data"
+	if why == "" {
+		// a run that took in screened web content whose report the screen did not pass
+		why, what = messaging.HeldOutbound, "The run read web content and the screen did not clear its report"
+	}
 	if s.askDelivery == nil {
-		return "The run read untrusted data, so its report was not delivered (approvals are not available); it is kept in the run's private record."
+		return what + ", so its report was not delivered (approvals are not available); it is kept in the run's private record."
 	}
-	id, err := s.askDelivery(ctx, d, messaging.UntrustedWhy(ctx))
+	id, err := s.askDelivery(ctx, d, why)
 	if err != nil {
-		s.logf("job %s: the tainted run's report could not be put to the owner: %s", j.ID(), s.o.Env.Redact(err.Error()))
-		return "The run read untrusted data, so its report was not delivered and could not be put to the owner for approval; it is kept in the run's private record."
+		s.logf("job %s: the held report could not be put to the owner: %s", j.ID(), s.o.Env.Redact(err.Error()))
+		return what + ", so its report was not delivered and could not be put to the owner for approval; it is kept in the run's private record."
 	}
-	return fmt.Sprintf("The run read untrusted data: its report waits for the owner's approval (%s).", id)
+	return fmt.Sprintf("%s: its report waits for the owner's approval (%s).", what, id)
 }
 
 // DeliverApproved sends a held report the owner approved (approvals.KindDelivery): exactly its

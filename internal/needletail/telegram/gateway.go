@@ -80,6 +80,10 @@ type Options struct {
 	// (origin its conversation, where its destination): true posts it without marking where it
 	// lands. nil: it is marked there, as before.
 	ScreenOut func(ctx context.Context, origin, where, text string) bool
+	// Rescreen, when set, is whether a turn's reply or a scheduled report the agent's before_send
+	// handlers rewrote may go to people from session (true unless the conversation holds screened
+	// web content and the outbound screen does not pass the rewrite; docs/needletail.md §7).
+	Rescreen func(ctx context.Context, session, text string) bool
 	// Chats are the conversations the agent has on Telegram (their session ids): send_message's
 	// targets.
 	Chats func() []string
@@ -157,6 +161,7 @@ type job struct {
 	text                      string // the text, the agent's own mention removed
 	notes                     []string
 	notesMarked               bool
+	notesScreened             string
 	files                     string
 }
 
@@ -678,6 +683,9 @@ func inputOf(jobs []job) messaging.Input {
 			in.Users = append(in.Users, who)
 		}
 		in.NotesMarked = in.NotesMarked || j.notesMarked
+		if in.NotesScreened == "" {
+			in.NotesScreened = j.notesScreened
+		}
 	}
 	return in
 }
@@ -726,6 +734,8 @@ func (g *Gateway) dispatch(session string, jobs []job) []job {
 				continue
 			}
 			j.notesMarked = true
+		} else if v.Screened != "" {
+			j.notesScreened = v.Screened
 		}
 		switch v.Action {
 		case "reply":
@@ -951,7 +961,7 @@ func (g *Gateway) turn(session string, jobs []job, images []llm.Image) {
 	res, err := func() (*loop.Result, error) {
 		defer slot.Release()
 		defer stopTyping()
-		opts := loop.Options{Untrusted: in.Untrusted() || in.NotesMarked, Images: images}
+		opts := loop.Options{ToPeople: true, Untrusted: in.Untrusted() || in.NotesMarked, Screened: in.NotesScreened, Images: images}
 		if opts.Untrusted {
 			opts.Taint = g.taintOf(j, in)
 		}

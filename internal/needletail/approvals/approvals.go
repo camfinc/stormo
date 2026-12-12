@@ -472,6 +472,8 @@ type Ask struct {
 	// a turn may ask for something new, never again for a tool this conversation's owner already
 	// denied or left unanswered: no card loop.
 	Outcome bool
+	// HumanOnly: no first pass (messaging.ApprovalNeeded.HumanOnly): only a person decides it.
+	HumanOnly bool
 }
 
 // Request puts an action to the approvers: it is kept, its card posted to each approver's DM, and
@@ -530,7 +532,7 @@ func (s *Service) Request(ctx context.Context, a Ask) (*Request, error) {
 	snap := r.copy()
 	s.mu.Unlock()
 	s.audit("requested", snap, "")
-	if s.o.FirstPass != nil {
+	if s.o.FirstPass != nil && !a.HumanOnly {
 		by, held := s.o.FirstPass(ctx, snap)
 		if by != "" {
 			if out, ok := s.firstPassed(ctx, snap.ID, by); ok {

@@ -29,6 +29,10 @@ type ApprovalNeeded struct {
 	// Filtered: the before_send handlers already ran on Payload; the approved call posts it as
 	// it is, without running them again (WithFiltered).
 	Filtered bool
+	// HumanOnly: only a person decides it, never approvals.first_pass (a send the outbound
+	// screen held, a screened run's prompt follow-up: a second screen must not release what the
+	// first held, docs/needletail.md §7 "Screened web content").
+	HumanOnly bool
 }
 
 func (e *ApprovalNeeded) Error() string {

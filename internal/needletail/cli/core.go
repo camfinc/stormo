@@ -55,6 +55,14 @@ func connectCore(rt *runtime) *coreLink {
 	if rt.scan != nil {
 		// approvals.endorse.exit: a marked run's swarm message is screened as it leaves
 		client.ExitScan = rt.scan.message
+		client.ScreenIn = rt.scan.entry
+	}
+	if w := rt.cfg.Web; w != nil && len(w.Capabilities) > 0 {
+		// a browser job's answer is web content: judged as a page is (§7, "Screened web content")
+		client.WebCapabilities = map[string]bool{}
+		for _, name := range w.Capabilities {
+			client.WebCapabilities[name] = true
+		}
 	}
 	rt.core.Store(client) // a handler's route to another agent (coreForward)
 	if rt.files != nil {

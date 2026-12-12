@@ -101,6 +101,13 @@ func (s *Scheduler) Tool(origin func(session string) json.RawMessage) tools.Tool
 			if why == "" && env != nil && env.Untrusted != nil {
 				why = env.Untrusted(ctx, env.Session)
 			}
+			if act := strings.ToLower(strings.TrimSpace(a.Action)); why == "" && act != "" && act != "list" {
+				// a run that took in screened web content changes no job on its own: a person
+				// approves exactly this change (docs/needletail.md §7, "Screened web content")
+				if sw := tools.AuthorityWhy(ctx, env); sw != "" {
+					return nil, messaging.NeedsApproval("a change to your scheduled jobs (cronjob_manage "+act+")", sw)
+				}
+			}
 			a.expectReport = messaging.Bound(ctx, "report_sha256")
 			return s.manage(a, from, why)
 		}}

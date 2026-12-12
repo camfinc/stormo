@@ -90,6 +90,33 @@ func markRead(ctx context.Context, binding string, marked bool) error {
 	return nil
 }
 
+// markWeb records that the run took in screened web content before a record saved from it reaches
+// the script (memory.Record.Web; docs/needletail.md §7, "Screened web content").
+func markWeb(ctx context.Context, binding string, web bool) error {
+	if !web {
+		return nil
+	}
+	if err := messaging.MarkScreened(ctx, "read a memory record saved from screened web content"); err != nil {
+		return errf("refused", "%s: a record saved from web content cannot be shown: %v", binding, err)
+	}
+	return nil
+}
+
+// screenedSave is whether a script's save or change keeps screened web provenance: its run took
+// such content in and carries no mark (a marked run's saves are marked instead).
+func (c *Call) screenedSave(ctx context.Context) bool {
+	return c.quarantined(ctx) == "" && messaging.ScreenedWhy(ctx) != ""
+}
+
+// screenedChange refuses a screened run's change (binding) of a record not saved from the web
+// (memory.Store.ScreenedMay): a script cannot put it to a person.
+func (c *Call) screenedChange(mem *memory.Store, binding, id string) error {
+	if may, err := mem.ScreenedMay(c.audience(mem), id); err == nil && !may {
+		return errf("refused", "%s: this run read web content: it changes only records saved from the web; a person changes %s", binding, id)
+	}
+	return nil
+}
+
 func memorySearch(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 	mem, err := c.memory("memory.search", "read")
 	if err != nil {
@@ -145,6 +172,9 @@ func memorySearch(ctx context.Context, c *Call, in json.RawMessage) (any, error)
 	if err := markRead(ctx, "search_memory", slices.ContainsFunc(res.Results, func(v memory.View) bool { return v.Untrusted && !v.Screened })); err != nil {
 		return nil, err
 	}
+	if err := markWeb(ctx, "search_memory", slices.ContainsFunc(res.Results, func(v memory.View) bool { return v.Web })); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
@@ -185,11 +215,14 @@ func memorySave(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 		return nil, err
 	}
 	res, err := mem.Save(memory.SaveOptions{Text: text, Kind: o.Kind, Tags: tags, Importance: o.Importance, Expires: o.Expires, Force: o.Force,
-		Src: "luau:" + c.Tool, ArchiveOnly: true, Audience: c.audience(mem), Scope: o.Scope, Untrusted: c.quarantined(ctx) != ""})
+		Src: "luau:" + c.Tool, ArchiveOnly: true, Audience: c.audience(mem), Scope: o.Scope, Untrusted: c.quarantined(ctx) != "", Web: c.screenedSave(ctx)})
 	if err != nil {
 		return nil, memoryErr("save_memory", err)
 	}
 	if err := markRead(ctx, "save_memory", c.Caps.Memory("read") && slices.ContainsFunc(res.Similar, func(s memory.Similar) bool { return s.Untrusted && !s.Screened })); err != nil {
+		return nil, err
+	}
+	if err := markWeb(ctx, "save_memory", c.Caps.Memory("read") && slices.ContainsFunc(res.Similar, func(s memory.Similar) bool { return s.Web })); err != nil {
 		return nil, err
 	}
 	if !c.Caps.Memory("read") && len(res.Similar) > 0 {
@@ -268,11 +301,20 @@ func memoryUpdate(ctx context.Context, c *Call, in json.RawMessage) (any, error)
 	if err := c.noSecret("update_memory", texts...); err != nil {
 		return nil, err
 	}
+	ch.Web = c.screenedSave(ctx)
+	if ch.Web {
+		if err := c.screenedChange(mem, "update_memory", id); err != nil {
+			return nil, err
+		}
+	}
 	v, err := mem.Update(c.audience(mem), id, ch, true)
 	if err != nil {
 		return nil, memoryErr("update_memory", err)
 	}
 	if err := markRead(ctx, "update_memory", c.Caps.Memory("read") && v.Untrusted && !v.Screened); err != nil {
+		return nil, err
+	}
+	if err := markWeb(ctx, "update_memory", c.Caps.Memory("read") && v.Web); err != nil {
 		return nil, err
 	}
 	if !c.Caps.Memory("read") {
@@ -283,7 +325,7 @@ func memoryUpdate(ctx context.Context, c *Call, in json.RawMessage) (any, error)
 	return v, nil
 }
 
-func memoryDelete(_ context.Context, c *Call, in json.RawMessage) (any, error) {
+func memoryDelete(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 	mem, err := c.memory("memory.delete", "write")
 	if err != nil {
 		return nil, err
@@ -295,6 +337,11 @@ func memoryDelete(_ context.Context, c *Call, in json.RawMessage) (any, error) {
 	id, _ := a.ID.(string)
 	if id == "" {
 		return nil, errf("bad_args", "delete_memory needs an id")
+	}
+	if c.screenedSave(ctx) {
+		if err := c.screenedChange(mem, "delete_memory", id); err != nil {
+			return nil, err
+		}
 	}
 	if err := mem.Delete(c.audience(mem), id, true); err != nil {
 		return nil, memoryErr("delete_memory", err)

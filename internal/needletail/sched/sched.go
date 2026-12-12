@@ -67,6 +67,9 @@ type Slot interface {
 
 // Options configure a Scheduler.
 type Options struct {
+	// Outbound, when set, is the runtime's outbound screen (messaging.OutboundScreen): a run that
+	// took in screened web content has its report screened before it goes (else it is held).
+	Outbound func() messaging.OutboundScreen
 	// OnDelivery records private transport evidence. It must not call back into the scheduler.
 	OnDelivery func(DeliveryEvent)
 
@@ -292,8 +295,10 @@ type waiter struct {
 type gateResult struct {
 	runContext, scriptBlock string
 	untrusted               string
-	commit                  func()
-	recover                 string
+	// screened: screened web content the gate took in (no mark): kept while the job waits
+	screened string
+	commit   func()
+	recover  string
 }
 
 // wait puts a job in line for the lane (keeping its place when it is already in line).
@@ -658,6 +663,9 @@ func (s *Scheduler) trusted(j *Job) bool {
 func (s *Scheduler) runContext(j *Job) context.Context {
 	// no person is in the loop of a scheduled run: what would need approval is refused there
 	ctx := withRunJob(messaging.WithScheduled(s.runCtx), j.ID())
+	if s.o.Outbound != nil {
+		ctx = messaging.WithOutboundScreen(ctx, s.o.Outbound())
+	}
 	if !s.trusted(j) && j.Bool("untrusted") {
 		return messaging.WithQuarantine(messaging.WithUntrusted(ctx, "this scheduled run's job was made from words you may not obey"), nil)
 	}
@@ -954,6 +962,9 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 	if cached != nil && cached.untrusted != "" {
 		_ = messaging.MarkUntrusted(ctx, cached.untrusted)
 	}
+	if cached != nil && cached.screened != "" {
+		_ = messaging.MarkScreened(ctx, cached.screened)
+	}
 	name, id := j.Name(), j.ID()
 	defer func() {
 		if p := recover(); p != nil {
@@ -1010,7 +1021,8 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 		// A baseline becomes future model context. Quarantined observations may
 		// be used in this run, but must never become a clean run's previous text.
 		commit = func() {
-			if messaging.UntrustedWhy(ctx) == "" {
+			// nor screened web content: a baseline is a later run's trusted context
+			if messaging.UntrustedWhy(ctx) == "" && messaging.ScreenedWhy(ctx) == "" {
 				store()
 			}
 		}
@@ -1063,7 +1075,7 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 // the gate's result, which the job keeps while it waits.
 func (s *Scheduler) lane(ctx context.Context, j *Job, slot *Slot, session, prompt string, release func(), gate *gateResult) outcome {
 	release()
-	gate.untrusted = messaging.UntrustedWhy(ctx)
+	gate.untrusted, gate.screened = messaging.UntrustedWhy(ctx), messaging.ScreenedWhy(ctx)
 	if *slot == nil {
 		id := j.ID()
 		if s.ahead(id, dueAt(j, s.o.Now())) {
@@ -1150,7 +1162,7 @@ func (s *Scheduler) runTurn(ctx context.Context, j *Job, slot *Slot, session, pr
 	s.unwait(id)
 	s.warnOnce("busy:"+id, "")
 	s.warnOnce("yield:"+id, "")
-	if messaging.UntrustedWhy(ctx) == "" {
+	if messaging.UntrustedWhy(ctx) == "" && messaging.ScreenedWhy(ctx) == "" {
 		gate.commit()
 	}
 	runContext, scriptBlock := gate.runContext, gate.scriptBlock
@@ -1570,6 +1582,13 @@ func (s *Scheduler) deliver(ctx context.Context, j *Job, o outcome) (errText, he
 			return "", s.hold(ctx, j, o, targets)
 		}
 		return s.enqueue(ctx, j, o, targets, true), ""
+	}
+	if messaging.ScreenedWhy(ctx) != "" && !Silent(o.text) {
+		// a run that took in screened web content: its report goes only as the screen passes it,
+		// else it is held for a person as a marked run's (docs/needletail.md §7, "Screened web content")
+		if messaging.ScreenOutbound(ctx, "the report of scheduled job "+j.Name(), o.text) != nil {
+			return "", s.hold(ctx, j, o, targets)
+		}
 	}
 	return s.enqueueDelivery(ctx, j, o, targets), ""
 }

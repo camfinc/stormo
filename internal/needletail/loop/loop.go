@@ -82,6 +82,9 @@ func (o observers) TurnEnd(session string, err error) {
 
 // Agent runs turns for one agent home.
 type Agent struct {
+	// Outbound, when set, judges what a run that took in screened web content sends to people
+	// (messaging.ScreenOutbound): installed on every turn's context.
+	Outbound          messaging.OutboundScreen
 	activeTurns       atomic.Int64
 	learningLocks     [64]sync.Mutex
 	Learning          *runtimelearn.Store
@@ -107,7 +110,7 @@ type Agent struct {
 	// Recall, when set, is the memory recalled for a turn's input (memory.Recaller.Block): put in
 	// front of the turn's user message in every request of the turn, never in the system prompt
 	// (which would change every turn and defeat the prompt cache) nor in the session file.
-	Recall func(session, input string, job bool) string
+	Recall func(session, input string, job bool) (string, bool)
 	// Notes, when set, are rows the runtime keeps for a conversation's next turn (an approval's
 	// outcome that could not be written while a turn ran): appended before the turn's input, then
 	// done is called.
@@ -124,6 +127,14 @@ type Agent struct {
 
 // Options shape one turn.
 type Options struct {
+	// ToPeople: the turn's reply is posted to people (a Slack or Telegram conversation, a core
+	// channel's chat): in a run that took in screened web content it is screened first, and one
+	// the screen does not pass is replaced by HeldReply (docs/needletail.md §7, "Screened web
+	// content").
+	ToPeople bool
+	// Screened, when set, is screened web content the turn's input was made from (a handler's
+	// notes from a record saved from the web): recorded on the conversation before the turn runs.
+	Screened string
 	// Tools limits the tools offered (empty: all).
 	Tools    []string
 	Observer Observer
@@ -157,6 +168,34 @@ type Result struct {
 	Tokens int
 	// Steps is the number of model calls.
 	Steps int
+	// Held: the reply was held for the owner (Options.ToPeople): Text is HeldReply, and nothing
+	// the turn queued to speak may go out either.
+	Held bool
+}
+
+// HeldReply replaces a reply the outbound screen did not pass (Options.ToPeople).
+const HeldReply = "I wrote a reply, but I'm holding it for the owner's review: it came right after I read web content, and " +
+	"a safety check did not clear it."
+
+// screenReply is the residual check on a reply to people from a run that took in screened web
+// content (a mark beside it or not): the outbound screen passes it, or it is replaced by HeldReply
+// (the reply stays in the transcript, audited by the screen). The conversation is not marked by
+// it: it stays screened, so the next reply is screened too. A silent reply is never screened.
+func (a *Agent) screenReply(ctx context.Context, res *Result) {
+	text := strings.TrimSpace(res.Text)
+	if text == "" || text == NoAnswer || messaging.ScreenedWhy(ctx) == "" || silentReply(text) {
+		return
+	}
+	if a.Outbound != nil && a.Outbound(ctx, "the turn's reply to the people in this conversation", res.Text) == messaging.ScreenPass {
+		return
+	}
+	a.logf("reply held for the owner: session=%s (screened web content, the outbound screen did not pass it)", res.Session)
+	res.Text, res.Held = HeldReply, true
+}
+
+// silentReply is a reply nobody is sent ([SILENT], NO_REPLY).
+func silentReply(text string) bool {
+	return text == "[SILENT]" || text == "NO_REPLY"
 }
 
 // Compaction thresholds, as fractions of the context window.
@@ -289,10 +328,31 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 		}
 		return a.Store.AddTaint(res.Session, wire.Taint{Why: why})
 	})
+	ctx = messaging.WithOutboundScreen(ctx, a.Outbound)
 	if a.Store.Untrusted(tip) {
 		if err := messaging.MarkUntrusted(ctx, messaging.UntrustedConversation); err != nil {
 			return res, err
 		}
+	}
+	// the conversation's screened web content, in this run's memory only (already on record: no
+	// new input), then what a read brings in is recorded on the conversation (never a mark)
+	if why := a.Store.Screened(tip); why != "" {
+		if err := messaging.MarkScreened(ctx, why); err != nil {
+			return res, err
+		}
+	}
+	ctx = messaging.WithScreenedPersist(ctx, func(why string) error { return a.Store.MarkScreened(res.Session, why) })
+	if opts.Screened != "" {
+		if err := messaging.MarkScreened(ctx, opts.Screened); err != nil {
+			return res, err
+		}
+	}
+	if opts.ToPeople {
+		defer func() {
+			if err == nil && res != nil {
+				a.screenReply(ctx, res)
+			}
+		}()
 	}
 	defer func() {
 		if err := a.Store.Sync(res.Session); err != nil {
@@ -308,7 +368,14 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 	system := a.SystemPrompt()
 	recalled := ""
 	if a.Recall != nil {
-		recalled = a.Recall(tip, input, opts.Job)
+		var web bool
+		recalled, web = a.Recall(tip, input, opts.Job)
+		if web {
+			// a recalled record saved from screened web content: taken in before it is shown
+			if err := messaging.MarkScreened(ctx, "recalled a memory record saved from screened web content"); err != nil {
+				recalled = ""
+			}
+		}
 	}
 	if a.Refresh != nil {
 		a.Refresh(ctx)
@@ -384,7 +451,7 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 		}
 		// the agent's own words in a tainted run carry its marks (read back as thread context or
 		// found by session_search, they are marked data too)
-		msg := wire.Message{Role: "assistant", Content: resp.Content, ToolCalls: calls, Untrusted: messaging.UntrustedWhy(ctx) != ""}
+		msg := wire.Message{Role: "assistant", Content: resp.Content, ToolCalls: calls, Untrusted: messaging.UntrustedWhy(ctx) != "", Screened: messaging.ScreenedWhy(ctx) != ""}
 		if msg.Content == "" && len(calls) == 0 {
 			msg.Content = NoAnswer
 		}
@@ -470,7 +537,7 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 				}
 			}
 			obs.ToolDone(res.Session, withPaths(seen, touched), out, failed, time.Since(started))
-			stored, err := a.Store.Append(res.Session, wire.Message{Role: "tool", ToolCallID: c.ID, Content: out, Untrusted: messaging.UntrustedWhy(ctx) != ""})
+			stored, err := a.Store.Append(res.Session, wire.Message{Role: "tool", ToolCallID: c.ID, Content: out, Untrusted: messaging.UntrustedWhy(ctx) != "", Screened: messaging.ScreenedWhy(ctx) != ""})
 			if err != nil {
 				return res, err
 			}

@@ -31,6 +31,9 @@ type FollowUpPost struct {
 	// Users are who asked (followup.Conversation.Users), who must still be admitted.
 	Users     []string
 	Untrusted bool
+	// Screened: made by, or posted into, a run or conversation that took in screened web content:
+	// its text is screened as a marked one's is (docs/needletail.md §7, "Screened web content").
+	Screened bool
 }
 
 // FollowUp posts a follow-up: the agent's before_send handlers first, then the messaging policy.
@@ -65,7 +68,7 @@ func (g *Gateway) FollowUp(ctx context.Context, p FollowUpPost) error {
 		if err := g.checkIn(channel, thread); err != nil {
 			return err
 		}
-		if (p.Untrusted || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin)) && !g.screenedOut(ctx, p.Origin, "its own conversation", text) {
+		if (p.Untrusted || p.Screened || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin)) && !g.screenedOut(ctx, p.Origin, "its own conversation", text) {
 			if err := g.quarantineDestination(channel, thread); err != nil {
 				return err
 			}
@@ -93,7 +96,7 @@ func (g *Gateway) FollowUp(ctx context.Context, p FollowUpPost) error {
 	case channel == "":
 		channel = g.o.HomeChannel
 	}
-	if (p.Untrusted || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin)) && !g.screenedOut(ctx, p.Origin, t.String(), text) {
+	if (p.Untrusted || p.Screened || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin)) && !g.screenedOut(ctx, p.Origin, t.String(), text) {
 		if err := g.quarantineDestination(channel, t.Thread); err != nil {
 			return err
 		}

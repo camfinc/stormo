@@ -138,6 +138,10 @@ type Options struct {
 	// (origin its conversation, where its destination): true posts it without marking where it
 	// lands. nil: it is marked there, as before.
 	ScreenOut func(ctx context.Context, origin, where, text string) bool
+	// Rescreen, when set, is whether a turn's reply or a scheduled report the agent's before_send
+	// handlers rewrote may go to people from session (true unless the conversation holds screened
+	// web content and the outbound screen does not pass the rewrite; docs/needletail.md §7).
+	Rescreen func(ctx context.Context, session, text string) bool
 	// Files keeps the files messages carry (files/<conversation>/); nil: none are fetched (the
 	// turn is told they were not). STT transcribes voice notes (nil: off). Sees is whether the
 	// model is shown images (nil: yes).
@@ -231,6 +235,8 @@ type job struct {
 	files string
 	// notesMarked: the notes came from a handler given unverified thread context
 	notesMarked bool
+	// notesScreened: the handler's notes came from screened web content (its turn takes it in)
+	notesScreened string
 }
 
 // worker is a conversation's queue: the messages waiting for its next turn, and how many the
@@ -1175,6 +1181,8 @@ func (g *Gateway) dispatch(session string, jobs []job, lines []messaging.Context
 		}
 		if contextCarried || v.Untrusted != "" {
 			j.notesMarked = true
+		} else if v.Screened != "" {
+			j.notesScreened = v.Screened
 		}
 		if j.ambient {
 			// heard, not addressed: only a handler's explicit answer does anything (a handler
@@ -1373,22 +1381,34 @@ func (g *Gateway) beforeSendAs(ctx context.Context, o messaging.Outgoing, target
 // say posts text in a conversation after the before_send handlers (a turn's reply or the
 // runtime's own note there).
 func (g *Gateway) say(ctx context.Context, kind, session, channel, thread, text string) (string, error) {
-	text, err := g.beforeSend(ctx, messaging.Outgoing{Kind: kind, Session: session, Text: text},
+	final, err := g.beforeSend(ctx, messaging.Outgoing{Kind: kind, Session: session, Text: text},
 		messaging.Target{Platform: "slack", Channel: channel, Thread: thread})
 	if err != nil {
 		return "", err
 	}
-	return g.post(ctx, channel, thread, text)
+	return g.post(ctx, channel, thread, g.rescreened(ctx, kind, session, text, final))
+}
+
+// rescreened is the reply final as the handlers left it, or HeldReply when they rewrote it in a
+// conversation that holds screened web content and the outbound screen does not pass the rewrite.
+func (g *Gateway) rescreened(ctx context.Context, kind, session, original, final string) string {
+	if kind == messaging.KindNotice || g.o.Rescreen == nil || final == g.o.Redact(original) || g.o.Rescreen(ctx, session, final) {
+		return final
+	}
+	return loop.HeldReply
 }
 
 // sayVoice posts a turn's reply as a voice note (the agent asked, voice reply): after the
 // before_send handlers, an MP3 in the agent's voice with the text as its comment when it goes too.
 // Anything that keeps the audio from being made or posted posts the text instead (logged).
 func (g *Gateway) sayVoice(ctx context.Context, kind, session, channel, thread, text string, q voice.Request) (string, error) {
-	text, err := g.beforeSend(ctx, messaging.Outgoing{Kind: kind, Session: session, Text: text},
+	final, err := g.beforeSend(ctx, messaging.Outgoing{Kind: kind, Session: session, Text: text},
 		messaging.Target{Platform: "slack", Channel: channel, Thread: thread})
 	if err != nil {
 		return "", err
+	}
+	if text = g.rescreened(ctx, kind, session, text, final); text == loop.HeldReply {
+		return g.post(ctx, channel, thread, text) // held: nothing is spoken
 	}
 	spoken, withText, err := g.o.Speaker.Prepare(g.o.Redact(text), q)
 	if err == nil {
@@ -1566,7 +1586,7 @@ func (g *Gateway) runTurn(slot Slot, root string, j job, in messaging.Input, inp
 	if j.thread != "" {
 		g.status(j.channel, j.thread, "is thinking...")
 	}
-	opts := loop.Options{Observer: used, Untrusted: in.Untrusted() || in.NotesMarked, Images: images}
+	opts := loop.Options{ToPeople: true, Observer: used, Untrusted: in.Untrusted() || in.NotesMarked, Screened: in.NotesScreened, Images: images}
 	if opts.Untrusted {
 		opts.Taint = g.taintOf(j, in)
 	}
@@ -1642,6 +1662,9 @@ func inputOf(jobs []job, lines []messaging.ContextLine) messaging.Input {
 			}
 		}
 		in.NotesMarked = in.NotesMarked || j.notesMarked
+		if in.NotesScreened == "" {
+			in.NotesScreened = j.notesScreened
+		}
 		in.Ambient = in.Ambient || j.ambient
 		if who := orDefault(j.ev.User, j.ev.BotID); who != "" && !slices.Contains(in.Users, who) {
 			in.Users = append(in.Users, who)

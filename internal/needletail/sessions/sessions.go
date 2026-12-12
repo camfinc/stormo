@@ -75,6 +75,9 @@ type meta struct {
 	// for it to be old enough. Kept in memory only: after a restart it is the last activity of a
 	// marked session (later, never earlier, than the truth).
 	lastMark time.Time
+	// lastScreened is when screened web content last came into the session (MarkScreened): taint
+	// decay ends Screened once it is old enough (EndScreened). In memory only, as lastMark.
+	lastScreened time.Time
 }
 
 // Store is the sessions directory. Safe for concurrent use; the caller serialises turns per
@@ -145,6 +148,11 @@ func Open(dir string, redact func(string) string) (*Store, error) {
 		}
 		if m.Untrusted {
 			m.lastMark = parseStamp(m.lastActive)
+		}
+		if m.Screened != "" {
+			if m.lastScreened = parseStamp(m.ScreenedAt); m.lastScreened.IsZero() {
+				m.lastScreened = parseStamp(m.lastActive)
+			}
 		}
 		s.metas[id] = m
 		msgs[id] = rows
@@ -427,6 +435,51 @@ func (s *Store) addTaint(id string, t wire.Taint, fresh, outside bool) error {
 	return s.writeIndex()
 }
 
+// Screened is why the conversation id belongs to has taken in web content the entry screen
+// passed ("" when it has none since a person last endorsed it): see wire.Session.Screened.
+func (s *Store) Screened(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.lineage(id)
+	if !ok {
+		return ""
+	}
+	return s.metas[l[len(l)-1]].Screened
+}
+
+// MarkScreened durably records on the current tip that the conversation took in web content the
+// entry screen passed (why: which read), before that content reaches the model. It never marks
+// the conversation, and counts as new input for an approval's trust part (TrustAt), never for
+// taint decay's wait.
+func (s *Store) MarkScreened(id, why string) error {
+	if why == "" {
+		why = "read web content the screen passed"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	line, ok := s.lineage(id)
+	if !ok {
+		return ErrNotFound
+	}
+	m := s.metas[line[len(line)-1]]
+	m.marks++
+	now := s.now()
+	m.lastScreened = now
+	// the read's time is kept in the header, so a restart waits from it (not from the last activity)
+	if err := s.rewriteHeader(m, func(h *wire.Session) {
+		if h.Screened == "" {
+			h.Screened = why
+		}
+		h.ScreenedAt = Stamp(now)
+	}); err != nil {
+		return err
+	}
+	if err := s.syncFile(m.ID); err != nil {
+		return err
+	}
+	return s.writeIndex()
+}
+
 // Taint is who and what brought the marked data of the conversation id belongs to in (its tip's
 // header): nil when it is not marked.
 func (s *Store) Taint(id string) []wire.Taint {
@@ -454,17 +507,22 @@ func (s *Store) Trust(id, by string) error {
 	if !ok {
 		return ErrNotFound
 	}
-	return s.trustLocked(s.metas[line[len(line)-1]], by)
+	return s.trustLocked(s.metas[line[len(line)-1]], by, false)
 }
 
-// trustLocked endorses m, the live session, by by (s.mu held).
-func (s *Store) trustLocked(m *meta, by string) error {
+// trustLocked endorses m, the live session, by by (s.mu held). A person's endorsement also ends
+// the conversation's screened web content (Screened); taint decay's (keepScreened) never does: a
+// screen's pass lifts a mark, it never stands for a person's authority.
+func (s *Store) trustLocked(m *meta, by string, keepScreened bool) error {
 	if m.EndReason != "" {
 		return ErrEnded
 	}
 	rows := m.rows
 	if err := s.rewriteHeader(m, func(h *wire.Session) {
 		h.Untrusted, h.Taint, h.Endorsed, h.EndorsedBy, h.EndorsedAt, h.MarkedOutside = false, nil, rows, by, Stamp(s.now()), false
+		if !keepScreened {
+			h.Screened, h.ScreenedAt = "", ""
+		}
 	}); err != nil {
 		return err
 	}
@@ -511,11 +569,11 @@ func (s *Store) TrustAt(id, by string, p TrustPoint) error {
 	if !ok {
 		return ErrNotFound
 	}
-	return s.trustAtLocked(s.metas[line[len(line)-1]], line, by, p)
+	return s.trustAtLocked(s.metas[line[len(line)-1]], line, by, p, false)
 }
 
 // trustAtLocked is TrustAt on m, the live session of line (s.mu held).
-func (s *Store) trustAtLocked(m *meta, line []string, by string, p TrustPoint) error {
+func (s *Store) trustAtLocked(m *meta, line []string, by string, p TrustPoint, keepScreened bool) error {
 	tip := line[len(line)-1]
 	switch {
 	case p.Epoch != s.epoch:
@@ -525,7 +583,7 @@ func (s *Store) trustAtLocked(m *meta, line []string, by string, p TrustPoint) e
 	case m.marks != p.Marks:
 		return fmt.Errorf("%w: new untrusted input came into the conversation after the request", ErrTrustMoved)
 	}
-	return s.trustLocked(m, by)
+	return s.trustLocked(m, by, keepScreened)
 }
 
 // TrustScreened is taint decay's endorsement (docs/needletail.md §7, "Taint decay"): TrustAt's,
@@ -550,7 +608,7 @@ func (s *Store) TrustScreened(id, by string, p TrustPoint, rows int, since time.
 	case m.MarkedOutside:
 		return fmt.Errorf("%w: a gateway marked it for words outside its rows", ErrTrustMoved)
 	}
-	return s.trustAtLocked(m, line, by, p)
+	return s.trustAtLocked(m, line, by, p, true)
 }
 
 // Endorsed is how many rows of session id the owner endorsed (Trust): their marks no longer count.
@@ -608,6 +666,46 @@ func (s *Store) MarkedSince(id string) (time.Time, bool) {
 	}
 	m := s.metas[l[len(l)-1]]
 	return m.lastMark, m.Untrusted
+}
+
+// ScreenedDue are the live sessions with screened web content (Screened) and no mark whose last
+// screened read is at least after old: taint decay ends them (EndScreened).
+func (s *Store) ScreenedDue(after time.Duration) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []string{}
+	now := s.now()
+	for id, m := range s.metas {
+		if m.Screened != "" && !m.Untrusted && m.child == "" && m.EndReason == "" && !m.lastScreened.IsZero() && now.Sub(m.lastScreened) >= after {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// EndScreened is taint decay's end of a conversation's screened web content (docs/needletail.md §7,
+// "Screened web content"): the content passed the entry screen when it came in, so once no new
+// screened read came in for after, and while the conversation carries no mark, it no longer holds
+// back durable changes or screens what is sent. False (nothing done) when it no longer applies.
+func (s *Store) EndScreened(id string, after time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	line, ok := s.lineage(id)
+	if !ok {
+		return false, ErrNotFound
+	}
+	m := s.metas[line[len(line)-1]]
+	if m.Screened == "" || m.Untrusted || m.EndReason != "" || m.lastScreened.IsZero() || s.now().Sub(m.lastScreened) < after {
+		return false, nil
+	}
+	if err := s.rewriteHeader(m, func(h *wire.Session) { h.Screened, h.ScreenedAt = "", "" }); err != nil {
+		return false, err
+	}
+	if err := s.syncFile(m.ID); err != nil {
+		return false, err
+	}
+	return true, s.writeIndex()
 }
 
 // Marked are the live sessions (conversations' tips, not ended) that are marked.
@@ -752,7 +850,9 @@ func parseStamp(v string) time.Time {
 // WithTrusted runs a short persistence operation while holding the session authority
 // lock. The callback must not call session methods. This closes races with handlers
 // appending untrusted rows outside the main agent loop. A conversation holding marked data in its
-// active context (Untrusted) is refused: what it learned is never exported.
+// active context (Untrusted) is refused: what it learned is never exported. So is one holding
+// screened web content (Screened): a page is never the authority for what the agent keeps as its
+// own (docs/needletail.md §7, "Screened web content").
 func (s *Store) WithTrusted(id string, fn func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -760,8 +860,12 @@ func (s *Store) WithTrusted(id string, fn func() error) error {
 	if !ok {
 		return fmt.Errorf("session not found")
 	}
-	if s.metas[line[len(line)-1]].Untrusted {
+	m := s.metas[line[len(line)-1]]
+	if m.Untrusted {
 		return fmt.Errorf("untrusted conversation cannot persist learning")
+	}
+	if m.Screened != "" {
+		return fmt.Errorf("a conversation holding screened web content cannot persist learning")
 	}
 	return fn()
 }
@@ -948,7 +1052,7 @@ func (s *Store) CompactMarked(id, summary string, marked bool, carry []wire.Mess
 		}
 		kept = kept || carry[i].Untrusted
 	}
-	h := wire.Session{Parent: id, Source: m.Source, Title: m.Title, Untrusted: m.Untrusted || marked || kept, Taint: m.Taint, MarkedOutside: m.MarkedOutside}
+	h := wire.Session{Parent: id, Source: m.Source, Title: m.Title, Untrusted: m.Untrusted || marked || kept, Taint: m.Taint, MarkedOutside: m.MarkedOutside, Screened: m.Screened, ScreenedAt: m.ScreenedAt}
 	if evicted > 0 {
 		h.Evicted = 1 + evicted // the summary row, then the carried rows from the start
 	}
@@ -978,6 +1082,10 @@ func (s *Store) CompactMarked(id, summary string, marked bool, carry []wire.Mess
 	c.lastMark = m.lastMark
 	if c.Untrusted && c.lastMark.IsZero() {
 		c.lastMark = s.now()
+	}
+	c.lastScreened = m.lastScreened
+	if c.Screened != "" && c.lastScreened.IsZero() {
+		c.lastScreened = s.now()
 	}
 	m.child = child.ID
 	return child.ID, s.writeIndex()

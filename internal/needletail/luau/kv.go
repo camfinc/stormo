@@ -58,9 +58,12 @@ const (
 
 // kvEntry is one key's value and, when it expires, when (Unix seconds).
 type kvEntry struct {
-	Untrusted bool            `json:"untrusted,omitempty"`
-	Value     json.RawMessage `json:"value"`
-	Expires   int64           `json:"expires,omitempty"`
+	Untrusted bool `json:"untrusted,omitempty"`
+	// Screened: written by a run that took in screened web content (no mark): a reader takes
+	// that in (docs/needletail.md §7, "Screened web content")
+	Screened bool            `json:"screened,omitempty"`
+	Value    json.RawMessage `json:"value"`
+	Expires  int64           `json:"expires,omitempty"`
 }
 
 func (e kvEntry) expired(now time.Time) bool { return e.Expires != 0 && now.Unix() >= e.Expires }
@@ -243,6 +246,10 @@ func kvGet(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 		if err := messaging.MarkUntrusted(ctx, "a Luau key-value entry contains untrusted data"); err != nil {
 			return nil, err
 		}
+	} else if e.Screened {
+		if err := messaging.MarkScreened(ctx, "a Luau key-value entry written from screened web content"); err != nil {
+			return nil, err
+		}
 	}
 	return e.Value, nil
 }
@@ -308,7 +315,7 @@ func kvSet(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 	if size > KVMaxBytes {
 		return nil, errf("full", "kv_set: the store would hold over %d bytes; kv_delete some or give them a ttl", KVMaxBytes)
 	}
-	st.entries[key] = kvEntry{Value: append(json.RawMessage(nil), value...), Expires: expires, Untrusted: c.quarantined(ctx) != ""}
+	st.entries[key] = kvEntry{Value: append(json.RawMessage(nil), value...), Expires: expires, Untrusted: c.quarantined(ctx) != "", Screened: c.screenedSave(ctx)}
 	if err := st.save(c.rt.Home); err != nil {
 		if had {
 			st.entries[key] = old

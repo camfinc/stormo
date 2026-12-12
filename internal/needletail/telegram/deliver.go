@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/camfinc/stormo/internal/needletail/approvals"
+	"github.com/camfinc/stormo/internal/needletail/loop"
 	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"github.com/camfinc/stormo/internal/needletail/sched"
 	"github.com/camfinc/stormo/internal/needletail/slack"
@@ -117,11 +118,14 @@ func (g *Gateway) post(ctx context.Context, chat int64, topic, replyTo int, text
 // say posts text in a conversation after the before_send handlers (a turn's reply, the runtime's
 // note).
 func (g *Gateway) say(ctx context.Context, kind, session string, chat int64, topic, replyTo int, text string) (int, error) {
-	text, err := g.beforeSend(ctx, messaging.Outgoing{Kind: kind, Session: session, Text: text}, g.target(chat, topic), kind == messaging.KindNotice)
+	final, err := g.beforeSend(ctx, messaging.Outgoing{Kind: kind, Session: session, Text: text}, g.target(chat, topic), kind == messaging.KindNotice)
 	if err != nil {
 		return 0, err
 	}
-	return g.post(ctx, chat, topic, replyTo, text)
+	if kind != messaging.KindNotice && final != g.o.Redact(text) && g.o.Rescreen != nil && !g.o.Rescreen(ctx, session, final) {
+		final = loop.HeldReply // the handlers' rewrite of a screened conversation's reply was not cleared
+	}
+	return g.post(ctx, chat, topic, replyTo, final)
 }
 
 // beforeSend runs the agent's before_send handlers on a message about to go to target: the text
@@ -252,6 +256,14 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 		// a handler that read marked data marked the run: the send is decided again on what
 		// they left, so their rewrite reaches another chat only through a person's approval
 		gate = g.quarantineSend(ctx, t)
+	}
+	if gate == nil {
+		// a run that took in screened web content: what it sends (and speaks) is screened first
+		judged := text
+		if r.Voice != nil && strings.TrimSpace(r.Voice.Say) != "" {
+			judged += "\n\n[spoken as a voice note] " + r.Voice.Say
+		}
+		gate = messaging.ScreenOutbound(ctx, "send_message to "+t.String(), judged)
 	}
 	if _, ok := messaging.AsApproval(gate); !ok && gate != nil {
 		return messaging.Sent{}, gate
@@ -403,6 +415,9 @@ func (g *Gateway) Deliver(ctx context.Context, d sched.Delivery) error {
 	if err != nil {
 		return err
 	}
+	if text != g.o.Redact(d.Text) && messaging.Endorsed(ctx) == "" && g.o.Rescreen != nil && !g.o.Rescreen(ctx, d.Session, text) {
+		return messaging.Deferred("scheduled Telegram delivery", messaging.HeldOutbound+" (as the agent's before_send handlers rewrote it)")
+	}
 	if messaging.Endorsed(ctx) != "" && text != g.o.Redact(d.Text) {
 		return fmt.Errorf("%w: the agent's before_send handlers would change the report the owner approved; it is not delivered altered", messaging.ErrBlocked)
 	}
@@ -548,8 +563,10 @@ func (g *Gateway) FollowUp(ctx context.Context, p slack.FollowUpPost) error {
 	if err != nil {
 		return err
 	}
-	screened := (untrusted || messaging.UntrustedWhy(ctx) != "") && g.o.ScreenOut != nil && g.o.ScreenOut(ctx, p.Origin, t.String(), text)
-	if (untrusted || messaging.UntrustedWhy(ctx) != "") && !screened {
+	// a marked follow-up, or one made from screened web content, is screened as it is posted
+	check := untrusted || p.Screened || messaging.UntrustedWhy(ctx) != ""
+	screened := check && g.o.ScreenOut != nil && g.o.ScreenOut(ctx, p.Origin, t.String(), text)
+	if check && !screened {
 		// marked text: its destination conversation is created and marked before it is posted
 		// (unless approvals.endorse.exit's screen passed it)
 		if g.o.Quarantine == nil {

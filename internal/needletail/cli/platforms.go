@@ -243,6 +243,7 @@ func startTelegram(rt *runtime, srv *api.Server) *telegram.Gateway {
 			return store.AddTaint(session, t)
 		},
 		ScreenOut:    rt.screenOut(),
+		Rescreen:     rt.rescreen,
 		Chats:        func() []string { return telegramChats(rt) },
 		AllowedUsers: envList("TELEGRAM_ALLOWED_USERS"),
 		AllowAll:     strings.EqualFold(os.Getenv("TELEGRAM_ALLOW_ALL_USERS"), "true"),

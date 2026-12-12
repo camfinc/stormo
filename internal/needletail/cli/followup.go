@@ -139,7 +139,7 @@ func (f *followUps) message(ctx context.Context, it followup.Item) error {
 		if p == nil {
 			return errNoSlack
 		}
-		return p.FollowUp(ctx, slack.FollowUpPost{Target: it.Target, Origin: it.Origin.Session, Users: it.Origin.Users, Kind: slack.FollowUpMessage, Text: it.Text, Untrusted: untrustedText(it) || f.store.Untrusted(it.Origin.Session)})
+		return p.FollowUp(ctx, slack.FollowUpPost{Target: it.Target, Origin: it.Origin.Session, Users: it.Origin.Users, Kind: slack.FollowUpMessage, Text: it.Text, Untrusted: untrustedText(it) || f.store.Untrusted(it.Origin.Session), Screened: it.Screened || f.store.Screened(it.Origin.Session) != ""})
 	}
 	if chatSource(it.Origin.Source) {
 		if _, ok := f.store.Root(it.Origin.Session); !ok {
@@ -165,10 +165,10 @@ func (f *followUps) message(ctx context.Context, it followup.Item) error {
 		if !ok {
 			return followup.ErrGone
 		}
-		if err := f.appendReply(tip, it.Text, untrustedText(it)); err != nil {
+		if err := f.appendReply(tip, it.Text, untrustedText(it), it.Screened); err != nil {
 			return err
 		}
-		if err := p.FollowUp(ctx, slack.FollowUpPost{Origin: it.Origin.Session, Thread: it.Origin.Thread, Users: it.Origin.Users, Kind: slack.FollowUpMessage, Text: it.Text, Untrusted: untrustedText(it) || f.store.Untrusted(it.Origin.Session)}); err != nil {
+		if err := p.FollowUp(ctx, slack.FollowUpPost{Origin: it.Origin.Session, Thread: it.Origin.Thread, Users: it.Origin.Users, Kind: slack.FollowUpMessage, Text: it.Text, Untrusted: untrustedText(it) || f.store.Untrusted(it.Origin.Session), Screened: it.Screened || f.store.Screened(it.Origin.Session) != ""}); err != nil {
 			return err
 		}
 
@@ -177,7 +177,7 @@ func (f *followUps) message(ctx context.Context, it followup.Item) error {
 	if !ok {
 		return followup.ErrGone
 	}
-	return f.appendReply(tip, it.Text, untrustedText(it))
+	return f.appendReply(tip, it.Text, untrustedText(it), it.Screened)
 }
 
 // untrustedText: a message follow-up's text came from words the agent may not obey (made by a
@@ -188,12 +188,19 @@ func (f *followUps) message(ctx context.Context, it followup.Item) error {
 // a channel's top level.
 func untrustedText(it followup.Item) bool { return it.Untrusted }
 
-func (f *followUps) appendReply(tip, text string, untrusted bool) error {
+func (f *followUps) appendReply(tip, text string, untrusted, screened bool) error {
 	if _, err := f.store.Append(tip, wire.Message{Role: "assistant", Kind: wire.KindFollowUp, Content: text, Untrusted: untrusted}); err != nil {
 		if errors.Is(err, sessions.ErrNotFound) || errors.Is(err, sessions.ErrEnded) {
 			return followup.ErrGone // deleted, or ended (a oneshot's, once the command exited)
 		}
 		return err
+	}
+	if screened && !untrusted {
+		// its text was made from screened web content: the conversation takes that in again
+		// (docs/needletail.md §7, "Screened web content")
+		if err := f.store.MarkScreened(tip, "a follow-up made from screened web content"); err != nil {
+			return err
+		}
 	}
 	return f.store.Sync(tip)
 }
@@ -286,9 +293,9 @@ func (f *followUps) deliver(ctx context.Context, it followup.Item, text string) 
 		return errNoSlack
 	}
 	if it.Target != followup.TargetOrigin {
-		return p.FollowUp(ctx, slack.FollowUpPost{Target: it.Target, Origin: it.Origin.Session, Users: it.Origin.Users, Kind: slack.FollowUpMessage, Text: text, Untrusted: untrustedText(it) || f.store.Untrusted(it.Origin.Session)})
+		return p.FollowUp(ctx, slack.FollowUpPost{Target: it.Target, Origin: it.Origin.Session, Users: it.Origin.Users, Kind: slack.FollowUpMessage, Text: text, Untrusted: untrustedText(it) || f.store.Untrusted(it.Origin.Session), Screened: it.Screened || f.store.Screened(it.Origin.Session) != ""})
 	}
-	return p.FollowUp(ctx, slack.FollowUpPost{Origin: it.Origin.Session, Thread: it.Origin.Thread, Users: it.Origin.Users, Kind: slack.FollowUpReply, Text: text, Untrusted: untrustedText(it) || f.store.Untrusted(it.Origin.Session)})
+	return p.FollowUp(ctx, slack.FollowUpPost{Origin: it.Origin.Session, Thread: it.Origin.Thread, Users: it.Origin.Users, Kind: slack.FollowUpReply, Text: text, Untrusted: untrustedText(it) || f.store.Untrusted(it.Origin.Session), Screened: it.Screened || f.store.Screened(it.Origin.Session) != ""})
 }
 
 // input is a prompt follow-up's turn input: what it is (the agent's own, not a new message from

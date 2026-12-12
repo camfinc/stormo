@@ -125,6 +125,10 @@ func (s *Scheduler) RecheckToolDef() tools.Tool {
 			if why == "" && env != nil && env.Untrusted != nil {
 				why = env.Untrusted(ctx, env.Session)
 			}
+			if why == "" {
+				// screened web content steers no later run either (§7, "Screened web content")
+				why = tools.AuthorityWhy(ctx, env)
+			}
 			if why != "" {
 				// what the run took in could steer a later run: nothing is scheduled from it
 				return nil, fmt.Errorf("this run read input you may not obey (%s): it cannot schedule; say in your report what should be checked, and when", why)

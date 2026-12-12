@@ -376,6 +376,14 @@ func Verdict(raw json.RawMessage, parts int, thresholds map[string]float64) (map
 
 // VerdictFor is Verdict over questions only (what InputFor asked).
 func VerdictFor(raw json.RawMessage, parts int, questions []Question, thresholds map[string]float64) (map[string]float64, string) {
+	scores, held, _ := VerdictDetail(raw, parts, questions, thresholds)
+	return scores, held
+}
+
+// VerdictDetail is VerdictFor, and whether a hold is a detection (a question at or above its
+// threshold) rather than no decision (an answer unreadable, missing, refused or not a probability):
+// the entry screen withholds only a detection, and treats no decision as no screen.
+func VerdictDetail(raw json.RawMessage, parts int, questions []Question, thresholds map[string]float64) (map[string]float64, string, bool) {
 	var o struct {
 		Results map[string]struct {
 			Answers map[string]struct {
@@ -386,35 +394,47 @@ func VerdictFor(raw json.RawMessage, parts int, questions []Question, thresholds
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(raw, &o); err != nil {
-		return nil, "the screen's answer could not be read"
+		return nil, "the screen's answer could not be read", false
 	}
+	// every valid probability counts first: a detection in what did come back holds whatever
+	// else is missing; only then is a gap no decision (never a pass)
 	scores := map[string]float64{}
-	var flagged []string
+	incomplete := ""
 	for i := 1; i <= parts; i++ {
 		r, ok := o.Results[strconv.Itoa(i)]
 		if !ok || r.Error != "" {
-			return scores, fmt.Sprintf("the screen decided nothing for part %d of %d", i, parts)
+			if incomplete == "" {
+				incomplete = fmt.Sprintf("the screen decided nothing for part %d of %d", i, parts)
+			}
+			continue
 		}
 		for _, q := range questions {
 			a, ok := r.Answers[q.Name]
 			var p *float64 // a pointer: JSON null decodes into a float as 0, a pass
 			if !ok || a.Type != "noul" || json.Unmarshal(a.Noul, &p) != nil || p == nil || math.IsNaN(*p) || *p < 0 || *p > 1 {
 				// a refusal, a missing or malformed answer: no decision, never a pass
-				return scores, fmt.Sprintf("the screen gave no probability for %q in part %d", q.Name, i)
+				if incomplete == "" {
+					incomplete = fmt.Sprintf("the screen gave no probability for %q in part %d", q.Name, i)
+				}
+				continue
 			}
 			scores[q.Name] = max(scores[q.Name], *p)
 		}
 	}
+	var flagged []string
 	for _, q := range questions {
-		if scores[q.Name] >= q.at(thresholds) {
-			flagged = append(flagged, fmt.Sprintf("%s %.2f", q.Name, scores[q.Name]))
+		if v, ok := scores[q.Name]; ok && v >= q.at(thresholds) {
+			flagged = append(flagged, fmt.Sprintf("%s %.2f", q.Name, v))
 		}
 	}
 	if len(flagged) > 0 {
 		sort.Strings(flagged)
-		return scores, "the screen flagged " + strings.Join(flagged, ", ")
+		return scores, "the screen flagged " + strings.Join(flagged, ", "), true
 	}
-	return scores, ""
+	if incomplete != "" {
+		return scores, incomplete, false
+	}
+	return scores, "", false
 }
 
 // at is q's threshold, unless thresholds override it.

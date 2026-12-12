@@ -130,7 +130,10 @@ type Item struct {
 	By string `json:"by,omitempty"`
 	// Untrusted: made by a run handling input overheard in a channel the agent listens to (only
 	// a text back to its own conversation can be).
-	Untrusted bool   `json:"untrusted,omitempty"`
+	Untrusted bool `json:"untrusted,omitempty"`
+	// Screened: made by a run that took in screened web content (and no mark): its text is
+	// screened as it is posted, as a marked one's (docs/needletail.md §7, "Screened web content").
+	Screened  bool   `json:"screened,omitempty"`
 	Status    string `json:"status"`
 	Attempts  int    `json:"attempts"`
 	LastError string `json:"last_error,omitempty"`

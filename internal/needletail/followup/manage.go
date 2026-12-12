@@ -89,16 +89,26 @@ func (q *Queue) Create(ctx context.Context, session string, spec Spec) (Item, er
 	if why == "" && from.Untrusted && messaging.Endorsed(ctx) == "" {
 		why = messaging.UntrustedConversation
 	}
-	if t := strings.TrimSpace(spec.Target); why != "" && (it.Kind == KindPrompt || t != "" && !strings.EqualFold(t, TargetOrigin)) {
+	// a run that took in screened web content (no mark): a text back to its own conversation is
+	// its own, kept unmarked; a prompt or another target needs a person as a marked run's does
+	// (docs/needletail.md §7, "Screened web content")
+	authority := why
+	if authority == "" {
+		authority = messaging.ScreenedWhy(ctx)
+	}
+	if t := strings.TrimSpace(spec.Target); authority != "" && (it.Kind == KindPrompt || t != "" && !strings.EqualFold(t, TargetOrigin)) {
 		if in, ok := messaging.InputOf(ctx); !ok || in.Verified {
 			if byHandler(it) {
-				return Item{}, messaging.Deferred("a prompt follow-up, or one to another target,", why)
+				return Item{}, messaging.Deferred("a prompt follow-up, or one to another target,", authority)
 			}
-			// the model's: a person may approve it (docs/needletail.md §7)
-			return Item{}, messaging.NeedsApproval("a prompt follow-up, or one to another target,", why)
+			// the model's: a person may approve it (docs/needletail.md §7); one that only screened
+			// web content holds back is a person's alone (no first pass)
+			need := &messaging.ApprovalNeeded{What: "a prompt follow-up, or one to another target,", Why: authority, Trust: true, HumanOnly: why == ""}
+			return Item{}, need
 		}
 	}
 	it.Untrusted = why != ""
+	it.Screened = why == "" && authority != ""
 	now := q.o.Now()
 	due, err := q.when(spec, now)
 	if err != nil {

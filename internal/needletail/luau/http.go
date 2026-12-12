@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"github.com/camfinc/stormo/internal/needletail/netguard"
 )
 
@@ -55,7 +56,9 @@ func httpRequest(ctx context.Context, c *Call, in json.RawMessage) (any, error) 
 	}
 	// a tainted run (docs/needletail.md §7) reads the web, never writes to it, and never as the
 	// agent: GET and HEAD only, and none of the http_secrets
-	tainted := c.quarantined(ctx) != ""
+	// a run that took in screened web content reaches out as a marked one does: a page is never
+	// the authority for a write elsewhere or for the owner's credentials (§7, "Screened web content")
+	tainted := c.quarantined(ctx) != "" || messaging.ScreenedWhy(ctx) != ""
 	if tainted && a.Method != "GET" && a.Method != "HEAD" {
 		return nil, errf("refused", "http.request: %s from a run that has taken in words you may not obey: only GET and HEAD (reading) are allowed here", a.Method)
 	}

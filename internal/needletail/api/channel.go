@@ -375,7 +375,7 @@ func (s *Server) channelRun(req wire.ChannelTurn, root string) {
 		e.Updated = s.now().UTC()
 		return c.commit(e, "", time.Time{})
 	}
-	message, opts := req.Message, loop.Options{}
+	message, opts := req.Message, loop.Options{ToPeople: true}
 	if messaging.BringsBack(req.Kind) {
 		opts.InputKind = wire.KindReturn
 	}
@@ -392,6 +392,9 @@ func (s *Server) channelRun(req wire.ChannelTurn, root string) {
 	}
 	res, err := s.run(messaging.WithExecution(s.base, exec), req.Session, message, opts)
 	q, voiced := s.voice.Take(root) // taken whatever the turn did: never left for the next
+	if err == nil && res.Held {
+		voiced = false // a held reply speaks nothing the turn queued
+	}
 	out := wire.ChannelTurnStatus{Execution: req.Execution, Acted: exec.Acted()}
 	switch {
 	case err != nil:

@@ -633,6 +633,14 @@ func (n *Needletail) Compile(a *manifest.Agent, ctx engine.CompileContext) (map[
 	rendered.Skills.Generated = generatedSkills(ctx.Knowledge)
 	rendered.StateRoot = n.layout.StateRoot
 	rendered.Scrub = scrubConfig(ctx.Instance)
+	if caps := webCapabilities(a, ctx.Instance); len(caps) > 0 {
+		w := wire.WebConfig{}
+		if rendered.Web != nil {
+			w = *rendered.Web
+		}
+		w.Capabilities = caps
+		rendered.Web = &w
+	}
 	cfg, err := yaml.Marshal(rendered)
 	if err != nil {
 		return nil, err
@@ -657,6 +665,21 @@ func (n *Needletail) Compile(a *manifest.Agent, ctx engine.CompileContext) (map[
 	files[n.layout.Memory.Memory] = []byte(n.Memory().File(ctx.Seed.Memory))
 	files[n.layout.Memory.User] = []byte(n.Memory().File(ctx.Seed.User))
 	return files, nil
+}
+
+// webTemplate is the bundled capability template whose answers are web pages (a headless browser).
+const webTemplate = "browser"
+
+// webCapabilities are the agent's granted capabilities made from the browser template: their
+// answers are web content (wire.WebConfig.Capabilities).
+func webCapabilities(a *manifest.Agent, inst *instance.Instance) []string {
+	var out []string
+	for _, name := range a.Capabilities {
+		if c, ok := inst.CapabilityNamed(name); ok && c.Template == webTemplate {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // checkEndorse: taint decay's screen is a capability the agent is granted (the core refuses the

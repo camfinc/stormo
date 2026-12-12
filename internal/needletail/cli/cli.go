@@ -233,6 +233,9 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 		// a run that may not obey what it handles, or a conversation that took such words in,
 		// defers no work (docs/needletail.md §7)
 		Untrusted: untrustedRun(store),
+		// a conversation that took in web content the entry screen passed makes no durable change
+		// on its own (docs/needletail.md §7, "Screened web content")
+		Screened: func(_ context.Context, session string) string { return store.Screened(session) },
 		// SharedWrite (the core's fs_note after a /shared write) is set by connectCore.
 	}
 	// A tainted run's commands get neither the core's credentials (they would write to the core
@@ -260,7 +263,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	env.Jail = js.launcher
 	agent := &loop.Agent{Learning: &runtimelearn.Store{Home: cfg.Home, Trusted: store.WithTrusted}, Cfg: cfg, LLM: client, Store: store, Tools: tools.NewRegistry(tools.Builtins()...), Env: env, Log: logf}
 	recall := recaller(cfg.Memory.Recall, mem, store, logf)
-	agent.Recall = recall.Block
+	agent.Recall = recall.BlockWeb
 	// One-time follow-ups (§4.12): in the conversation they are made in, as the runtime knows it.
 	fu := followup.New(followup.Options{Home: cfg.Home, Location: cfg.Location, Log: logf, Redact: red.Redact,
 		Check: tools.SecretCheck(red.Redact), ScanPrompt: sched.ScanPrompt, Origin: followUpOrigin(store, mem.Where), MinDelay: followUpMinDelay, Backoff: followUpBackoff})
@@ -282,7 +285,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 		}
 		return agent.Tools.Names()
 	}
-	opts := sched.Options{Home: cfg.Home, Skills: env.Skills, Tools: jobTools, Env: env,
+	opts := sched.Options{Outbound: func() messaging.OutboundScreen { return agent.Outbound }, Home: cfg.Home, Skills: env.Skills, Tools: jobTools, Env: env,
 		End: store.End, Location: cfg.Location, Log: logf, RepoJobs: cfg.Schedules.Repo, OnDelivery: deliveryLearning(agent, logf),
 		Model: jobModels(cfg, sec, client)}
 	if lr != nil {
@@ -328,6 +331,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 			ScriptTimeout: cfg.Limits.ScriptTimeout, Recall: recall.Auto, Voice: speaker != nil, VoiceSeconds: voiceSeconds(speaker),
 			CommandTimeout: cfg.Limits.CommandTimeout, BackgroundLifetime: cfg.BackgroundLifetime(), Machine: machineProbe(cfg.Home),
 			MarkedInternal: cfg.Approvals.Internal(), TaintedCommands: js.launcher != nil && js.abi >= jail.TaintedABI,
+			ScreenedWeb: cfg.Approvals != nil && cfg.Approvals.Endorse != nil && cfg.Approvals.Endorse.Filter, ScreenedMinutes: screenedMinutes(cfg.Approvals),
 			Agent: cfg.Agent, Unit: cfg.Unit, Core: cfg.Core != nil, Clock: cfg.Location.String(), TerminalTZ: os.Getenv("TZ"),
 			StateRoot: stateRoot(cfg.StateRoot)}}
 	rt.jobOrigin = origin(store)
@@ -342,6 +346,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	if rt.scan = startScanner(rt); rt.scan != nil {
 		rt.agent.Env.ScreenIn = rt.scan.entry
 		rt.agent.Env.ScreenNote = rt.scan.screenNote
+		rt.agent.Outbound = rt.scan.outbound
 	}
 	rt.setGuide()
 	// what a gate holds for a person goes to the approvals (serve's; refused without them), and a
@@ -780,6 +785,7 @@ func startSlack(rt *runtime, srv *api.Server) *slack.Gateway {
 			return rt.approve(ctx, &env, tool, args, need)
 		},
 		ScreenOut: rt.screenOut(),
+		Rescreen:  rt.rescreen,
 		Taint: func(session string, t wire.Taint) error {
 			if _, ok := store.Root(session); !ok {
 				if _, err := store.Create(wire.Session{ID: session, Source: slack.Source, Title: "Slack conversation", Untrusted: true}); err != nil {
@@ -1177,4 +1183,13 @@ func stateRoot(dir string) string {
 		return ""
 	}
 	return dir
+}
+
+// screenedMinutes is how long screened web content lasts without a new web read: taint decay's
+// wait (approvals.endorse.after_minutes; 0 for the default).
+func screenedMinutes(a *wire.ApprovalsConfig) int {
+	if a == nil || a.Endorse == nil {
+		return 0
+	}
+	return a.Endorse.AfterMinutes
 }

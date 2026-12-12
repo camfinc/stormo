@@ -295,14 +295,15 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 	if err != nil {
 		return nil, fmt.Errorf("%v; the request could not be shown to a person (%v), so it is refused", need, err)
 	}
-	tainted := rt.store.Untrusted(root) || messaging.UntrustedWhy(ctx) != ""
+	// a mark, or screened web content (§7): "Approve & trust thread" endorses either
+	tainted := rt.store.Untrusted(root) || messaging.UntrustedWhy(ctx) != "" || rt.store.Screened(root) != "" || messaging.ScreenedWhy(ctx) != ""
 	var trustAt *approvals.TrustPoint
 	if p, ok := rt.store.Point(root); ok && need.Trust && tainted {
 		trustAt = &approvals.TrustPoint{Session: p.Session, Marks: p.Marks, Epoch: p.Epoch}
 	}
 	req, err := svc.Request(ctx, approvals.Ask{Action: approvals.Action{Kind: approvals.KindTool, Tool: tool, Args: args, Filtered: need.Filtered, Bind: bind}, Conversation: root, Session: session,
 		Origin: origin, Card: card, Why: need.Why, Reason: messaging.ReasonOf(ctx), Taint: rt.store.Taint(root), Trust: need.Trust && tainted && trustAt != nil, TrustAt: trustAt,
-		Outcome: messaging.ApprovalOutcome(ctx)})
+		Outcome: messaging.ApprovalOutcome(ctx), HumanOnly: need.HumanOnly})
 	if err != nil {
 		return nil, fmt.Errorf("%v; it was not put to a person: %v", need, err)
 	}

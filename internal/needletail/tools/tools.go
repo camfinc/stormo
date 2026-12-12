@@ -24,6 +24,25 @@ import (
 	"github.com/camfinc/stormo/internal/needletail/skills"
 )
 
+// AuthorityWhy is why a call may make no durable change on its own ("" when it may): its run's
+// mark or its conversation's (UntrustedWhy), else screened web content the run or its
+// conversation took in (messaging.ScreenedWhy, env's Screened).
+func AuthorityWhy(ctx context.Context, env *Env) string {
+	if messaging.Endorsed(ctx) != "" {
+		return ""
+	}
+	if why := UntrustedWhy(ctx, env); why != "" {
+		return why
+	}
+	if why := messaging.ScreenedWhy(ctx); why != "" {
+		return why
+	}
+	if env != nil && env.Screened != nil && env.Screened(ctx, env.Session) != "" {
+		return messaging.ScreenedConversation
+	}
+	return ""
+}
+
 // UntrustedWhy is why a call may defer no work ("" when it may): its run's context
 // (messaging.UntrustedWhy), else env's Untrusted for its session.
 func UntrustedWhy(ctx context.Context, env *Env) string {
@@ -62,10 +81,16 @@ type Env struct {
 	SharedWrite func(ctx context.Context, path string)
 	// Session is the calling session's id.
 	Session string
-	// ScreenIn, when set (approvals.endorse.filter), is whether text a tool brought in from the
-	// open web (source names it) may be shown to the model: false withholds it, a note says so. It
-	// never clears a mark: the run that read it stays marked (docs/needletail.md §7).
-	ScreenIn func(ctx context.Context, source, text string) bool
+	// ScreenIn, when set (approvals.endorse.filter), judges text a tool brought in from the open
+	// web (source names it), exactly as the model would see it, before it is shown
+	// (docs/needletail.md §7, "Screened web content"): ScreenPass shows it and the run takes it in
+	// as screened (messaging.MarkScreened, never a mark); ScreenHeld withholds it (a fixed note,
+	// nothing of the page, no mark); ScreenUnknown (no answer, a malformed one, text too large to
+	// judge whole) shows it and marks the run, as without the filter.
+	ScreenIn func(ctx context.Context, source, text string) messaging.Screen
+	// Screened, when set, says why the conversation session belongs to has taken in screened web
+	// content before this run ("" when none): wire.Session.Screened.
+	Screened func(ctx context.Context, session string) string
 	// ScreenNote, when set (approvals.endorse.exit), screens a note a marked run in session saves:
 	// the screen's pass (kept with the note, which stays marked, so reading it marks no one) or nil.
 	ScreenNote func(ctx context.Context, session, text string) *memory.Screened

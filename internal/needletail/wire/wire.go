@@ -155,6 +155,16 @@ type Session struct {
 	// marked post into it, a handler's result, an outsider's message a handler saw): taint decay
 	// cannot screen them, so only a person's endorsement clears it. Added with taint decay.
 	MarkedOutside bool `json:"marked_outside,omitempty"`
+	// Screened says why the conversation has taken in web content the entry screen passed
+	// (approvals.endorse.filter, docs/needletail.md §7 "Screened web content"): it is not marked,
+	// so it works and talks inside the swarm freely, but a page never authorizes a durable change
+	// (a job, a skill, a prompt follow-up, trusted memory, a setting) and what it sends to people
+	// is screened first. Kept across compactions; cleared only by a person's endorsement (Trust),
+	// never by taint decay. Added 2026-12-12; absent: none.
+	Screened string `json:"screened,omitempty"`
+	// ScreenedAt is when the last screened read came in (RFC 3339): taint decay ends Screened
+	// after_minutes after it. Absent: the session's last activity stands in.
+	ScreenedAt string `json:"screened_at,omitempty"`
 }
 
 // Taint is one source of a conversation's marked data (Session.Taint): the people (Slack user or
@@ -229,6 +239,10 @@ type Message struct {
 	// an unverified or overheard author, or with unverified thread context; a follow-up text
 	// made from such input or by a handler); storing one marks its conversation (Session.Untrusted).
 	Untrusted bool `json:"untrusted,omitempty"`
+	// Screened marks a row written while its run held web content the entry screen passed
+	// (docs/needletail.md §7, "Screened web content"): not a mark, but whoever reads it back
+	// (session_search) takes screened web content in. Added 2026-12-12; absent: none.
+	Screened bool `json:"screened,omitempty"`
 }
 
 // KindFollowUp is a Message's Kind for a follow-up's turn input (docs/needletail.md §4.12), and
@@ -429,6 +443,12 @@ type WebConfig struct {
 	// run. Plain host names, lower case; unset: every page marks. An image older than it refuses
 	// a needletail.yaml that has it.
 	TrustedHosts []string `json:"trusted_hosts,omitempty" yaml:"trusted_hosts,omitempty"`
+	// Capabilities are the agent's capabilities whose answers are web content (made from the
+	// browser template; the compile derives them, never agent.yaml): a cap_run or cap_status
+	// answer of one is judged by the entry screen as a web page is (docs/needletail.md §7,
+	// "Screened web content"). Added 2026-12-12; an image older than it refuses a needletail.yaml
+	// that has it.
+	Capabilities []string `json:"capabilities,omitempty" yaml:"capabilities,omitempty"`
 }
 
 // ValidTrustedHost says whether h can be a web.trusted_hosts entry: a lower-case DNS name with a

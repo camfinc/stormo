@@ -647,7 +647,15 @@ func (b *Broker) finish(q queued, out []byte, files []string, err error) {
 	}
 	subject := fmt.Sprintf("%s job %d %s", q.capability, q.id, status)
 	body := fmt.Sprintf("Your %s job %d is %s. cap_status(job=%d) gives its answer.", q.capability, q.id, status, q.id)
-	if err != nil {
+	web := false
+	if c, ok := b.o.Inst.CapabilityNamed(q.capability); ok && c.Template == "browser" {
+		// a browser's error can carry a page's words: they reach the agent only through
+		// cap_status, where its runtime judges them as web content
+		web = true
+	}
+	if err != nil && web {
+		body = fmt.Sprintf("Your %s job %d failed. cap_status(job=%d) has the details.", q.capability, q.id, q.id)
+	} else if err != nil {
 		body = fmt.Sprintf("Your %s job %d failed: %s\ncap_status(job=%d) has the details.", q.capability, q.id, msg, q.id)
 	} else if len(files) > 0 {
 		body += fmt.Sprintf("\nIt wrote %d file(s) to %s.", len(files), q.out)

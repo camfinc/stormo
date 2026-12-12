@@ -110,7 +110,9 @@ type Msg struct {
 	Overheard  bool   `json:"overheard,omitempty"`
 	Unverified bool   `json:"unverified,omitempty"`
 	// Untrusted: the row carries words the agent may not obey (wire.Message.Untrusted).
-	Untrusted bool     `json:"untrusted,omitempty"`
+	Untrusted bool `json:"untrusted,omitempty"`
+	// Screened: the row was written from screened web content (wire.Message.Screened).
+	Screened  bool     `json:"screened,omitempty"`
 	ToolCalls []string `json:"tool_calls,omitempty"`
 	ToolName  string   `json:"tool_name,omitempty"`
 	Anchor    bool     `json:"anchor,omitempty"`
@@ -436,7 +438,7 @@ func shape(rows []rowOf, lo, hi, anchor, limit int) []Msg {
 		if r.m.Role == "system" {
 			continue
 		}
-		msg := Msg{ID: r.id, Role: r.m.Role, Timestamp: r.m.At, Kind: r.m.Kind, Anchor: i == anchor, Untrusted: r.m.Untrusted}
+		msg := Msg{ID: r.id, Role: r.m.Role, Timestamp: r.m.At, Kind: r.m.Kind, Anchor: i == anchor, Untrusted: r.m.Untrusted, Screened: r.m.Screened}
 		content := r.m.Content
 		n := limit
 		switch r.m.Role {

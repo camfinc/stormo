@@ -652,12 +652,12 @@ func TestRecallInRequestsOnly(t *testing.T) {
 	}
 	const block = "<memory-context>\n- m0000000000a · fact · 2026-10-20: Ana wants EUR.\n</memory-context>"
 	var calls []string
-	a.Recall = func(session, input string, job bool) string {
+	a.Recall = func(session, input string, job bool) (string, bool) {
 		calls = append(calls, fmt.Sprintf("%s|%s|%v", session, input, job))
 		if job {
-			return ""
+			return "", false
 		}
-		return block
+		return block, false
 	}
 	if _, err := a.Run(context.Background(), "s1", "Quote Ana's cruise.", Options{}); err != nil {
 		t.Fatal(err)

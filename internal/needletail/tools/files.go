@@ -97,6 +97,16 @@ func writable(ctx context.Context, env *Env, p string) (string, error) {
 			return "", messaging.NeedsApproval(fmt.Sprintf("a write to %s (outside this conversation's work directory %s/, where its writes go)", env.Sandbox.Display(real), WorkRel(conversationOf(env))), why)
 		}
 	}
+	if why == "" && home && runLater(rel) {
+		// a run that took in screened web content writes what runs later as the agent's own
+		// (skills/, scripts/) only with a person (docs/needletail.md §7, "Screened web content")
+		if sw := AuthorityWhy(ctx, env); sw != "" {
+			if err := env.Sandbox.LinkFree(p); err != nil {
+				return "", fmt.Errorf("refused: %v; a write a person is asked to approve must name the real path (%s), with no symlink in it", err, env.Sandbox.Display(real))
+			}
+			return "", messaging.NeedsApproval(fmt.Sprintf("a write to %s (skills/ and scripts/ run later as your own)", env.Sandbox.Display(real)), sw)
+		}
+	}
 	if messaging.Endorsed(ctx) != "" {
 		// the approved write: refused when its path gained a symlink since the card was shown
 		if err := env.Sandbox.LinkFree(p); err != nil {
