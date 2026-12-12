@@ -307,6 +307,7 @@ func schedulesNode(list []manifest.Schedule) *yaml.Node {
 		str("name", s.Name)
 		str("every", s.Every)
 		str("cron", s.Cron)
+		str("at", s.At)
 		if !s.Enabled {
 			add("enabled", scalar("false", "!!bool"))
 		}

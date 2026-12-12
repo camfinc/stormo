@@ -47,6 +47,14 @@ proposal for review. (Needletail never lets the agent change what a repo job run
   `timezone` of `engine/needletail/config.yaml`, else the container's `TZ` (agent.yaml `env:`),
   else UTC (§8). A time a DST change
   skips does not run that day.
+- **once** (`at: 2027-03-13T09:00:00+01:00` → `{kind: once, run_at: …}`, Hermes' one-time kind;
+  `cronjob_manage` takes `once at <time>` on the agent's clock, 5 minutes to 400 days ahead): the job
+  runs once at that time and completes (its repeat is 1). The run's start clears `next_run_at`; a run
+  the runtime cut short is due again at boot. Missed while the agent was down, it runs at the next
+  boot and its prompt says it is late (over 15 minutes); missed by more than 7 days and never run
+  (its run state lost), it completes as `expired` without running. A finished one-time job the agent
+  made holds no slot of its 20 jobs, is pruned 30 days after it ran (never with a report held), and
+  is not proposed for agent.yaml.
 - The scheduler ticks (needletail every 30 s). A due job whose time has passed runs **once**, even
   when several of its times passed while the agent was down: the backlog collapses into one run,
   and the next time is computed from then.
@@ -81,7 +89,7 @@ proposal for review. (Needletail never lets the agent change what a repo job run
   run ends is taken in the same step that lets the job go: one more run, never lost and never two.
 - `enabled: false` (`state: paused`) and `state: completed` jobs do not run.
 - A job whose next time cannot be computed (a schedule the engine does not run, such as
-  needletail's `@hourly`, `mon#1`, `L` or a one-time `once` kind; an interval over 366 days; an
+  needletail's `@hourly`, `mon#1` or `L`; a `once` without an RFC 3339 `run_at`; an interval over 366 days; an
   expression that never matches) gets no `next_run_at`, `state: error` and the reason in
   `last_error`, and does not run (Hermes does the same). It stays enabled: the scheduler checks
   its schedule again on every tick (needletail checks every job's schedule, even one with a stored
@@ -308,8 +316,9 @@ does. (Started without the split, or on Hermes, the terminal can still edit `cro
   before its turn (§3, step 5). Hermes has none.
 - **Users.** Scripts and monitors run as the agent's user, apart from the runtime (§5).
 
-- One-time schedules (`in 30m`, a timestamp) are refused: agent.yaml has no form for them, so the
-  dream could not propose them. Something done once, later, is a **follow-up**, not a job
+- A one-time job is `once at <time>` (§2, agent.yaml `at:`); a bare timestamp or `in 30m` as a
+  recurring schedule is refused and the refusal names that form. Something done once, soon, in the
+  conversation it was asked in, is a **follow-up**, not a job
   (docs/needletail.md §4.12): the `follow_up` tool (and Luau's `follow_up`) sends a text or takes a
   turn once, 5 seconds to 30 days ahead, in the conversation it was asked in (or another target the
   messaging policy allows). Follow-ups are not in `cron/jobs.json`, never reach review, are kept in

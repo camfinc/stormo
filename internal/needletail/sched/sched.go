@@ -406,8 +406,37 @@ func (s *Scheduler) nextRun(j *Job, from time.Time) (time.Time, error) {
 			return time.Time{}, fmt.Errorf("cron %q has no run in the next %d years", sch.Expr, searchYears)
 		}
 		return n, nil
+	case "once":
+		t, err := time.Parse(time.RFC3339, sch.RunAt)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("schedule: a one-time job needs run_at as an RFC 3339 time (%q)", sch.RunAt)
+		}
+		return t, nil // its one run: the run's finish completes it (repeat 1)
 	}
-	return time.Time{}, fmt.Errorf("schedule kind %q is not run here (interval or cron)", sch.Kind)
+	return time.Time{}, fmt.Errorf("schedule kind %q is not run here (interval, cron or once)", sch.Kind)
+}
+
+// expireOnce completes a one-time job that never ran and whose time passed more than OnceExpiry
+// ago (the runtime was down, or its run state was lost and the definition came back): it was
+// for that moment, so it does not run weeks late. True when it changed the job.
+func (s *Scheduler) expireOnce(j *Job, now time.Time) bool {
+	sch := j.Schedule()
+	if sch.Kind != "once" || !j.Enabled() || j.Bool("running") {
+		return false
+	}
+	if _, done := j.Repeat(); done > 0 {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, sch.RunAt)
+	if err != nil || now.Sub(t) <= OnceExpiry {
+		return false
+	}
+	j.Set("enabled", false)
+	j.Set("state", "completed")
+	j.Set("next_run_at", nil)
+	j.Set("last_status", "expired")
+	j.Set("last_error", fmt.Sprintf("expired: due %s, more than %d days ago, and never ran", s.at(t), int(OnceExpiry/(24*time.Hour))))
+	return true
 }
 
 func (s *Scheduler) at(t time.Time) string { return stamp(t.In(s.o.Location)) }
@@ -456,6 +485,9 @@ func (s *Scheduler) Boot() error {
 // state "error" whose schedule works again is scheduled again (Hermes' recoverable error
 // jobs). True when it changed the job.
 func (s *Scheduler) settleNext(j *Job, now time.Time) bool {
+	if s.expireOnce(j, now) {
+		return true
+	}
 	if !j.Enabled() {
 		return false
 	}
@@ -546,6 +578,12 @@ func (s *Scheduler) noNext(j *Job, why string) bool {
 // after now; a schedule that gives none (or a time not after now) leaves it with no next run
 // (noNext) and false.
 func (s *Scheduler) advanceNext(j *Job, from, now time.Time) bool {
+	if j.Schedule().Kind == "once" {
+		// its one run starts: no time after it (the finish completes it; a run the runtime cut
+		// short is due again at boot, its time having passed)
+		j.Set("next_run_at", nil)
+		return true
+	}
 	n, err := s.nextRun(j, from)
 	if err == nil && !n.After(now) {
 		err = fmt.Errorf("schedule: the next run (%s) is not after now", s.at(n))
@@ -1173,6 +1211,24 @@ const cronHint = "[Scheduled job: you are running as a scheduled job, not in a c
 	"below it. This is one run of an existing job: do not create or change scheduled jobs because the task " +
 	"below mentions a schedule.]\n\n"
 
+// lateGrace is how late a one-time job's run may start before its prompt says so.
+const lateGrace = 15 * time.Minute
+
+// lateNote tells a one-time job's run that it starts late (the runtime was not running at its
+// time), so a reminder or a check says so instead of pretending to be on time; "" otherwise.
+func lateNote(j *Job, now time.Time, loc *time.Location) string {
+	sch := j.Schedule()
+	if sch.Kind != "once" {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339, sch.RunAt)
+	if err != nil || now.Sub(t) <= lateGrace {
+		return ""
+	}
+	return "[This one-time job was due " + Local(t, loc) + " and runs late: the runtime was not running then. " +
+		"Say so if the lateness matters to what you report.]\n\n"
+}
+
 // buildPrompt is the run's input: the hint, the script's block, the prompt and the monitor's run
 // context, after the job's skills (each loaded as skill_view does, for this session).
 func (s *Scheduler) buildPrompt(j *Job, session, prompt, scriptBlock, runContext string) string {
@@ -1180,7 +1236,7 @@ func (s *Scheduler) buildPrompt(j *Job, session, prompt, scriptBlock, runContext
 	if runContext != "" {
 		p += "\n\n## Run Context\n" + runContext
 	}
-	p = cronHint + scriptBlock + p
+	p = cronHint + lateNote(j, s.o.Now(), s.o.Location) + scriptBlock + p
 	names := j.Skills()
 	if len(names) == 0 {
 		return p

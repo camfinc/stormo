@@ -43,7 +43,6 @@ func TestUncomputableNextRun(t *testing.T) {
 		"nth":      `{"kind":"cron","expr":"0 9 * * mon#1","display":"0 9 * * mon#1"}`,
 		"last":     `{"kind":"cron","expr":"0 9 L * *","display":"0 9 L * *"}`,
 		"huge":     `{"kind":"interval","minutes":288000000,"display":"every 288000000m"}`,
-		"once":     `{"kind":"once","run_at":"2026-10-21T08:00:00Z","display":"once"}`,
 		"feb30":    `{"kind":"cron","expr":"0 9 30 2 *","display":"0 9 30 2 *"}`,
 		"negative": `{"kind":"interval","minutes":-5,"display":"every -5m"}`,
 	}

@@ -39,7 +39,7 @@ func (q *Queue) Create(ctx context.Context, session string, spec Spec) (Item, er
 		return Item{}, errors.New("this turn brings back the outcome of a request: it cannot schedule a follow-up (the core follows up its deadline)")
 	}
 	if id := Firing(ctx); id != "" {
-		return Item{}, fmt.Errorf("this turn is follow-up %s's own: it cannot schedule another (a chain would never end); do the work now, or use cronjob_manage for recurring work", id)
+		return Item{}, fmt.Errorf("this turn is follow-up %s's own: it cannot schedule another (a chain would never end); do the work now; for a later step make a one-time job (cronjob_manage, schedule \"once at <time>\"), for recurring work a recurring one", id)
 	}
 	if messaging.HandlerEvent(ctx) == "before_send" {
 		return Item{}, errors.New("a before_send handler decides on one message: it cannot schedule another")
@@ -261,7 +261,7 @@ func (q *Queue) when(spec Spec, now time.Time) (time.Time, error) {
 	case d < q.o.MinDelay:
 		return due, fmt.Errorf("a follow-up is at least %s ahead (that one is %s): for now, just answer", q.o.MinDelay, d.Round(time.Second))
 	case d > MaxAhead:
-		return due, fmt.Errorf("a follow-up is at most %d days ahead (that one is %s): use cronjob_manage for something that far, or recurring", int(MaxAhead/(24*time.Hour)), d.Round(time.Hour))
+		return due, fmt.Errorf("a follow-up is at most %d days ahead (that one is %s): make a one-time job instead: cronjob_manage create with schedule \"once at <time>\" (up to 400 days ahead)", int(MaxAhead/(24*time.Hour)), d.Round(time.Hour))
 	}
 	return due, nil
 }

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/camfinc/stormo/pkg/env"
 	"github.com/camfinc/stormo/pkg/instance"
@@ -215,9 +216,11 @@ type Schedule struct {
 	// ID is stable: the engine's run state follows it across restarts.
 	ID   string `json:"id" yaml:"id"`
 	Name string `json:"name,omitempty" yaml:"name,omitempty"`
-	// Every is an interval (120m, 2h, 1d); Cron a cron expression. Exactly one is set.
+	// Every is an interval (120m, 2h, 1d); Cron a cron expression; At one time (RFC 3339, with
+	// its offset): the job runs once then and completes. Exactly one is set.
 	Every string `json:"every,omitempty" yaml:"every,omitempty"`
 	Cron  string `json:"cron,omitempty" yaml:"cron,omitempty"`
+	At    string `json:"at,omitempty" yaml:"at,omitempty"`
 	// Prompt is the turn the agent runs, with Skills loaded. Script is a file in the agent's
 	// scripts/ that runs first (its output is the turn's context) or, with Agent false, alone.
 	Prompt string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
@@ -239,6 +242,9 @@ type Schedule struct {
 	Note string `json:"note,omitempty" yaml:"note,omitempty"`
 	// Times stops the job after that many runs (0: no limit).
 	Times int `json:"times,omitempty" yaml:"times,omitempty"`
+	// Done is a live job that finished (state completed), read from the engine's jobs; never
+	// written to agent.yaml.
+	Done bool `json:"-" yaml:"-"`
 }
 
 // Minutes is an interval schedule's length, 0 for a cron one.
@@ -1022,7 +1028,7 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 	}
 	out := []Schedule{}
 	seen := map[string]bool{}
-	known := map[string]bool{"id": true, "name": true, "every": true, "cron": true, "prompt": true, "skills": true, "script": true,
+	known := map[string]bool{"id": true, "name": true, "every": true, "cron": true, "at": true, "prompt": true, "skills": true, "script": true,
 		"agent": true, "monitor": true, "model": true, "provider": true, "tools": true, "deliver": true, "on_failure": true,
 		"enabled": true, "note": true, "times": true}
 	for i, j := range m.Schedules {
@@ -1033,7 +1039,7 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 			}
 		}
 		okBools := true
-		s := Schedule{ID: str(j["id"]), Name: str(j["name"]), Every: str(j["every"]), Cron: str(j["cron"]), Prompt: str(j["prompt"]),
+		s := Schedule{ID: str(j["id"]), Name: str(j["name"]), Every: str(j["every"]), Cron: str(j["cron"]), At: str(j["at"]), Prompt: str(j["prompt"]),
 			Skills: anyStrs(j["skills"]), Script: str(j["script"]), Monitor: str(j["monitor"]), Model: str(j["model"]),
 			Provider: str(j["provider"]), Tools: anyStrs(j["tools"]), Deliver: str(j["deliver"]), OnFailure: str(j["on_failure"]),
 			Note: str(j["note"]), Agent: true, Enabled: true}
@@ -1056,7 +1062,8 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 			req(okBools, "%s: agent and enabled must be true or false", at),
 			req(scheduleIDRe.MatchString(s.ID), "%s: id is required (letters, digits, - and _)", at),
 			req(!seen[s.ID], "%s: id %q is used twice", at, s.ID),
-			req((s.Every == "") != (s.Cron == ""), "%s: set exactly one of every (e.g. 30m, 2h, 1d) and cron", at),
+			req(oneOf(s.Every, s.Cron, s.At), "%s: set exactly one of every (e.g. 30m, 2h, 1d), cron and at (one time, RFC 3339)", at),
+			req(s.At == "" || validAt(s.At), "%s: at is one time in RFC 3339 with its offset (2027-03-13T09:00:00+01:00)", at),
 			req(s.Every == "" || everyRe.MatchString(s.Every), "%s: every is a number and m, h or d (30m, 2h, 1d)", at),
 			req(s.Cron == "" || cronRe.MatchString(s.Cron), "%s: cron is five fields (minute hour day month weekday)", at),
 			req(s.Prompt != "" || s.Script != "", "%s: a schedule needs a prompt or a script", at),
@@ -1078,4 +1085,21 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// oneOf is whether exactly one of the values is set.
+func oneOf(v ...string) bool {
+	n := 0
+	for _, x := range v {
+		if x != "" {
+			n++
+		}
+	}
+	return n == 1
+}
+
+// validAt is an RFC 3339 time (with its offset), as a one-time schedule's at is written.
+func validAt(s string) bool {
+	_, err := time.Parse(time.RFC3339, s)
+	return err == nil
 }

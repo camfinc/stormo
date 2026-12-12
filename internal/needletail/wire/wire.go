@@ -310,11 +310,13 @@ type Error struct {
 	} `json:"error"`
 }
 
-// JobSchedule is a job's timing: kind "interval" (Minutes) or "cron" (Expr), as Hermes writes it.
+// JobSchedule is a job's timing: kind "interval" (Minutes), "cron" (Expr) or "once" (RunAt, an
+// RFC 3339 time: the job runs once then and completes), as Hermes writes it.
 type JobSchedule struct {
 	Kind    string `json:"kind"`
 	Minutes int    `json:"minutes,omitempty"`
 	Expr    string `json:"expr,omitempty"`
+	RunAt   string `json:"run_at,omitempty"`
 	Display string `json:"display,omitempty"`
 }
 

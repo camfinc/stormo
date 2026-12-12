@@ -23,13 +23,15 @@ import (
 
 const toolDescription = `Manage scheduled jobs: action 'create' schedules a job from a prompt and/or skills; 'list' shows the jobs; 'update', 'pause', 'resume', 'remove' and 'run' act on one by job_id (list first: never guess an id). 'retry_delivery' retries the retained report without reanalysis (optional deliver explicitly replaces unsent destinations); 'discard_delivery' explicitly discards it. Pending reports block new runs. 'run' makes a job due now (it starts within the next tick; its output is delivered as the job's deliver says, it does not come back here).
 
+A job can be one-time ('once at <time>', any date up to 400 days ahead): use it for a dated check or reminder further off than follow_up reaches.
+
 Jobs run in a fresh session with no chat context, so prompts must be self-contained, and the run's FINAL REPLY is what gets delivered; a run cannot ask questions. Prefer updating a job over creating a near-duplicate.`
 
 const toolSchema = `{"type":"object","properties":{
 "action":{"type":"string","description":"One of: create, list, update, pause, resume, remove, run, retry_delivery, discard_delivery. create needs schedule, and prompt unless no_agent."},
 "job_id":{"type":"string","description":"Required for update, pause, resume, remove and run."},
 "prompt":{"type":"string","description":"create/update: the job's whole, self-contained prompt (paired with any skills as the task), at most 8 KB."},
-"schedule":{"type":"string","description":"Required for create. A recurring interval ('30m', 'every 2h', 'every hour'), a day and time ('every monday 9am', 'weekdays at 9am', 'every day at 14:00') or a 5-field cron expression ('0 9 * * 1-5'). One-time schedules are not jobs (follow_up does something once, later); nothing runs more often than every 5 minutes."},
+"schedule":{"type":"string","description":"Required for create. A recurring interval ('30m', 'every 2h', 'every hour'), a day and time ('every monday 9am', 'weekdays at 9am', 'every day at 14:00') a 5-field cron expression ('0 9 * * 1-5'), or one time: 'once at <time>' ('once at 2027-03-13 09:00', 'once at monday 9am'; your clock; 5 minutes to 400 days ahead; it runs once and completes). Something soon in this conversation is follow_up's; nothing recurs more often than every 5 minutes."},
 "name":{"type":"string","description":"Optional human-friendly name."},
 "repeat":{"type":"integer","description":"Optional number of runs, after which the job completes. Omit for forever."},
 "deliver":{"type":"string","description":"Where the output is posted. Omit for the chat the job was made from (else the home channel); 'local' (record only), 'slack' (the home channel), 'slack:<channel>' or 'slack:<channel>:<thread>'. Comma-combine targets. On update, '' resets."},
@@ -421,9 +423,12 @@ func (s *Scheduler) create(a cronArgs, origin json.RawMessage) (any, error) {
 		j.Set("paused_reason", nullable(a.PausedReason))
 	}
 	err := s.mutate(func(f *File) (bool, error) {
+		pruneOnce(f, now)
 		n := 0
 		for _, x := range f.Jobs {
-			if !s.trusted(x) { // the agent's own: not the repo's, even one promoted from its own
+			// the agent's own (not the repo's, even one promoted from its own), a finished
+			// one-time job aside: it is kept a while (its outcome, a dedupe) but holds no slot
+			if !s.trusted(x) && !finishedOnce(x) {
 				n++
 			}
 		}
@@ -437,6 +442,37 @@ func (s *Scheduler) create(a cronArgs, origin json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"job": view(j), "note": "Created. It runs on its schedule in a fresh session; its final reply is delivered."}, nil
+}
+
+// OnceKeep is how long a finished one-time job the agent made stays listed (its outcome, its
+// delivery, a dedupe) before cronjob_manage create prunes it.
+const OnceKeep = 30 * 24 * time.Hour
+
+// finishedOnce is a one-time job that ran or expired.
+func finishedOnce(j *Job) bool {
+	return j.Schedule().Kind == "once" && j.Str("state") == "completed"
+}
+
+// pruneOnce removes the agent's finished one-time jobs older than OnceKeep (by their last run,
+// else their time), never one with a report still held for delivery. True when it removed one.
+func pruneOnce(f *File, now time.Time) bool {
+	kept := f.Jobs[:0]
+	removed := false
+	for _, j := range f.Jobs {
+		if finishedOnce(j) && agentMade(j) && !j.Bool("delivery_hold") {
+			when, ok := parseStamp(j.Str("last_run_at"))
+			if !ok {
+				when, ok = parseStamp(j.Schedule().RunAt)
+			}
+			if ok && now.Sub(when) > OnceKeep {
+				removed = true
+				continue
+			}
+		}
+		kept = append(kept, j)
+	}
+	f.Jobs = kept
+	return removed
 }
 
 // repoFixed are the fields an update names that a repo job keeps as agent.yaml says: what it runs
@@ -480,17 +516,30 @@ func (s *Scheduler) checkLanes(a cronArgs, origin json.RawMessage) error {
 // apply sets the fields a create or update names ("" and [] clear on update). The targets are
 // checked before (checkLanes), outside the file's lock; apply reads them for their grammar only.
 func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) error {
+	wasOnce := j.Schedule().Kind == "once"
 	if a.Schedule != nil {
-		sch, err := ParseSchedule(*a.Schedule)
-		if err != nil {
-			return err
+		var sch wire.JobSchedule
+		var err error
+		if IsOnce(*a.Schedule) {
+			if _, done := j.Repeat(); !creating && done > 0 {
+				return errors.New("this job has already run: a one-time time is set when it is made (create another job)")
+			}
+			sch, err = ParseOnce(*a.Schedule, now, s.o.Location)
+		} else {
+			if sch, err = ParseSchedule(*a.Schedule); err == nil {
+				err = s.checkEvery(sch)
+			}
 		}
-		if err := s.checkEvery(sch); err != nil {
+		if err != nil {
 			return err
 		}
 		j.Set("schedule", sch)
 		j.Set("schedule_display", sch.Display)
 		j.Set("next_run_at", nil)
+	}
+	once := j.Schedule().Kind == "once"
+	if once && a.Repeat != nil && *a.Repeat != 1 {
+		return errors.New("a one-time job runs once: leave repeat out (or make a recurring job with repeat)")
 	}
 	if a.Prompt != nil {
 		if err := checkPrompt(*a.Prompt); err != nil {
@@ -508,6 +557,12 @@ func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) erro
 		}
 		_, done := j.Repeat()
 		j.Set("repeat", json.RawMessage(fmt.Sprintf(`{"times":%s,"completed":%d}`, mustJSON(times), done)))
+	}
+	switch _, done := j.Repeat(); {
+	case once:
+		j.Set("repeat", json.RawMessage(fmt.Sprintf(`{"times":1,"completed":%d}`, done)))
+	case wasOnce && a.Repeat == nil: // a one-time job made recurring: no longer one run
+		j.Set("repeat", json.RawMessage(fmt.Sprintf(`{"times":null,"completed":%d}`, done)))
 	}
 	if a.Deliver != nil {
 		d := strings.TrimSpace(*a.Deliver)

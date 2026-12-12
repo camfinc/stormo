@@ -219,7 +219,16 @@ func renderJobs(schedules []manifest.Schedule) ([]byte, error) {
 	for i, s := range schedules {
 		var schedule any
 		display := s.Cron
-		if m := s.Minutes(); m > 0 {
+		times := any(nil)
+		if s.Times > 0 {
+			times = s.Times
+		}
+		if s.At != "" {
+			// one time (Hermes' "once"): it runs once and completes, so its repeat is 1
+			display = "once at " + s.At
+			schedule = ordered{{"kind", "once"}, {"run_at", s.At}, {"display", display}}
+			times = 1
+		} else if m := s.Minutes(); m > 0 {
 			display = fmt.Sprintf("every %dm", m)
 			schedule = ordered{{"kind", "interval"}, {"minutes", m}, {"display", display}}
 		} else {
@@ -228,10 +237,6 @@ func renderJobs(schedules []manifest.Schedule) ([]byte, error) {
 		state := "scheduled"
 		if !s.Enabled {
 			state = "paused"
-		}
-		var times any
-		if s.Times > 0 {
-			times = s.Times
 		}
 		v := map[string]any{"id": s.ID, "name": s.Name, "prompt": s.Prompt, "skills": orEmpty(s.Skills), "skill": first(s.Skills),
 			"model": null(s.Model), "provider": null(s.Provider), "script": null(s.Script), "no_agent": !s.Agent,
@@ -306,13 +311,19 @@ func (h *Hermes) ReadSchedules(body []byte) ([]manifest.Schedule, error) {
 			}
 		case "cron":
 			s.Cron, _ = sch["expr"].(string)
+		case "once":
+			s.At, _ = sch["run_at"].(string)
 		default:
-			return nil, fmt.Errorf("job %s: schedule kind %v has no agent.yaml form (every, cron)", s.ID, sch["kind"])
+			return nil, fmt.Errorf("job %s: schedule kind %v has no agent.yaml form (every, cron, at)", s.ID, sch["kind"])
 		}
+		s.Done = j["state"] == "completed"
 		if r, ok := j["repeat"].(map[string]any); ok {
 			if t, ok := r["times"].(float64); ok {
 				s.Times = int(t)
 			}
+		}
+		if s.At != "" {
+			s.Times = 0 // a one-time job's single run is its schedule's, not a repeat agent.yaml writes
 		}
 		out = append(out, s)
 	}

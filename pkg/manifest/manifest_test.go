@@ -189,6 +189,9 @@ func TestSchedules(t *testing.T) {
 	if len(a.Schedules) != 2 || a.Schedules[0].Minutes() != 120 || !a.Schedules[0].Agent || !a.Schedules[0].Enabled || a.Schedules[1].Enabled || a.Schedules[1].Minutes() != 0 {
 		t.Errorf("schedules = %+v", a.Schedules)
 	}
+	if o, err := parseAs(t, base+"  - {id: once, at: \"2027-03-13T09:00:00+01:00\", prompt: Check}\n"); err != nil || o.Schedules[0].At != "2027-03-13T09:00:00+01:00" {
+		t.Errorf("one-time schedule: %+v %v", o, err)
+	}
 	if none, _ := parseAs(t, atlasHead+"engine:\n  kind: hermes\n  version: 0.21.5\nmodel: {name: x}\n"); none.Schedules != nil {
 		t.Error("no schedules: must read as nil (the engine's own file, format 0)")
 	}
@@ -203,6 +206,8 @@ func TestSchedules(t *testing.T) {
 		"  - {id: a, every: 1h, script: nope.py}\n":                              "not in agents/atlas/scripts",
 		"  - {id: a, every: 1h, prompt: p, when: now}\n":                         "unknown key",
 		"  - {every: 1h, prompt: p}\n":                                           "id is required",
+		"  - {id: a, every: 1h, at: \"2027-03-13T09:00:00+01:00\", prompt: p}\n": "exactly one of every",
+		"  - {id: a, at: \"2027-03-13 09:00\", prompt: p}\n":                     "RFC 3339",
 	} {
 		if _, err := parseAs(t, base+body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: want %q, got %v", body, want, err)

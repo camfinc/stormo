@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/camfinc/stormo/pkg/instance"
+	"github.com/camfinc/stormo/pkg/manifest"
 )
 
 func TestMergeSchedules(t *testing.T) {
@@ -78,5 +79,29 @@ func TestSchedulesRoundTrip(t *testing.T) {
 	_ = json.Unmarshal(merged, &m)
 	if m.Jobs[0]["last_run_at"] != "2026-10-09T10:00:00Z" || m.Jobs[0]["repeat"].(map[string]any)["completed"] != float64(7) || m.Jobs[0]["prompt"] != "Post the digest <b>" {
 		t.Errorf("merged = %v", m.Jobs[0])
+	}
+}
+
+// A one-time schedule (at) renders as the engine's "once" job with one run, and reads back.
+func TestOnceScheduleRoundTrip(t *testing.T) {
+	at := "2027-03-13T09:00:00+01:00"
+	rendered, err := renderJobs([]manifest.Schedule{{ID: "recheck", Name: "Recheck", At: at, Prompt: "Check", Agent: true, Enabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct{ Jobs []map[string]any }
+	if err := json.Unmarshal(rendered, &m); err != nil {
+		t.Fatal(err)
+	}
+	sch := m.Jobs[0]["schedule"].(map[string]any)
+	if sch["kind"] != "once" || sch["run_at"] != at || m.Jobs[0]["repeat"].(map[string]any)["times"] != float64(1) {
+		t.Fatalf("rendered: %v", m.Jobs[0])
+	}
+	read, err := New(&instance.Instance{}).ReadSchedules(rendered)
+	if err != nil || len(read) != 1 || read[0].At != at || read[0].Times != 0 || read[0].Done {
+		t.Fatalf("read: %+v %v", read, err)
+	}
+	if again, _ := renderJobs(read); string(again) != string(rendered) {
+		t.Errorf("render(read(render)) differs:\n%s\n%s", again, rendered)
 	}
 }

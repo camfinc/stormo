@@ -265,6 +265,9 @@ func writeSchedules(dir string, live, repo []manifest.Schedule, scripts []runtim
 			if slices.Contains(wm.RejectedJobs, s.ID) {
 				continue
 			}
+			if s.At != "" && s.Done {
+				continue // a one-time job of its own that ran: nothing left for agent.yaml to keep
+			}
 			runtime = append(runtime, s.ID)
 		}
 		kept = append(kept, s)

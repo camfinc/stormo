@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/camfinc/stormo/internal/needletail/followup"
 	"github.com/camfinc/stormo/internal/needletail/wire"
 )
 
@@ -269,9 +270,61 @@ var (
 		"saturday": "6", "sat": "6"}
 )
 
-// ErrOneShot is a one-time schedule ("in 30m", a timestamp): jobs here recur; something done
-// once later is a follow-up (the follow_up tool).
-var ErrOneShot = errors.New(`one-time schedules ("in 30m", a timestamp) are not jobs: for something once, later, use follow_up (in "30m", at "tomorrow 9am"); a job recurs: an interval ("30m", "every 2h") or a cron expression`)
+// ErrOneShot is a one-time schedule written as a recurring one ("in 30m", a bare timestamp): a
+// job that runs once says so ("once at <time>"); something soon, in this conversation, is a
+// follow-up (the follow_up tool).
+var ErrOneShot = errors.New(`a one-time job is "once at <time>" ("once at 2027-03-13 09:00", "once at monday 9am"); for something soon in this conversation use follow_up (in "30m", at "tomorrow 9am"); a recurring job is an interval ("30m", "every 2h") or a cron expression`)
+
+// Bounds on a one-time job's time: at least MinOnceAhead and at most MaxOnceAhead from now. A
+// one-time job missed by more than OnceExpiry (the runtime was down, its run state was lost)
+// completes as expired instead of running long after the moment it was for.
+const (
+	MinOnceAhead = 5 * time.Minute
+	MaxOnceAhead = 400 * 24 * time.Hour
+	OnceExpiry   = 7 * 24 * time.Hour
+)
+
+// IsOnce is whether s is written as a one-time schedule ("once at <time>", "once <time>").
+func IsOnce(s string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "once ")
+}
+
+// ParseOnce reads "once at <time>" (the time as follow_up's `at` takes it: "2027-03-13 09:00",
+// "monday 9am", "tomorrow 14:00", RFC 3339) on loc's clock at now: a "once" schedule with the
+// absolute time, MinOnceAhead to MaxOnceAhead ahead.
+func ParseOnce(s string, now time.Time, loc *time.Location) (wire.JobSchedule, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	rest := strings.TrimSpace(strings.TrimSpace(s)[len("once"):])
+	if l := strings.ToLower(rest); l == "at" {
+		rest = ""
+	} else if strings.HasPrefix(l, "at ") {
+		rest = strings.TrimSpace(rest[3:])
+	}
+	if rest == "" {
+		return wire.JobSchedule{}, errors.New(`a one-time job needs its time: "once at 2027-03-13 09:00" or "once at monday 9am"`)
+	}
+	t, err := followup.ParseAt(rest, now, loc)
+	if err != nil {
+		return wire.JobSchedule{}, fmt.Errorf("once: %v", err)
+	}
+	switch d := t.Sub(now); {
+	case d < MinOnceAhead:
+		return wire.JobSchedule{}, fmt.Errorf("once at %s is less than %s ahead: for something that soon use follow_up", Local(t, loc), MinOnceAhead)
+	case d > MaxOnceAhead:
+		return wire.JobSchedule{}, fmt.Errorf("once at %s is more than %d days ahead", Local(t, loc), int(MaxOnceAhead/(24*time.Hour)))
+	}
+	return OnceAt(t.In(loc)), nil
+}
+
+// OnceAt is the "once" schedule for t.
+func OnceAt(t time.Time) wire.JobSchedule {
+	return wire.JobSchedule{Kind: "once", RunAt: t.Format(time.RFC3339), Display: "once at " + t.Format("2006-01-02 15:04 MST")}
+}
+
+// Local is t on loc's clock, as follow-ups show it.
+func Local(t time.Time, loc *time.Location) string { return followup.Local(t, loc) }
 
 // ParseSchedule reads a schedule as Hermes' cronjob tool takes it: an interval ("30m", "2h",
 // "1d", "every 2h", "every hour"), a day and time ("every monday 9am", "weekdays at 9am",

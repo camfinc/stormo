@@ -17,7 +17,7 @@ const ToolName = "follow_up"
 
 const toolDescription = `Do or say something once, later, in this conversation: "say hola in 10 seconds", "remind me tomorrow at 9", "check back on the quote in 2 hours".
 
-action 'create' with when, in (a delay: "10s", "90m", "2h", "3d") or at (a time on your clock: "tomorrow 9am", "monday 14:00", "21:00", RFC 3339), and what: text (sent as it is, no turn) or prompt (you get a turn then, in this conversation, and your reply is posted here). At least 5 seconds and at most 30 days ahead. 'list' shows this conversation's follow-ups; 'cancel' removes one by id. The result says when it is due on your clock: tell the person that time. Recurring work is cronjob_manage's.`
+action 'create' with when, in (a delay: "10s", "90m", "2h", "3d") or at (a time on your clock: "tomorrow 9am", "monday 14:00", "21:00", RFC 3339), and what: text (sent as it is, no turn) or prompt (you get a turn then, in this conversation, and your reply is posted here). At least 5 seconds and at most 30 days ahead. 'list' shows this conversation's follow-ups; 'cancel' removes one by id. The result says when it is due on your clock: tell the person that time. Recurring work, and anything further off than 30 days (a one-time job: schedule 'once at <time>'), is cronjob_manage's.`
 
 const toolSchema = `{"type":"object","properties":{
 "action":{"type":"string","enum":["create","list","cancel"],"description":"create (default), list or cancel."},

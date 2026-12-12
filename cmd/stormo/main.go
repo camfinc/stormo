@@ -1620,6 +1620,9 @@ func learnCmd(inst *instance.Instance, deps *ops.Deps, where place.Where, sub st
 			if when == "" {
 				when = s.Cron
 			}
+			if s.At != "" {
+				when = "once at " + s.At
+			}
 			mark := ""
 			if slices.Contains(meta.RuntimeJobs, s.ID) {
 				mark = "  (created at runtime)"
