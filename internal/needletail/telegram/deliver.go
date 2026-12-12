@@ -185,7 +185,7 @@ func (g *Gateway) beforeSend(ctx context.Context, o messaging.Outgoing, target m
 		}
 		return "", fmt.Errorf("%w (%s)", messaging.ErrBlocked, v.By)
 	case "rewrite":
-		if v.Untrusted == "" && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, o.Session, v.Text, true)) {
+		if v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, o.Session, v.Text, true)) {
 			// a rewrite made from screened web content that the screen did not clear
 			return "", fmt.Errorf("%w (%s: its rewrite was made from screened web content and the screen did not clear it)", messaging.ErrBlocked, v.By)
 		}
@@ -419,7 +419,7 @@ func (g *Gateway) Deliver(ctx context.Context, d sched.Delivery) error {
 	if err != nil {
 		return err
 	}
-	if (text != g.o.Redact(d.Text) || d.Screened) && messaging.Endorsed(ctx) == "" && g.o.Rescreen != nil && !g.o.Rescreen(ctx, d.Session, text, d.Screened) {
+	if text != g.o.Redact(d.Text) && messaging.Endorsed(ctx) == "" && g.o.Rescreen != nil && !g.o.Rescreen(ctx, d.Session, text, d.Screened) {
 		return messaging.Deferred("scheduled Telegram delivery", messaging.HeldOutbound+" (as the agent's before_send handlers rewrote it)")
 	}
 	if messaging.Endorsed(ctx) != "" && text != g.o.Redact(d.Text) {
@@ -568,7 +568,7 @@ func (g *Gateway) FollowUp(ctx context.Context, p slack.FollowUpPost) error {
 		return err
 	}
 	hard := untrusted || messaging.UntrustedWhy(ctx) != ""
-	if !hard && p.Screened && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, p.Origin, text, true)) {
+	if p.Screened && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, p.Origin, text, true)) {
 		// made from screened web content and not cleared: held, nothing marked
 		return slack.ErrFollowUpHeld
 	}

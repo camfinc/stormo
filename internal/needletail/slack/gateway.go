@@ -1267,7 +1267,7 @@ func (g *Gateway) handlerReply(session string, j job, v messaging.Verdict) error
 	if err != nil {
 		return err
 	}
-	if v.Untrusted == "" && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(g.base, session, text, true)) {
+	if v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(g.base, session, text, true)) {
 		return fmt.Errorf("%w: the handler's reply was made from screened web content and the screen did not clear it", messaging.ErrBlocked)
 	}
 	if j.dm {
@@ -1377,7 +1377,7 @@ func (g *Gateway) beforeSendAs(ctx context.Context, o messaging.Outgoing, target
 		}
 		return "", fmt.Errorf("%w (%s)", messaging.ErrBlocked, v.By)
 	case "rewrite":
-		if v.Untrusted == "" && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, o.Session, v.Text, true)) {
+		if v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, o.Session, v.Text, true)) {
 			// a rewrite made from screened web content that the screen did not clear
 			return "", fmt.Errorf("%w (%s: its rewrite was made from screened web content and the screen did not clear it)", messaging.ErrBlocked, v.By)
 		}
@@ -1561,7 +1561,13 @@ func (g *Gateway) turn(session string, jobs []job, lines []messaging.ContextLine
 			}
 		}
 		say := g.say
-		if voiced && g.o.Speaker != nil {
+		if res.Held {
+			// a held reply: the fixed notice as text, nothing the turn queued to speak, and no
+			// handler rewrite of it (docs/needletail.md §7, "Screened web content")
+			say = func(ctx context.Context, _, _, channel, thread, _ string) (string, error) {
+				return g.post(ctx, channel, thread, loop.HeldReply)
+			}
+		} else if voiced && g.o.Speaker != nil {
 			say = func(ctx context.Context, kind, session, channel, thread, text string) (string, error) {
 				return g.sayVoice(ctx, kind, session, channel, thread, text, vq)
 			}

@@ -48,6 +48,10 @@ type CallMeta struct {
 	// it on the message, and the core asks that conversation's runtime (the sender's, by its key)
 	// whether its owner has endorsed it since, before it clears the mark.
 	Session string `json:"session,omitempty"`
+	// FileSHA256 and ImageSHA256, when set, are the sha256 (hex) of the file or image a person
+	// approved for this send: whatsapp_send posts only those very bytes.
+	FileSHA256  string `json:"file_sha256,omitempty"`
+	ImageSHA256 string `json:"image_sha256,omitempty"`
 	// RowMarks is "1" when the calling runtime marks a run that reads a table row written from
 	// untrusted input (docs/tables.md): the core gives marked rows only to such a runtime.
 	RowMarks string `json:"row_marks,omitempty"`

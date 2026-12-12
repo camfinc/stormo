@@ -103,21 +103,22 @@ func (g *Gateway) FollowUp(ctx context.Context, p FollowUpPost) error {
 
 // ErrFollowUpHeld: a follow-up made from screened web content whose text the outbound screen did
 // not pass is not posted (it waits in the agent's record; nothing is marked).
-var ErrFollowUpHeld = errors.New("the follow-up was made from screened web content and the screen did not clear its text: not posted")
+var ErrFollowUpHeld = fmt.Errorf("%w: the follow-up was made from screened web content and the screen did not clear its text: not posted", messaging.ErrBlocked)
 
 // followUpGate decides a follow-up's post (text, as the handlers left it, to where): a marked one
 // (its own mark, the run's, its conversation's) goes once the exit scan passes it, else its
 // destination is marked first (mark); one made from screened web content (and no mark) goes only
 // as the outbound screen passes it, else it is held (ErrFollowUpHeld) and nothing is marked.
 func (g *Gateway) followUpGate(ctx context.Context, p FollowUpPost, where, text string, mark func() error) error {
+	// screened web content first, whatever else holds: one the screen does not clear is never
+	// posted (a hold is final, ErrBlocked: no retry), and so never marks a destination
+	if p.Screened && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, p.Origin, text, true)) {
+		return ErrFollowUpHeld
+	}
 	if p.Untrusted || messaging.UntrustedWhy(ctx) != "" || g.o.Untrusted != nil && g.o.Untrusted(p.Origin) {
 		if !g.screenedOut(ctx, p.Origin, where, text) {
 			return mark()
 		}
-		return nil
-	}
-	if p.Screened && (g.o.Rescreen == nil || !g.o.Rescreen(ctx, p.Origin, text, true)) {
-		return ErrFollowUpHeld
 	}
 	return nil
 }

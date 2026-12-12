@@ -3,7 +3,9 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -383,6 +385,7 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 				}
 				msg.Audio, msg.WithText = audio, call.Meta.VoiceWithText == "1"
 			}
+			msg.ImageSHA256, msg.FileSHA256 = call.Meta.ImageSHA256, call.Meta.FileSHA256
 			return core().whatsappSend(call.Agent, msg)
 		},
 	}, {
@@ -476,6 +479,8 @@ type whatsappMessage struct {
 	Chat, Text, Image, File, Said string
 	Voice, WithText               bool
 	Audio                         []byte
+	// ImageSHA256, FileSHA256: the approved bytes' digests (CallMeta): anything else is refused
+	ImageSHA256, FileSHA256 string
 }
 
 // maxWhatsAppImage is the largest image whatsapp_send posts (WhatsApp's own limit for a photo).
@@ -532,6 +537,13 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 			return nil, toolErr("%s is empty", file)
 		}
 	}
+	// what a person approved goes, or nothing: the bytes read here are the ones uploaded
+	if m.ImageSHA256 != "" && sha256Hex(data) != m.ImageSHA256 {
+		return nil, toolErr("%s changed after a person approved it: it is not sent", image)
+	}
+	if m.FileSHA256 != "" && sha256Hex(fileData) != m.FileSHA256 {
+		return nil, toolErr("%s changed after a person approved it: it is not sent", file)
+	}
 	c.whatsapp.Lock()
 	conn := c.whatsapp.clients[agent]
 	c.whatsapp.Unlock()
@@ -575,4 +587,10 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 		out["sent_as"] = sentAs
 	}
 	return out, nil
+}
+
+// sha256Hex is b's sha256, hex.
+func sha256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }

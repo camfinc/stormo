@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -391,6 +392,7 @@ func (c *Client) Tools(list []ToolInfo) []tools.Tool {
 					return nil, messaging.NeedsApproval("core tool "+name, why)
 				}
 				extra = ScreenedMeta(ctx, name, screened, extra)
+				extra = BoundFileMeta(ctx, name, args, extra)
 				res, err := c.callWith(ctx, name, args, why, extra)
 				if err != nil {
 					if Away(err) {
@@ -441,12 +443,25 @@ func (c *Client) WebResult(ctx context.Context, tool, text string) (string, erro
 		Status     string          `json:"status"`
 		Output     json.RawMessage `json:"output"`
 		Error      string          `json:"error"`
+		Files      []string        `json:"files"`
 	}
 	if json.Unmarshal([]byte(text), &job) != nil || !c.WebCapabilities[job.Capability] {
 		return text, nil
 	}
 	if out := bytes.TrimSpace(job.Output); (len(out) == 0 || string(out) == "null") && strings.TrimSpace(job.Error) == "" {
-		return text, nil // a receipt (queued, running): nothing of the web in it
+		if len(job.Files) == 0 {
+			return text, nil // a receipt (queued, running): nothing of the web in it
+		}
+		// files alone: their names could be a page's; they reach the model through cap_status
+		var m map[string]json.RawMessage
+		if json.Unmarshal([]byte(text), &m) == nil {
+			delete(m, "files")
+			m["note"] = json.RawMessage(`"its files: cap_status"`)
+			if b, err := json.Marshal(m); err == nil {
+				return string(b), nil
+			}
+		}
+		return text, nil
 	}
 	verdict := messaging.ScreenUnknown
 	if c.ScreenIn != nil {
@@ -481,19 +496,61 @@ func (c *Client) WebResult(ctx context.Context, tool, text string) (string, erro
 // file): its sha256 when the card was made.
 const BindFile = "core_file:"
 
-// FileSHA256 is a file's sha256 (hex) and size, as an approval card binds it.
+// maxBoundFile is the largest file an approval binds (the core's largest WhatsApp upload).
+const maxBoundFile = 64 << 20
+
+// FileSHA256 is a shared-space file's sha256 (hex) and size, as an approval card binds it: a
+// regular file under /shared, at most maxBoundFile (what the core would upload).
 func FileSHA256(path string) (string, int64, error) {
-	f, err := os.Open(path)
+	clean := filepath.Clean(path)
+	if !strings.HasPrefix(clean, "/shared/") {
+		return "", 0, fmt.Errorf("%s is not in the shared space (/shared/…)", path)
+	}
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return "", 0, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxBoundFile {
+		return "", 0, fmt.Errorf("%s is not a regular file of at most %d MB", path, maxBoundFile>>20)
+	}
+	f, err := os.Open(clean)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := io.Copy(h, io.LimitReader(f, maxBoundFile+1))
 	if err != nil {
 		return "", 0, err
 	}
+	if n > maxBoundFile {
+		return "", 0, fmt.Errorf("%s grew past %d MB", path, maxBoundFile>>20)
+	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// BoundFileMeta is extra with the digests of the image or file a person approved for this core
+// send (BindFile), which the core checks against the very bytes it uploads.
+func BoundFileMeta(ctx context.Context, name string, args json.RawMessage, extra map[string]string) map[string]string {
+	if messaging.Endorsed(ctx) == "" || !messaging.OutboundCoreTool(name) {
+		return extra
+	}
+	var a struct {
+		Image string `json:"image"`
+		File  string `json:"file"`
+	}
+	_ = json.Unmarshal(args, &a)
+	out := map[string]string{}
+	for k, v := range extra {
+		out[k] = v
+	}
+	if d := messaging.Bound(ctx, BindFile+a.Image); a.Image != "" && d != "" {
+		out["image_sha256"] = d
+	}
+	if d := messaging.Bound(ctx, BindFile+a.File); a.File != "" && d != "" {
+		out["file_sha256"] = d
+	}
+	return out
 }
 
 // CheckBoundFiles refuses an approved core send whose image or file changed since its card was
@@ -513,7 +570,8 @@ func CheckBoundFiles(ctx context.Context, name string, args json.RawMessage) err
 		}
 		want := messaging.Bound(ctx, BindFile+p)
 		if want == "" {
-			continue
+			// approved before cards bound files: a person approves it again, seeing the file
+			return fmt.Errorf("refused: %s was approved without its content bound: ask again, so the card shows the file", p)
 		}
 		if got, _, err := FileSHA256(p); err != nil || got != want {
 			return fmt.Errorf("refused: %s changed after the approval card was shown: it is not sent", p)

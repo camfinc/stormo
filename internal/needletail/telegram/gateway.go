@@ -741,7 +741,7 @@ func (g *Gateway) dispatch(session string, jobs []job) []job {
 		switch v.Action {
 		case "reply":
 			text, err := g.beforeSend(g.base, messaging.Outgoing{Kind: messaging.KindHandlerReply, Session: session, Text: v.Text}, g.target(j.msg.Chat.ID, j.topic), false)
-			if err == nil && v.Untrusted == "" && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(g.base, session, text, true)) {
+			if err == nil && v.Screened != "" && (g.o.Rescreen == nil || !g.o.Rescreen(g.base, session, text, true)) {
 				err = fmt.Errorf("%w: the handler's reply was made from screened web content and the screen did not clear it", messaging.ErrBlocked)
 			}
 			if err == nil {
@@ -998,6 +998,13 @@ func (g *Gateway) turn(session string, jobs []job, images []llm.Image) {
 		}
 	}
 	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if res.Held {
+		// a held reply: the fixed notice as text, nothing spoken, no handler rewrite of it
+		if _, err := g.post(ctx, chat, j.topic, reply, loop.HeldReply); err != nil {
+			g.logf("telegram: %s: reply not posted: %v", session, err)
+		}
 		return
 	}
 	if voiced && g.o.Speaker != nil {
