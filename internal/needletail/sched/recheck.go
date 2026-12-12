@@ -313,6 +313,17 @@ type tombEntry struct {
 	Removed string `json:"removed"`
 }
 
+// UnmarshalJSON also reads an entry written as its removal time alone.
+func (e *tombEntry) UnmarshalJSON(b []byte) error {
+	var at string
+	if json.Unmarshal(b, &at) == nil {
+		*e = tombEntry{Removed: at}
+		return nil
+	}
+	type plain tombEntry
+	return json.Unmarshal(b, (*plain)(e))
+}
+
 // createdOn counts the removed rechecks made on day (loc's clock).
 func (t tombstones) createdOn(day string, loc *time.Location) int {
 	n := 0

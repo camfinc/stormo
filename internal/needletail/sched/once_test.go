@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -195,5 +196,34 @@ func TestOnceLifecycleAcrossRestarts(t *testing.T) {
 	}
 	if v := onceTool(t, r)(map[string]any{"action": "resume", "job_id": "merged"}); v["failed"] != true {
 		t.Fatalf("resumed a finished one-time job: %v", v)
+	}
+}
+
+// A stored next run that passed while down follows a repo that moved at into the future, and a
+// recheck whose removal was recorded (tombstone, old string form included) is dropped at boot.
+func TestOnceReanchorPastAndTombstonedAtBoot(t *testing.T) {
+	t0, _ := time.Parse(time.RFC3339, t0String)
+	future := t0.Add(72 * time.Hour).Format(time.RFC3339)
+	r := bareRig(t, t0,
+		`{"id":"moved","name":"v","prompt":"x","schedule":{"kind":"once","run_at":"`+future+`"},"enabled":true,"state":"scheduled","next_run_at":"`+t0.Add(-time.Hour).Format(time.RFC3339)+`","deliver":"local","repeat":{"times":1,"completed":0}}`,
+		`{"id":"gone","name":"g","prompt":"x","schedule":{"kind":"once","run_at":"`+future+`"},"enabled":true,"state":"scheduled","deliver":"local","created_at":"2026-10-20T09:00:00Z","made_by":"job:review","recheck_key":"review|sale|2026-10-24","repeat":{"times":1,"completed":0}}`)
+	if err := os.MkdirAll(r.s.state, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.s.tombstonePath(), []byte(`{"v":1,"removed":{"review|sale|2026-10-24":"2026-10-20T10:00:00Z"}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.job("moved").Str("next_run_at"); got != future {
+		t.Fatalf("moved: next %s, want %s", got, future)
+	}
+	f, err := ReadFile(r.s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Find("gone") != nil {
+		t.Fatal("a tombstoned recheck survived boot")
 	}
 }

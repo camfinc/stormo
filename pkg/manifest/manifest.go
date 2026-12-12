@@ -1074,7 +1074,7 @@ func schedulesOf(m raw, root, id, where string) ([]Schedule, error) {
 			req(scheduleIDRe.MatchString(s.ID), "%s: id is required (letters, digits, - and _)", at),
 			req(!seen[s.ID], "%s: id %q is used twice", at, s.ID),
 			req(oneOf(s.Every, s.Cron, s.At), "%s: set exactly one of every (e.g. 30m, 2h, 1d), cron and at (one time, RFC 3339)", at),
-			req(s.At == "" || validAt(s.At), "%s: at is one time in RFC 3339 with its offset (2027-03-13T09:00:00+01:00)", at),
+			req(s.At == "" || validAt(s.At), "%s: at is one time in RFC 3339 with its offset, quoted (\"2027-03-13T09:00:00+01:00\")", at),
 			req(s.Every == "" || everyRe.MatchString(s.Every), "%s: every is a number and m, h or d (30m, 2h, 1d)", at),
 			req(s.Cron == "" || cronRe.MatchString(s.Cron), "%s: cron is five fields (minute hour day month weekday)", at),
 			req(s.Prompt != "" || s.Script != "", "%s: a schedule needs a prompt or a script", at),
@@ -1115,9 +1115,13 @@ func oneOf(v ...string) bool {
 }
 
 // atStr is a schedule's at as written: YAML reads an unquoted timestamp as a time, written back
-// in RFC 3339.
+// in RFC 3339. One YAML read without an offset comes back as UTC, which cannot be told from one
+// written with Z: it reads as "" (refused: quote it, with its offset), never as an hour it was not.
 func atStr(v any) string {
 	if t, ok := v.(time.Time); ok {
+		if t.Location() == time.UTC {
+			return "unquoted " + t.Format("2006-01-02 15:04") // fails validAt: the message says how
+		}
 		return t.Format(time.RFC3339)
 	}
 	return str(v)

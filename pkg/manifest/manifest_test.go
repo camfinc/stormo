@@ -196,6 +196,10 @@ func TestSchedules(t *testing.T) {
 	if o, err := parseAs(t, base+"  - id: once\n    at: 2027-03-13T09:00:00+01:00\n    prompt: Check\n"); err != nil || o.Schedules[0].At != "2027-03-13T09:00:00+01:00" {
 		t.Errorf("unquoted at: %+v %v", o, err)
 	}
+	// unquoted without an offset YAML reads as UTC: refused, never another hour
+	if _, err := parseAs(t, base+"  - id: once\n    at: 2027-03-13 09:00:00\n    prompt: Check\n"); err == nil || !strings.Contains(err.Error(), "quoted") {
+		t.Errorf("offsetless at: %v", err)
+	}
 	if r, err := parseAs(t, base+"  - {id: rv, every: 7d, prompt: Review, rechecks: 2}\n"); err != nil || r.Schedules[0].Rechecks != 2 {
 		t.Errorf("rechecks: %+v %v", r, err)
 	}

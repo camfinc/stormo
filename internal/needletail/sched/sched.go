@@ -464,6 +464,20 @@ func (s *Scheduler) Boot() error {
 	now := s.o.Now()
 	return s.mutate(func(f *File) (bool, error) {
 		changed := pruneOnce(f, now)
+		// a recheck whose removal was recorded but not written (a stop between the two) goes now
+		if tomb, err := s.readTombstones(); err != nil {
+			s.logf("recheck tombstones: %v", err)
+		} else {
+			kept := f.Jobs[:0]
+			for _, j := range f.Jobs {
+				if _, gone := tomb.Removed[j.Str("recheck_key")]; gone && j.Str("recheck_key") != "" {
+					changed = true
+					continue
+				}
+				kept = append(kept, j)
+			}
+			f.Jobs = kept
+		}
 		for _, j := range f.Jobs {
 			if j.Bool("running") {
 				j.Set("running", false)
@@ -473,12 +487,7 @@ func (s *Scheduler) Boot() error {
 				if j.Schedule().Kind == "once" {
 					// a one-time job runs at most once: its run may have acted or reported before
 					// the stop, so it is not run again (the health note tells; a person reruns it)
-					_, done := j.Repeat()
-					j.SetCompleted(done + 1)
-					j.Set("enabled", false)
-					j.Set("state", "completed")
-					j.Set("next_run_at", nil)
-					j.Set("last_error", "interrupted: the runtime stopped during its one run; not run again (it may have acted)")
+					interruptOnce(j, "interrupted: the runtime stopped during its one run; not run again (it may have acted)")
 				}
 				changed = true
 			}
@@ -535,6 +544,18 @@ func (s *Scheduler) settleNext(j *Job, now time.Time) bool {
 // Hermes' timezone-migration case); an interval's when it is at most one interval away. True
 // when it changed the job.
 func (s *Scheduler) reanchor(j *Job, next, now time.Time) bool {
+	if sch := j.Schedule(); sch.Kind == "once" {
+		// one occurrence: a stored time the repo moved (past or future) follows the new time
+		t, err := time.Parse(time.RFC3339, sch.RunAt)
+		if err != nil || t.Equal(next) || !t.After(now) && !next.After(now) {
+			return false // unchanged, or both passed: it stays due
+		}
+		if t.Before(now) {
+			t = now
+		}
+		j.Set("next_run_at", s.at(t))
+		return true
+	}
 	if !next.After(now) {
 		return false
 	}
@@ -546,17 +567,6 @@ func (s *Scheduler) reanchor(j *Job, next, now time.Time) bool {
 		if err != nil || c.Matches(next.In(s.o.Location)) || c.Matches(next) {
 			return false
 		}
-	case "once":
-		// the repo moved its time under a stored one: the new time (due now if it passed)
-		t, err := time.Parse(time.RFC3339, sch.RunAt)
-		if err != nil || t.Equal(next) {
-			return false
-		}
-		if t.Before(now) {
-			t = now
-		}
-		j.Set("next_run_at", s.at(t))
-		return true
 	case "interval":
 		if !next.After(now.Add(time.Duration(sch.Minutes) * time.Minute)) {
 			return false
@@ -1381,6 +1391,10 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 			settle()
 			if live := f.Find(id); live != nil {
 				live.Set("running", false)
+				if live.Schedule().Kind == "once" {
+					interruptOnce(live, "interrupted: the runtime stopped during its one run; not run again (it may have acted)")
+					return true, nil
+				}
 				live.Set("next_run_at", s.at(now)) // due again at the next start
 				return true, nil
 			}
@@ -1631,4 +1645,15 @@ func scheduleDisplay(j *Job) string {
 		return fmt.Sprintf("every %dm", sc.Minutes)
 	}
 	return j.Str("schedule_display")
+}
+
+// interruptOnce completes a one-time job whose one run the runtime cut short: at most once.
+func interruptOnce(j *Job, why string) {
+	_, done := j.Repeat()
+	j.SetCompleted(done + 1)
+	j.Set("enabled", false)
+	j.Set("state", "completed")
+	j.Set("next_run_at", nil)
+	j.Set("last_status", wire.StatusError)
+	j.Set("last_error", why)
 }
