@@ -12,10 +12,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// A granted capability made from the browser template answers web content: the compile renders it
-// in needletail.yaml web.capabilities (so the entry screen judges its answers); a capability from
-// another template, or a browser one the agent is not granted, is not listed; with none, no web:
-// block is rendered for it.
+// A granted capability made from the browser template answers web content: for an agent with the
+// entry filter the compile renders it in needletail.yaml web.capabilities (so the entry screen
+// judges its answers); a capability from another template, a browser one the agent is not
+// granted, or any agent without the filter (no screen; possibly an older image) gets none.
 func TestWebCapabilitiesRender(t *testing.T) {
 	render := func(inst *instance.Instance, a *manifest.Agent) (*wire.WebConfig, string) {
 		t.Helper()
@@ -44,11 +44,18 @@ func TestWebCapabilitiesRender(t *testing.T) {
 		instance.Capability{Name: "doc.render", Kind: "container", Template: "pdf"})
 	granted := *a
 	granted.Capabilities = append(slices.Clone(a.Capabilities), "page.browse", "doc.render")
-	web, raw := render(inst, &granted)
-	if web == nil || !slices.Equal(web.Capabilities, []string{"page.browse"}) {
-		t.Fatalf("web = %+v:\n%s", web, raw)
+	// atlas has no entry filter: nothing is listed, whatever it is granted
+	if web, raw := render(inst, &granted); web != nil && len(web.Capabilities) > 0 {
+		t.Fatalf("an agent without the entry filter got web.capabilities: %+v:\n%s", web, raw)
 	}
-	if web, raw := render(inst, a); web != nil && len(web.Capabilities) > 0 {
-		t.Errorf("an ungranted browser capability was rendered: %+v:\n%s", web, raw)
+	filter := &agentConfig{Approvals: &wire.ApprovalsConfig{Endorse: &wire.EndorseConfig{Screen: "decision.ask", Filter: true}}}
+	if w := withWebCapabilities(nil, &granted, inst, filter); w == nil || !slices.Equal(w.Capabilities, []string{"page.browse"}) {
+		t.Fatalf("with the entry filter: %+v", w)
+	}
+	if w := withWebCapabilities(&wire.WebConfig{TrustedHosts: []string{"docs.example.com"}}, &granted, inst, filter); w == nil || len(w.TrustedHosts) != 1 || len(w.Capabilities) != 1 {
+		t.Errorf("the rest of web: is kept: %+v", w)
+	}
+	if w := withWebCapabilities(nil, a, inst, filter); w != nil {
+		t.Errorf("an ungranted browser capability was listed: %+v", w)
 	}
 }

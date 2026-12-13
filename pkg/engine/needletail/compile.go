@@ -633,14 +633,7 @@ func (n *Needletail) Compile(a *manifest.Agent, ctx engine.CompileContext) (map[
 	rendered.Skills.Generated = generatedSkills(ctx.Knowledge)
 	rendered.StateRoot = n.layout.StateRoot
 	rendered.Scrub = scrubConfig(ctx.Instance)
-	if caps := webCapabilities(a, ctx.Instance); len(caps) > 0 {
-		w := wire.WebConfig{}
-		if rendered.Web != nil {
-			w = *rendered.Web
-		}
-		w.Capabilities = caps
-		rendered.Web = &w
-	}
+	rendered.Web = withWebCapabilities(rendered.Web, a, ctx.Instance, ac)
 	cfg, err := yaml.Marshal(rendered)
 	if err != nil {
 		return nil, err
@@ -669,6 +662,25 @@ func (n *Needletail) Compile(a *manifest.Agent, ctx engine.CompileContext) (map[
 
 // webTemplate is the bundled capability template whose answers are web pages (a headless browser).
 const webTemplate = "browser"
+
+// withWebCapabilities is w with web.capabilities (webCapabilities) for an agent whose entry filter
+// judges web content (approvals.endorse.filter): without one there is no screen to judge a
+// browser's answer, so nothing is listed and the key never reaches an image that may not know it.
+func withWebCapabilities(w *wire.WebConfig, a *manifest.Agent, inst *instance.Instance, ac *agentConfig) *wire.WebConfig {
+	if ac == nil || ac.Approvals == nil || ac.Approvals.Endorse == nil || !ac.Approvals.Endorse.Filter {
+		return w
+	}
+	caps := webCapabilities(a, inst)
+	if len(caps) == 0 {
+		return w
+	}
+	out := wire.WebConfig{}
+	if w != nil {
+		out = *w
+	}
+	out.Capabilities = caps
+	return &out
+}
 
 // webCapabilities are the agent's granted capabilities made from the browser template: their
 // answers are web content (wire.WebConfig.Capabilities).
