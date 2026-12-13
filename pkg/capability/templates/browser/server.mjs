@@ -312,6 +312,17 @@ async function renderPage(job) {
     page.setDefaultTimeout(clampInt(input.timeout_seconds, 1, 120, 30) * 1000);
     const failed = [];
     page.on("requestfailed", (r) => failed.length < 20 && failed.push(`${r.url()}: ${r.failure()?.errorText}`));
+    // sealed: every request stayed on this job's own server (the handed-over files), so nothing of the
+    // web is in the answer; the agent's runtime does not take a sealed answer as web content.
+    let sealed = true;
+    const own = (u) => {
+      try {
+        const x = new URL(u);
+        return ["data:", "blob:", "about:"].includes(x.protocol) || (x.protocol === "http:" && x.hostname === "127.0.0.1" && x.port === String(port));
+      } catch { return false; }
+    };
+    context.on("request", (r) => { if (!own(r.url())) sealed = false; });
+    page.on("websocket", () => { sealed = false; });
     await page.goto(`http://127.0.0.1:${port}/${rel.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" });
     await page.evaluate(() => document.fonts && document.fonts.ready);
     // a page that lays itself out in script (fits text, measures) says when it is done
@@ -327,7 +338,7 @@ async function renderPage(job) {
     const name = fileName(input.name || path.basename(rel, path.extname(rel)), format === "jpeg" ? ".jpg" : "." + format, 0);
     if (format === "pdf") await page.pdf({ path: path.join(job.out, name), width: `${width}px`, height: `${height}px`, printBackground: true });
     else await page.screenshot({ path: path.join(job.out, name), type: format, quality: format === "jpeg" ? 92 : undefined, clip: { x: 0, y: 0, width, height } });
-    const answer = { file: name, files: [name], width, height, page_size: size, fits: size.width <= width && size.height <= height, failed_requests: failed };
+    const answer = { file: name, files: [name], width, height, page_size: size, fits: size.width <= width && size.height <= height, failed_requests: failed, sealed };
     if (report !== undefined) answer.report = report;
     return answer;
   } finally {

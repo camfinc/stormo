@@ -155,6 +155,8 @@ func TestWebResult(t *testing.T) {
 		{"cap_run", `{"job":9,"capability":"browser.fetch","status":"queued"}`},
 		{"cap_run", `{"job":9,"capability":"browser.fetch","status":"running","output":null}`},
 		{"cap_run", `{"job":10,"capability":"image.generate","status":"done","output":{"url":"x"}}`},
+		// a page render of the agent's own files that never left the job's server: not web content
+		{"cap_status", `{"job":11,"capability":"browser.fetch","status":"done","output":{"file":"sheet.png","sealed":true,"report":{"ok":true}}}`},
 		{"msg_read", done},
 		{"cap_run", "not json"},
 	} {
@@ -185,5 +187,26 @@ func TestWebResult(t *testing.T) {
 func TestScreenedPrefixMatchesCore(t *testing.T) {
 	if core.ScreenedMarkPrefix != messaging.ScreenedMarkPrefix {
 		t.Fatalf("core %q, runtime %q", core.ScreenedMarkPrefix, messaging.ScreenedMarkPrefix)
+	}
+}
+
+// Only the worker's own top-level sealed on a done answer spares the screen: a page's words cannot
+// claim it (they sit under report or in the error), and an unsealed render is judged as any page.
+func TestWebResultSealedOnlyFromTheWorker(t *testing.T) {
+	web := map[string]bool{"browser.fetch": true}
+	for name, text := range map[string]string{
+		"unsealed render":    `{"job":1,"capability":"browser.fetch","status":"done","output":{"file":"a.png","sealed":false}}`,
+		"page claims sealed": `{"job":2,"capability":"browser.fetch","status":"done","output":{"file":"a.png","report":{"sealed":true}}}`,
+		"failed with sealed": `{"job":3,"capability":"browser.fetch","status":"failed","error":"ready never held","output":{"sealed":true}}`,
+		"sealed as a string": `{"job":4,"capability":"browser.fetch","status":"done","output":{"sealed":"true"}}`,
+	} {
+		ctx := screenedRun()
+		c := &Client{WebCapabilities: web}
+		if _, err := c.WebResult(ctx, "cap_status", text); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if messaging.UntrustedWhy(ctx) == "" {
+			t.Errorf("%s: not judged as web content (the run is unmarked with no screen)", name)
+		}
 	}
 }

@@ -448,6 +448,14 @@ func (c *Client) WebResult(ctx context.Context, tool, text string) (string, erro
 	if json.Unmarshal([]byte(text), &job) != nil || !c.WebCapabilities[job.Capability] {
 		return text, nil
 	}
+	// A page render whose every request stayed on the job's own server says so (the browser worker
+	// sets sealed, a field no page can write): the agent's own handed-over files, nothing of the web.
+	var sealed struct {
+		Sealed bool `json:"sealed"`
+	}
+	if job.Status == "done" && strings.TrimSpace(job.Error) == "" && json.Unmarshal(job.Output, &sealed) == nil && sealed.Sealed {
+		return text, nil
+	}
 	if out := bytes.TrimSpace(job.Output); (len(out) == 0 || string(out) == "null") && strings.TrimSpace(job.Error) == "" {
 		if len(job.Files) == 0 {
 			return text, nil // a receipt (queued, running): nothing of the web in it
