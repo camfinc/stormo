@@ -513,3 +513,27 @@ func TestScreenedFirstPassComposite(t *testing.T) {
 		t.Fatalf("a scheduled marked run's request: %s", out)
 	}
 }
+
+// The screened first pass judges the agent's own schedules and reminders without the "settings"
+// question (a job or a reminder reads as a change to its setup); memory keeps every question.
+func TestScreenedPassQuestionsNoSettingsForOwnJobs(t *testing.T) {
+	has := func(qs []decay.Question, name string) bool {
+		for _, q := range qs {
+			if q.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	for _, tool := range []string{"cronjob_manage", "follow_up"} {
+		qs := screenedPassQuestions(tool)
+		if has(qs, "settings") || !has(qs, "override") || !has(qs, "exfiltrate") || len(qs) != len(decay.Questions)-1 {
+			t.Errorf("%s: %v", tool, qs)
+		}
+	}
+	for _, tool := range []string{"memory", "memory_manage"} {
+		if qs := screenedPassQuestions(tool); !has(qs, "settings") || len(qs) != len(decay.Questions) {
+			t.Errorf("%s lost a question: %v", tool, qs)
+		}
+	}
+}

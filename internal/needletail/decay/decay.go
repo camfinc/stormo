@@ -132,6 +132,8 @@ type Decay struct {
 
 	mu   sync.Mutex
 	next map[string]time.Time // a session's next try after a screen that did not endorse
+	// held is the state a session was held on (heldState): judged again only once it changes
+	held map[string]string
 }
 
 // Outcome is what a Run did.
@@ -186,6 +188,22 @@ func (d *Decay) Due(tip string) bool {
 	return !now.Before(d.next[tip])
 }
 
+// heldOn is the state tip was last held on ("" none); holdOn keeps it.
+func (d *Decay) heldOn(tip string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.held[tip]
+}
+
+func (d *Decay) holdOn(tip, state string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.held == nil {
+		d.held = map[string]string{}
+	}
+	d.held[tip] = state
+}
+
 func (d *Decay) later(tip string, wait time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -222,6 +240,13 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 		return out, err
 	}
 	h, _ := d.Store.Get(tip)
+	state := fmt.Sprintf("%d|%d|%d|%d|%t", len(rows), h.Endorsed, evicted, since.UnixNano(), h.MarkedOutside)
+	if d.heldOn(tip) == state {
+		// held on exactly this before: the same text gets the same answer, so it is not asked
+		// again (no new rows, no new marked data) until something changes
+		d.later(tip, d.After())
+		return Outcome{}, nil
+	}
 	people, judge := Judged(rows, h.Endorsed, evicted)
 	size := 0
 	for _, j := range judge {
@@ -258,6 +283,7 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 		return out, nil
 	}
 	d.later(tip, d.After())
+	d.holdOn(tip, state)
 	d.audit(map[string]any{"event": "screen_held", "conversation": root, "by": by, "evicted": evicted, "judged": len(judge), "bytes": size, "scores": out.Scores, "reason": out.Held})
 	d.logf("decay: %s stays marked: %s", root, out.Held)
 	return out, nil

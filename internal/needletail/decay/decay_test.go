@@ -396,3 +396,33 @@ func TestDecayHoldsWhatItCannotSee(t *testing.T) {
 		}
 	}
 }
+
+// A conversation held on some text is not judged again while nothing changed (no new rows, no new
+// marked data): the same text would get the same answer, and a held thread was re-asked every
+// sweep. A new row (or new marked data) asks again.
+func TestDecayDoesNotRejudgeAnUnchangedHold(t *testing.T) {
+	s := marked(t)
+	var asked []json.RawMessage
+	var audit []map[string]any
+	d := decayOf(s, screenOf(map[string]float64{"settings": 0.95}, &asked), &audit)
+	clock := time.Now().Add(time.Hour)
+	d.Now = func() time.Time { return clock }
+	if out, err := d.Run(context.Background(), conv, time.Second); err != nil || out.Held == "" {
+		t.Fatalf("first run: %+v %v", out, err)
+	}
+	clock = clock.Add(2 * time.Hour)
+	out, err := d.Run(context.Background(), conv, time.Second)
+	if err != nil || out.Ran || len(asked) != 1 || len(audit) != 1 {
+		t.Fatalf("an unchanged hold was judged again: %+v %v (asked %d, audit %d)", out, err, len(asked), len(audit))
+	}
+	if d.Due(conv) {
+		t.Error("an unchanged hold is due again at once")
+	}
+	if _, err := s.Append(conv, wire.Message{Role: "tool", ToolCallID: "c3", Content: "MORE PAGE TEXT", Untrusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(2 * time.Hour)
+	if out, err := d.Run(context.Background(), conv, time.Second); err != nil || !out.Ran || len(asked) != 2 {
+		t.Fatalf("a changed conversation was not judged again: %+v %v (asked %d)", out, err, len(asked))
+	}
+}
