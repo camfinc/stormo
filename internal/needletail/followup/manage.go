@@ -102,9 +102,8 @@ func (q *Queue) Create(ctx context.Context, session string, spec Spec) (Item, er
 				return Item{}, messaging.Deferred("a prompt follow-up, or one to another target,", authority)
 			}
 			// the model's: a person may approve it (docs/needletail.md §7); one that only screened
-			// web content holds back is a person's alone (no first pass)
-			need := &messaging.ApprovalNeeded{What: "a prompt follow-up, or one to another target,", Why: authority, Trust: true, HumanOnly: why == ""}
-			return Item{}, need
+			// web content holds back gets the screen's first pass on the action itself first
+			return Item{}, messaging.NeedsApproval("a prompt follow-up, or one to another target,", authority)
 		}
 	}
 	it.Untrusted = why != ""

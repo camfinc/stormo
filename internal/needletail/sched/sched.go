@@ -669,7 +669,13 @@ func (s *Scheduler) runContext(j *Job) context.Context {
 	if !s.trusted(j) && j.Bool("untrusted") {
 		return messaging.WithQuarantine(messaging.WithUntrusted(ctx, "this scheduled run's job was made from words you may not obey"), nil)
 	}
-	return messaging.WithQuarantine(ctx, nil)
+	ctx = messaging.WithQuarantine(ctx, nil)
+	if why := j.Str("screened"); why != "" {
+		// a recheck made by a run that held screened web content keeps it (its sends screened,
+		// its durable changes checked); the loop records it on the run's session
+		_ = messaging.MarkScreened(ctx, why)
+	}
+	return ctx
 }
 
 // Start ticks until ctx ends: at once, then every Tick, and when the tool asks for a run.
@@ -1166,7 +1172,7 @@ func (s *Scheduler) runTurn(ctx context.Context, j *Job, slot *Slot, session, pr
 		gate.commit()
 	}
 	runContext, scriptBlock := gate.runContext, gate.scriptBlock
-	opts := loop.Options{Tools: s.toolsFor(j), Job: true}
+	opts := loop.Options{Tools: s.toolsFor(j), Job: true, Screened: j.Str("screened")}
 	if model, provider := j.Str("model"), j.Str("provider"); model != "" || provider != "" {
 		if s.o.Model == nil {
 			s.warnOnce("model:"+id, fmt.Sprintf("job %s pins model %q (provider %q): not applied, it runs on the agent's model", id, model, provider))

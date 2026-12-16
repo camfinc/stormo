@@ -270,7 +270,10 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 		if r.Broadcast {
 			what += " (a broadcast to everyone in the channel)"
 		}
-		gate = messaging.ScreenOutboundWith(ctx, what, judged, len(r.Files) > 0)
+		// files to the audience the owner configured (approvals.marked internal: the home channel,
+		// an allowed person's DM) go as a marked run's would, their caption screened; elsewhere a
+		// person sees them first
+		gate = messaging.ScreenOutboundWith(ctx, what, judged, len(r.Files) > 0 && !g.inside(t))
 	}
 	if _, ok := messaging.AsApproval(gate); !ok && gate != nil {
 		return messaging.Sent{}, gate

@@ -289,6 +289,12 @@ func Judged(rows []wire.Message, endorsed, evicted int) (people []string, judge 
 	names := sessions.ToolNames(rows)
 	for i, r := range rows {
 		if r.Role == "user" && !r.Untrusted {
+			if r.Screened {
+				// a person's words with notes made from screened web content beside them (a
+				// handler's): kept, labelled, so the notes never pass for the person's own
+				people = append(people, clip("[this message carries notes made from screened web content, not only the person's words] "+r.Content, peopleBytes))
+				continue
+			}
 			people = append(people, clip(r.Content, peopleBytes))
 			continue
 		}

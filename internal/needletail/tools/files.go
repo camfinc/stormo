@@ -97,14 +97,19 @@ func writable(ctx context.Context, env *Env, p string) (string, error) {
 			return "", messaging.NeedsApproval(fmt.Sprintf("a write to %s (outside this conversation's work directory %s/, where its writes go)", env.Sandbox.Display(real), WorkRel(conversationOf(env))), why)
 		}
 	}
-	if why == "" && home && runLater(rel) {
+	if why == "" && home && (runLater(rel) || hiddenConfig(rel)) {
 		// a run that took in screened web content writes what runs later as the agent's own
-		// (skills/, scripts/) only with a person (docs/needletail.md §7, "Screened web content")
+		// (skills/, scripts/) or what its tools read as configuration (the home's hidden
+		// entries) only with a person (docs/needletail.md §7, "Screened web content")
 		if sw := AuthorityWhy(ctx, env); sw != "" {
 			if err := env.Sandbox.LinkFree(p); err != nil {
 				return "", fmt.Errorf("refused: %v; a write a person is asked to approve must name the real path (%s), with no symlink in it", err, env.Sandbox.Display(real))
 			}
-			return "", messaging.NeedsApproval(fmt.Sprintf("a write to %s (skills/ and scripts/ run later as your own)", env.Sandbox.Display(real)), sw)
+			need := messaging.NeedsApproval(fmt.Sprintf("a write to %s (skills/ and scripts/ run later as your own; hidden entries are your tools' configuration)", env.Sandbox.Display(real)), sw)
+			if a, ok := messaging.AsApproval(need); ok {
+				a.HumanOnly = true
+			}
+			return "", need
 		}
 	}
 	if messaging.Endorsed(ctx) != "" {
@@ -753,4 +758,19 @@ func grep(env *Env, p, show string, re *regexp.Regexp, results *[]string, max in
 			}
 		}
 	}
+}
+
+// hiddenConfig: rel (slash-separated, relative to the home) is under a hidden top-level entry the
+// agent's tools read as configuration (.config, .netrc, a dotfile…), not its scratch space
+// ($TMPDIR's .tmp, caches).
+func hiddenConfig(rel string) bool {
+	first, _, _ := strings.Cut(rel, "/")
+	if !strings.HasPrefix(first, ".") {
+		return false
+	}
+	switch strings.ToLower(first) {
+	case ".tmp", ".cache":
+		return false
+	}
+	return true
 }

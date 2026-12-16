@@ -883,7 +883,10 @@ func (c *Call) core(ctx context.Context, tool string, args map[string]any) (any,
 	if why == "" {
 		screened = messaging.ScreenedWhy(ctx)
 	}
-	if err := mcp.ScreenCoreSend(ctx, tool, b); err != nil {
+	if screened != "" && messaging.DestructiveCoreTool(tool) {
+		return c.approval(ctx, "mcp_core_"+tool, b, &messaging.ApprovalNeeded{What: "core_call " + tool + " (it removes shared data)", Why: screened, Trust: true})
+	}
+	if err := mcp.ScreenCoreSend(ctx, tool, b, c.rt.Internal); err != nil {
 		// a run that took in screened web content: what it sends to people is screened first
 		if a, ok := messaging.AsApproval(err); ok {
 			return c.approval(ctx, "mcp_core_"+tool, b, a)

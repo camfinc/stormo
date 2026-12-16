@@ -353,6 +353,10 @@ func kvDelete(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 	if why := c.quarantined(ctx); why != "" && !old.Untrusted {
 		return nil, errf("refused", "%v", messaging.Deferred("kv_delete of an unmarked key", why))
 	}
+	if why := messaging.ScreenedWhy(ctx); why != "" && !old.Untrusted && !old.Screened {
+		// a run holding screened web content removes only what such runs wrote
+		return nil, errf("refused", "%v", messaging.Deferred("kv_delete of a key not written from web content", why))
+	}
 	delete(st.entries, key)
 	if err := st.save(c.rt.Home); err != nil {
 		st.entries[key] = old

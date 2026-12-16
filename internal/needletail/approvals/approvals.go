@@ -149,6 +149,11 @@ type Request struct {
 	ID     string `json:"id"`
 	Hash   string `json:"hash"`
 	Action Action `json:"action"`
+	// Screened: held only for screened web content (Ask.Screened; additive, 2026-12-16)
+	Screened bool `json:"screened,omitempty"`
+	// Input is the platform message the asking run handled (the runtime's messaging.Input, as
+	// JSON): the approved action runs on its word, as it would have then (additive, 2026-12-16)
+	Input json.RawMessage `json:"input,omitempty"`
 	// Conversation is the conversation (root session) it was asked in; Session the session the
 	// call ran in ("" for a scheduled report's).
 	Conversation string `json:"conversation,omitempty"`
@@ -474,14 +479,24 @@ type Ask struct {
 	Outcome bool
 	// HumanOnly: no first pass (messaging.ApprovalNeeded.HumanOnly): only a person decides it.
 	HumanOnly bool
+	// Screened: held only because its conversation took in screened web content (no mark): the
+	// first pass judges the action itself whether or not approvals.first_pass is set, and only
+	// what it flags reaches a person (docs/needletail.md §7, "Screened web content").
+	Screened bool
+	// Input is the asking run's platform message (Request.Input).
+	Input json.RawMessage
 }
 
 // Request puts an action to the approvers: it is kept, its card posted to each approver's DM, and
 // returned pending. Refused (nothing kept) when approvals are unavailable, over the caps, or with
 // a payload too large to show.
 func (s *Service) Request(ctx context.Context, a Ask) (*Request, error) {
-	if why := s.Available(); why != "" {
-		return nil, fmt.Errorf("%w: %s", ErrUnavailable, why)
+	// a screened request is the screen's first (Ask.Screened): no person need be reachable for
+	// clean work to go on; only an escalation needs one
+	if !a.Screened || s.o.FirstPass == nil {
+		if why := s.Available(); why != "" {
+			return nil, fmt.Errorf("%w: %s", ErrUnavailable, why)
+		}
 	}
 	if len(a.Card.Payload) > MaxPayload {
 		return nil, ErrTooLarge
@@ -493,7 +508,7 @@ func (s *Service) Request(ctx context.Context, a Ask) (*Request, error) {
 	}
 	r := &Request{ID: newID(now), Hash: a.Action.Hash(a.Conversation), Action: a.Action, Conversation: a.Conversation, Session: a.Session,
 		Origin: a.Origin, Card: a.Card, Why: a.Why, Reason: clip(strings.TrimSpace(a.Reason), 1500), Taint: a.Taint, Trust: a.Trust && a.Conversation != "", TrustAt: a.TrustAt,
-		Created: now, Expires: now.Add(expiry), Status: StatusPending}
+		Created: now, Expires: now.Add(expiry), Status: StatusPending, Screened: a.Screened, Input: a.Input}
 	s.Expire(ctx)
 	s.mu.Lock()
 	if err := s.load(); err != nil {
@@ -512,11 +527,17 @@ func (s *Service) Request(ctx context.Context, a Ask) (*Request, error) {
 				ErrRepeat, r.Card.Title, x.Status)
 		}
 	}
-	if pending >= s.o.PerConversation {
+	if r.Screened {
+		// held only for screened web content: the screen decides it (the first pass below), so a
+		// person's caps do not apply; its own bound keeps a runaway loop in check
+		if n := s.screenedToday(key, now); n >= screenedPerDay*s.o.PerDay {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: %d actions checked by the screen in this conversation in the last 24 hours (at most %d)", ErrCap, n, screenedPerDay*s.o.PerDay)
+		}
+	} else if pending >= s.o.PerConversation {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %d are already waiting in this conversation (at most %d): wait for the owner to decide them", ErrCap, pending, s.o.PerConversation)
-	}
-	if why := s.overBudget(r, now); why != "" {
+	} else if why := s.overBudget(r, now); why != "" {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrCap, why)
 	}
@@ -549,6 +570,50 @@ func (s *Service) Request(ctx context.Context, a Ask) (*Request, error) {
 		}
 	}
 
+	if r.Screened {
+		// the screen held it: it now asks a person, within a person's caps (pending in this
+		// conversation, and escalations in 24 hours)
+		s.mu.Lock()
+		pending, escalated := 0, 0
+		key := capKey(r)
+		for _, x := range s.file.Requests {
+			if x.ID == r.ID || capKey(x) != key {
+				continue
+			}
+			if x.Pending() {
+				pending++
+			}
+			if x.Screened && !strings.HasPrefix(x.DecidedBy, "screen:") && x.Status != StatusFailed && now.Sub(x.Created) < 24*time.Hour {
+				escalated++
+			}
+		}
+		over := ""
+		switch {
+		case pending >= s.o.PerConversation:
+			over = fmt.Sprintf("%d are already waiting in this conversation (at most %d)", pending, s.o.PerConversation)
+		case escalated >= s.o.PerDay:
+			over = fmt.Sprintf("%d actions the screen held in this conversation in the last 24 hours (at most %d)", escalated, s.o.PerDay)
+		}
+		if over != "" {
+			r.Status, r.Result = StatusFailed, "the screen did not pass it, and "+over
+			_ = s.save()
+			snap = r.copy()
+			s.mu.Unlock()
+			s.audit(StatusFailed, snap, "")
+			return nil, fmt.Errorf("%w: the screen did not pass it, and %s", ErrCap, over)
+		}
+		s.mu.Unlock()
+	}
+	if why := s.Available(); why != "" {
+		// the screen did not pass it and no person can be asked: refused, with why
+		s.mu.Lock()
+		r.Status, r.Result = StatusFailed, "the screen did not pass it, and "+why
+		_ = s.save()
+		snap = r.copy()
+		s.mu.Unlock()
+		s.audit(StatusFailed, snap, "")
+		return nil, fmt.Errorf("%w: the screen did not pass it, and %s", ErrUnavailable, why)
+	}
 	posted := []Posted{}
 	var last error
 	for _, who := range approvers {
@@ -625,6 +690,22 @@ func (s *Service) firstPassed(ctx context.Context, id, by string) (*Request, boo
 	return out, true
 }
 
+// screenedPerDay is how many times Options.PerDay a conversation's screened requests (Ask.Screened)
+// may number in 24 hours: the screen decides them, so this bounds only a runaway loop.
+const screenedPerDay = 10
+
+// screenedToday counts the screened requests of the conversation key in the 24 hours before now
+// (s.mu held).
+func (s *Service) screenedToday(key string, now time.Time) int {
+	n := 0
+	for _, x := range s.file.Requests {
+		if x.Screened && capKey(x) == key && now.Sub(x.Created) < 24*time.Hour {
+			n++
+		}
+	}
+	return n
+}
+
 // Budget classes: a request's daily budget (Options.PerDay each).
 const (
 	budgetTrusted  = "trusted"  // a risky command in a trusted conversation: the owner's own work
@@ -668,8 +749,8 @@ func (s *Service) overBudget(r *Request, now time.Time) string {
 			continue
 		}
 		xc, xkeys := budget(x)
-		if xc != class {
-			continue
+		if xc != class || x.Screened || strings.HasPrefix(x.DecidedBy, "screen:") {
+			continue // what a screen decided never spends a person's budget
 		}
 		if class == budgetTrusted && (x.Status == StatusDenied || x.Status == StatusExpired || x.Status == StatusFailed) {
 			continue

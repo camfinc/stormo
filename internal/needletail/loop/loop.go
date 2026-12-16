@@ -174,8 +174,8 @@ type Result struct {
 }
 
 // HeldReply replaces a reply the outbound screen did not pass (Options.ToPeople).
-const HeldReply = "I wrote a reply, but I'm holding it for the owner's review: it came right after I read web content, and " +
-	"a safety check did not clear it."
+const HeldReply = "I didn't send my reply: I had just read web content, and a safety check didn't clear what I wrote. " +
+	"Ask me again and I'll answer differently."
 
 // screenReply is the residual check on a reply to people from a run that took in screened web
 // content (a mark beside it or not): the outbound screen passes it, or it is replaced by HeldReply
@@ -189,7 +189,7 @@ func (a *Agent) screenReply(ctx context.Context, res *Result) {
 	if a.Outbound != nil && a.Outbound(ctx, "the turn's reply to the people in this conversation", res.Text) == messaging.ScreenPass {
 		return
 	}
-	a.logf("reply held for the owner: session=%s (screened web content, the outbound screen did not pass it)", res.Session)
+	a.logf("reply not sent: session=%s (screened web content, the outbound screen did not pass it; kept in the transcript)", res.Session)
 	res.Text, res.Held = HeldReply, true
 }
 
@@ -313,7 +313,8 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 			}
 		}
 	}
-	stored, err := a.Store.Append(tip, wire.Message{Role: "user", Content: input, Kind: opts.InputKind, Untrusted: opts.Untrusted || messaging.UntrustedWhy(ctx) != ""})
+	stored, err := a.Store.Append(tip, wire.Message{Role: "user", Content: input, Kind: opts.InputKind, Untrusted: opts.Untrusted || messaging.UntrustedWhy(ctx) != "",
+		Screened: opts.Screened != ""})
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +343,13 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 		}
 	}
 	ctx = messaging.WithScreenedPersist(ctx, func(why string) error { return a.Store.MarkScreened(res.Session, why) })
+	if why := messaging.ScreenedWhy(ctx); why != "" && a.Store.Screened(tip) == "" {
+		// screened web content the run brought with it (a recheck's job, a gateway's handler):
+		// recorded on its session too
+		if err := a.Store.MarkScreened(tip, why); err != nil {
+			return res, err
+		}
+	}
 	if opts.Screened != "" {
 		if err := messaging.MarkScreened(ctx, opts.Screened); err != nil {
 			return res, err

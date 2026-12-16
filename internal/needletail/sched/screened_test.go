@@ -134,3 +134,36 @@ func TestScreenedReportScreened(t *testing.T) {
 		t.Error("with no outbound screen a screened run's report went")
 	}
 }
+
+// schedule_recheck runs the owner's own job again within its limit: a run that holds screened web
+// content (its context, or its conversation's record through env.Screened) may schedule it; a mark
+// beside it (the run's, or the conversation's through env.Untrusted) still refuses it.
+func TestScreenedRunMayScheduleRecheck(t *testing.T) {
+	r, _ := recheckRig(t)
+	reg := tools.NewRegistry(r.s.RecheckToolDef(), r.s.Tool(nil))
+	call := func(ctx context.Context, env *tools.Env, purpose string) (string, bool) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"at": "2026-11-20 09:00", "purpose": purpose, "prompt": "Check whether the Acme sale opened; [SILENT] if not."})
+		return reg.Call(ctx, env, RecheckTool, string(b))
+	}
+	// each success its own run (rechecks: 1 per run) and purpose
+	if out, failed := call(screenedRun(t, runCtx("review")), &tools.Env{Session: "cron-review-1"}, "Acme sale opening"); failed {
+		t.Errorf("a screened run: %s", out)
+	}
+	byRecord := &tools.Env{Session: "cron-review-2", Screened: func(context.Context, string) string { return "read a page about Acme fares" }}
+	if out, failed := call(runCtx("review"), byRecord, "Acme fares update"); failed {
+		t.Errorf("a screened conversation: %s", out)
+	}
+	marked := screenedRun(t, runCtx("review"))
+	if err := messaging.MarkUntrusted(marked, "read a web page (web_extract)"); err != nil {
+		t.Fatal(err)
+	}
+	if out, failed := call(marked, &tools.Env{Session: "cron-review-3"}, "Acme marked"); !failed || !strings.Contains(out, "cannot schedule") {
+		t.Errorf("a screened and marked run: %s", out)
+	}
+	byMark := &tools.Env{Session: "cron-review-4", Untrusted: func(context.Context, string) string { return "a marked conversation" },
+		Screened: func(context.Context, string) string { return "read a page" }}
+	if out, failed := call(screenedRun(t, runCtx("review")), byMark, "Acme marked conversation"); !failed || !strings.Contains(out, "cannot schedule") {
+		t.Errorf("a marked conversation: %s", out)
+	}
+}

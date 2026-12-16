@@ -144,9 +144,25 @@ func startApprovals(ctx context.Context, rt *runtime, srv *api.Server, plat *pla
 		o.Timeout = time.Duration(c.Timeout) * time.Second
 		o.DeliveryExpiry = time.Duration(c.DeliveryExpiryDays) * 24 * time.Hour
 		o.PerConversation, o.PerDay = c.PerConversation, c.PerDay
+		var configured func(context.Context, *approvals.Request) (string, string)
 		if f := c.FirstPass; f != nil && strings.TrimSpace(f.Screen) != "" {
-			o.FirstPass, o.Context = rt.firstPass(f), ctx
+			configured = rt.firstPass(f)
+			o.FirstPass, o.Context = configured, ctx
 			rt.logf(fmt.Sprintf("approvals: a first pass by %s screens %s before a person is asked", f.Screen, firstPassTools(f)))
+		}
+		if e := c.Endorse; e != nil && strings.TrimSpace(e.Screen) != "" {
+			// a request held only for screened web content: the screen judges the action itself
+			// (docs/needletail.md §7, "Screened web content"); a person sees only what it flags
+			screened := rt.screenedPass(e)
+			o.FirstPass, o.Context = func(ctx context.Context, r *approvals.Request) (string, string) {
+				if r.Screened {
+					return screened(ctx, r)
+				}
+				if configured != nil {
+					return configured(ctx, r)
+				}
+				return "", ""
+			}, ctx
 		}
 	}
 	svc := approvals.New(o)
@@ -245,7 +261,14 @@ func holdWithin(srv *api.Server, conversation string, d time.Duration) (func(), 
 // the structured call, in their DMs; the tool answers "pending approval <id>" at once. In a
 // scheduled run (no person in the loop), or with approvals off, it is refused.
 func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, args json.RawMessage, need *messaging.ApprovalNeeded) (any, error) {
-	if messaging.Scheduled(ctx) {
+	session := ""
+	if env != nil {
+		session = env.Session
+	}
+	screenedOnly := rt.screenedOnly(ctx, session, tool, args, need)
+	if messaging.Scheduled(ctx) && !screenedOnly {
+		// a scheduled run has no person; a request held only for screened web content still
+		// gets the screen's first pass (what it flags then waits for a person)
 		return nil, fmt.Errorf("%v; a scheduled run has no person to approve it, so it is refused", need)
 	}
 	if e := messaging.ExecutionOf(ctx); e != nil && messaging.BringsBack(e.Kind) {
@@ -255,10 +278,6 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 	svc := rt.approvals.Load()
 	if svc == nil {
 		return nil, fmt.Errorf("%v, and approvals are not available here (they run in serve, with the Slack gateway): it is refused", need)
-	}
-	session := ""
-	if env != nil {
-		session = env.Session
 	}
 	root := session
 	if r, ok := rt.store.Root(session); ok {
@@ -296,6 +315,10 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 	if err != nil {
 		return nil, fmt.Errorf("%v; the request could not be shown to a person (%v), so it is refused", need, err)
 	}
+	if screenedOnly && tool == "memory_manage" && bind["record_revision"] == "" && namesRecord(args) {
+		// the screen would judge an id, not the record's text: a person decides it
+		screenedOnly = false
+	}
 	// a mark, or screened web content (§7): "Approve & trust thread" endorses either
 	tainted := rt.store.Untrusted(root) || messaging.UntrustedWhy(ctx) != "" || rt.store.Screened(root) != "" || messaging.ScreenedWhy(ctx) != ""
 	var trustAt *approvals.TrustPoint
@@ -304,7 +327,10 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 	}
 	req, err := svc.Request(ctx, approvals.Ask{Action: approvals.Action{Kind: approvals.KindTool, Tool: tool, Args: args, Filtered: need.Filtered, Bind: bind}, Conversation: root, Session: session,
 		Origin: origin, Card: card, Why: need.Why, Reason: messaging.ReasonOf(ctx), Taint: rt.store.Taint(root), Trust: need.Trust && tainted && trustAt != nil, TrustAt: trustAt,
-		Outcome: messaging.ApprovalOutcome(ctx), HumanOnly: need.HumanOnly || messaging.ScreenedWhy(ctx) != "" || rt.store.Screened(root) != ""})
+		Outcome: messaging.ApprovalOutcome(ctx), Screened: screenedOnly, Input: inputJSON(ctx),
+		// screened web content beside a mark, a held send, or an action the screen does not judge
+		// (a skill, a file under skills/ or scripts/): a person's alone
+		HumanOnly: need.HumanOnly || !screenedOnly && (messaging.ScreenedWhy(ctx) != "" || rt.store.Screened(root) != "")})
 	if err != nil {
 		return nil, fmt.Errorf("%v; it was not put to a person: %v", need, err)
 	}
@@ -343,6 +369,15 @@ func (rt *runtime) runApproved(ctx context.Context, r *approvals.Request) (strin
 		ctx = messaging.WithFiltered(ctx) // posted exactly as approved: before_send already ran
 	}
 	ctx = messaging.WithBindings(ctx, r.Action.Bind) // only on the state the card showed
+	if len(r.Input) > 0 {
+		// the platform message the asking run handled: a follow-up keeps who asked and the thread
+		// (a verified one only: an approval endorses the action, and an unverified author's input
+		// would refuse what the person approved)
+		var in messaging.Input
+		if json.Unmarshal(r.Input, &in) == nil && in.Verified && !in.ContextUnverified && !in.Relayed {
+			ctx = messaging.WithInput(ctx, in)
+		}
+	}
 	out, failed := rt.agent.Tools.Call(ctx, &env, r.Action.Tool, string(r.Action.Args))
 	if failed {
 		return "", errors.New(clipText(out, 1000))
@@ -398,8 +433,10 @@ func (rt *runtime) describeBound(env *tools.Env, tool string, raw json.RawMessag
 	str := func(k string) string { s, _ := a[k].(string); return s }
 	bind := map[string]string{}
 	switch {
-	case tool == "memory_manage" && str("id") != "" && env != nil && env.Memory != nil:
-		rec, rev, err := env.Memory.Record(env.Memory.AudienceOf(env.Session), str("id"))
+	case tool == "memory_manage" && strings.TrimSpace(str("id")) != "" && env != nil && env.Memory != nil:
+		// the id as the call will use it (trimmed); a record the card cannot show is never left to
+		// the screen (approve keeps such a request for a person: no record_revision)
+		rec, rev, err := env.Memory.Record(env.Memory.AudienceOf(env.Session), strings.TrimSpace(str("id")))
 		if err != nil {
 			break // not found here: the call fails the same way when it runs
 		}
@@ -733,4 +770,25 @@ func privateConversation(root string) bool {
 		return chat > 0
 	}
 	return false
+}
+
+// inputJSON is the platform message the run ctx handles, as an approval keeps it (nil for none).
+func inputJSON(ctx context.Context) json.RawMessage {
+	in, ok := messaging.InputOf(ctx)
+	if !ok {
+		return nil
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// namesRecord: memory_manage arguments that name a record (an id), so its card shows it.
+func namesRecord(args json.RawMessage) bool {
+	var a struct {
+		ID string `json:"id"`
+	}
+	return json.Unmarshal(args, &a) == nil && strings.TrimSpace(a.ID) != ""
 }

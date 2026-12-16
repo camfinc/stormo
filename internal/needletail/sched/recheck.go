@@ -125,15 +125,14 @@ func (s *Scheduler) RecheckToolDef() tools.Tool {
 			if why == "" && env != nil && env.Untrusted != nil {
 				why = env.Untrusted(ctx, env.Session)
 			}
-			if why == "" {
-				// screened web content steers no later run either (§7, "Screened web content")
-				why = tools.AuthorityWhy(ctx, env)
-			}
 			if why != "" {
 				// what the run took in could steer a later run: nothing is scheduled from it
 				return nil, fmt.Errorf("this run read input you may not obey (%s): it cannot schedule; say in your report what should be checked, and when", why)
 			}
-			return s.recheck(parent, runTokenOf(ctx), a)
+			// screened web content does not stop a recheck, but the recheck run keeps it: its own
+			// sends are screened and its durable changes checked as this run's are (§7, "Screened
+			// web content")
+			return s.recheck(parent, runTokenOf(ctx), a, tools.AuthorityWhy(ctx, env))
 		}}
 }
 
@@ -146,7 +145,7 @@ func recheckKey(parent, purpose string, at time.Time) string {
 	return parent + "|" + p + "|" + at.Format("2006-01-02")
 }
 
-func (s *Scheduler) recheck(parent, run string, a recheckArgs) (any, error) {
+func (s *Scheduler) recheck(parent, run string, a recheckArgs, screened string) (any, error) {
 	a.Purpose = strings.TrimSpace(a.Purpose)
 	switch {
 	case a.Purpose == "" || len(a.Purpose) > maxPurpose:
@@ -248,6 +247,9 @@ func (s *Scheduler) recheck(parent, run string, a recheckArgs) (any, error) {
 		j.Set("id", newID())
 		j.Set("name", clip("Recheck: "+a.Purpose, 80))
 		j.Set("prompt", a.Prompt)
+		if screened != "" {
+			j.Set("screened", screened) // the run keeps the screened web content it was made from
+		}
 		j.Set("skills", orEmptyList(p.Skills()))
 		j.Set("script", nullable(p.Str("script")))
 		if p.Str("script") != "" && len(p.Strings("script_args")) > 0 {

@@ -210,3 +210,68 @@ func TestWebResultSealedOnlyFromTheWorker(t *testing.T) {
 		}
 	}
 }
+
+// ScreenCoreSend: in a run holding screened web content, an internal agent's (approvals.marked
+// internal) image or file send is judged on its arguments by the outbound screen (a pass goes, a
+// hold waits for a person); without internal it always waits for a person, the screen not asked.
+// A text-only send is judged either way; an unscreened run, or another tool, is not asked.
+func TestScreenCoreSendInternalFiles(t *testing.T) {
+	verdict, asked := messaging.ScreenPass, []string{}
+	run := func() context.Context {
+		ctx := screenedRun()
+		if err := messaging.MarkScreened(ctx, "read a page about Acme ferries"); err != nil {
+			t.Fatal(err)
+		}
+		return messaging.WithOutboundScreen(ctx, func(_ context.Context, what, text string) messaging.Screen {
+			asked = append(asked, text)
+			return verdict
+		})
+	}
+	image := json.RawMessage(`{"chat":"+15550100","text":"The Acme ferry timetable","image":"/shared/group/timetable.png"}`)
+	file := json.RawMessage(`{"chat":"+15550100","text":"The Acme brochure","file":"/shared/group/brochure.pdf"}`)
+	text := json.RawMessage(`{"chat":"+15550100","text":"The Acme ferry leaves at nine."}`)
+
+	for _, args := range []json.RawMessage{image, file} {
+		asked = nil
+		if err := ScreenCoreSend(run(), "whatsapp_send", args, true); err != nil {
+			t.Errorf("internal, screen passes: %s: %v", args, err)
+		}
+		if len(asked) != 1 || asked[0] != string(args) {
+			t.Errorf("internal: the screen judged %q, want the arguments whole", asked)
+		}
+	}
+	verdict = messaging.ScreenHeld
+	if a, ok := messaging.AsApproval(ScreenCoreSend(run(), "whatsapp_send", image, true)); !ok || !a.HumanOnly {
+		t.Errorf("internal, screen holds: %+v", a)
+	}
+	verdict = messaging.ScreenPass
+	for _, args := range []json.RawMessage{image, file} {
+		asked = nil
+		a, ok := messaging.AsApproval(ScreenCoreSend(run(), "whatsapp_send", args, false))
+		if !ok || !a.HumanOnly || !strings.Contains(a.Why, "cannot read") {
+			t.Errorf("not internal: %s: %+v", args, a)
+		}
+		if len(asked) != 0 {
+			t.Errorf("not internal: the screen was asked about %s", args)
+		}
+	}
+	for _, internal := range []bool{true, false} {
+		if err := ScreenCoreSend(run(), "whatsapp_send", text, internal); err != nil {
+			t.Errorf("text only, internal %v: %v", internal, err)
+		}
+	}
+	asked = nil
+	unscreened := messaging.WithOutboundScreen(screenedRun(), func(context.Context, string, string) messaging.Screen {
+		asked = append(asked, "x")
+		return messaging.ScreenHeld
+	})
+	if err := ScreenCoreSend(unscreened, "whatsapp_send", image, false); err != nil {
+		t.Errorf("unscreened: %v", err)
+	}
+	if err := ScreenCoreSend(run(), "msg_send", image, false); err != nil {
+		t.Errorf("another tool: %v", err)
+	}
+	if len(asked) != 0 {
+		t.Errorf("asked %q", asked)
+	}
+}
