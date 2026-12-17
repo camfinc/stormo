@@ -11,8 +11,11 @@ extension Studio3DRenderView {
 
     /// The hallways' width (points): about a metre, two people can pass (the 2D floor's are narrower).
     static let hall: CGFloat = 100
-    /// A monitor's face within its model: the share of its width and height, and its centre's height.
-    static let screenFace = (width: Float(0.86), height: Float(0.6), lift: Float(0.64))
+    /// A monitor's face on its model's glass (Kenney's computerScreen): the share of the model's width
+    /// and height it covers (the height along the glass), its centre's height, and the glass's lean
+    /// back (radians). The glass sits halfway into the model's depth (the stand's foot reaches
+    /// further forward), recessed 0.004 behind the bezel, so the face stands just off it.
+    static let screenFace = (width: Float(0.96), height: Float(0.79), lift: Float(0.583), lean: Float(0.14), standOff: Float(0.002))
 
     func building(fleet: Fleet, look: OfficeLook) async {
         let started = Date()
@@ -609,7 +612,9 @@ extension Studio3DRenderView {
                     let lb = monitor.visualBounds(relativeTo: monitor)
                     let face = ModelEntity(mesh: .generatePlane(width: lb.extents.x * Self.screenFace.width, height: lb.extents.y * Self.screenFace.height),
                                            materials: [UnlitMaterial(color: .white)])
-                    face.position = [lb.center.x, lb.min.y + lb.extents.y * Self.screenFace.lift, lb.max.z + 0.002]
+                    face.orientation = simd_quatf(angle: -Self.screenFace.lean, axis: [1, 0, 0])
+                    face.position = SIMD3<Float>(lb.center.x, lb.min.y + lb.extents.y * Self.screenFace.lift, lb.center.z)
+                        + face.orientation.act([0, 0, Self.screenFace.standOff])
                     face.name = "screen:\(agent.id):\(i)"
                     monitor.addChild(face)
                     screenArt["\(agent.id):\(i)"] = (look.desk(for: agent).apps[i], look.hue(unit: agent.unit))

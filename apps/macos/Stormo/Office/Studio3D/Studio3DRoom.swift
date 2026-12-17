@@ -183,8 +183,9 @@ extension Studio3DRenderView {
     /// works, dimmed on an alert, a screensaver's dot in their unit's colour while they are at the
     /// desk, dark while they are away.
     static func screenImages(app: String, hue: String) -> [Studio3DMetal.ScreenLook: CGImage] {
-        let size = CGSize(width: 208, height: 112)
-        guard let content = ScreenArt.content(app: app, size: size).cgImage() as CGImage? else { return [:] }
+        // The glass is about 1.62:1; the app's window keeps the 2D floor's proportions, centred on it.
+        let size = CGSize(width: 208, height: 128)
+        guard let art = ScreenArt.content(app: app, size: CGSize(width: 208, height: 112)).cgImage() as CGImage? else { return [:] }
         func draw(_ paint: (CGContext, CGRect) -> Void) -> CGImage? {
             let w = Int(size.width), h = Int(size.height)
             guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -195,9 +196,13 @@ extension Studio3DRenderView {
             paint(ctx, r)
             return ctx.makeImage()
         }
-        var out: [Studio3DMetal.ScreenLook: CGImage] = [.work: content]
+        func window(on ctx: CGContext, _ r: CGRect) {
+            ctx.draw(art, in: CGRect(x: 0, y: (r.height - 112) / 2, width: r.width, height: 112))
+        }
+        var out: [Studio3DMetal.ScreenLook: CGImage] = [:]
+        out[.work] = draw(window)
         out[.alert] = draw { ctx, r in
-            ctx.draw(content, in: r)
+            window(on: ctx, r)
             ctx.setFillColor(Art.color("#070b0f", 0.45))
             ctx.fill(r)
         }
