@@ -492,7 +492,7 @@ subprocesses of one Hermes install, which does not fit one container per agent.
   limit)` (short previews), `msg_read(id)` (marks read), `msg_ack(id)`, `msg_thread(id)`. A party
   to a message is its sender or a recipient; nothing else is visible. Subject ≤ 200 characters,
   body ≤ 16 KB, ≤ 10 attachments.
-- *`whatsapp_send(chat, text, image?, file?, voice?)`* (pkg/core/whatsapp.go): the caller posts on its own linked
+- *`whatsapp_send(chat, text, image?, file?, voice?, mentions?)`* (pkg/core/whatsapp.go): the caller posts on its own linked
   WhatsApp account to a group of its `allowed_groups` or a number of its `allowed_users`, and nowhere
   else; `image` is a PNG or JPEG shared-space path the caller can see (read as `fs_*` reads, up to
   16 MB). `file` is any other such path, up to 64 MB: an H.264 MP4 up to 16 MB goes as a video, the

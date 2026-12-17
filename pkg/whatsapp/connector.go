@@ -238,19 +238,23 @@ type Connector struct {
 	lane      sync.Mutex
 	connected func() bool
 	me        func() Me
-	names     map[types.JID]string // group names, cached
-	ctx       context.Context
-	mu        sync.Mutex
-	client    *whatsmeow.Client
-	store     *sqlstore.Container
-	db        *sql.DB
-	status    Status
-	cancel    context.CancelFunc
-	policy    func() Policy
-	reply     Reply
-	queue     chan *events.Message
-	done      chan struct{}
-	pruned    time.Time // when the chat log was last pruned
+	// participants is a group's members; lidFor a number's LID as the account knows it (EmptyJID
+	// when it does not): who SendTagging can tag
+	participants func(context.Context, types.JID) ([]types.GroupParticipant, error)
+	lidFor       func(context.Context, types.JID) types.JID
+	names        map[types.JID]string // group names, cached
+	ctx          context.Context
+	mu           sync.Mutex
+	client       *whatsmeow.Client
+	store        *sqlstore.Container
+	db           *sql.DB
+	status       Status
+	cancel       context.CancelFunc
+	policy       func() Policy
+	reply        Reply
+	queue        chan *events.Message
+	done         chan struct{}
+	pruned       time.Time // when the chat log was last pruned
 }
 
 func Open(path string, policy func() Policy, reply Reply) (*Connector, error) {
@@ -314,6 +318,23 @@ func Open(path string, policy func() Policy, reply Reply) (*Connector, error) {
 	c.dir = filepath.Dir(path)
 	c.connected = func() bool { return c.Paired() && c.client.IsConnected() }
 	c.me = func() Me { return Me{PN: c.client.Store.GetJID(), LID: c.client.Store.GetLID()} }
+	c.participants = func(ctx context.Context, chat types.JID) ([]types.GroupParticipant, error) {
+		info, err := c.client.GetGroupInfo(ctx, chat)
+		if err != nil {
+			return nil, err
+		}
+		return info.Participants, nil
+	}
+	c.lidFor = func(ctx context.Context, pn types.JID) types.JID {
+		if c.client.Store.LIDs == nil {
+			return types.EmptyJID
+		}
+		lid, err := c.client.Store.LIDs.GetLIDForPN(ctx, pn)
+		if err != nil {
+			return types.EmptyJID
+		}
+		return lid
+	}
 	if err := c.loadLink(); err != nil {
 		return fail(err)
 	}

@@ -145,6 +145,10 @@ func TestWhatsAppAccessAndConfiguration(t *testing.T) {
 	send(`{"chat":"120363000000000001@g.us","file":"/shared/group/big.mp4"}`, "over the")
 	write(t, filepath.Join(inst.Root, "workdir", "group", "clip.mp4"), "\x00\x00\x00\x08ftyp")
 	send(`{"chat":"120363000000000001@g.us","file":"/shared/group/clip.mp4"}`, "not linked on this core")
+	// mentions: tags in a text message, checked before WhatsApp (the members, there)
+	send(`{"chat":"120363000000000001@g.us","text":"@+15550001111 hola","mentions":["+15550001111"]}`, "not linked on this core")
+	send(`{"chat":"120363000000000001@g.us","text":"hola","image":"/shared/group/pic.png","mentions":["+15550001111"]}`, "mentions go with a text message")
+	send(`{"chat":"120363000000000001@g.us","text":"hola","mentions":"+15550001111"}`, "bad arguments")
 	// voice: the note is the runtime's (_meta.voice, Ogg Opus), never the model's; without one the
 	// send is refused, never posted as text
 	voiceSend := func(args, meta, want string) {
