@@ -122,6 +122,26 @@ func TestView(t *testing.T) {
 	}
 }
 
+// Pinned's note is in a SKILL.md view (the session's), never in a file's.
+func TestPinnedNote(t *testing.T) {
+	l := library(t)
+	l.Pinned = func(session string, s Skill) string {
+		if s.Dir == "crm/crm-api" && session != "child" {
+			return "hand it over"
+		}
+		return ""
+	}
+	if v, err := l.View("s1", "crm-api", ""); err != nil || v.Note != "hand it over" {
+		t.Errorf("view = %+v %v", v, err)
+	}
+	if v, err := l.View("child", "crm-api", ""); err != nil || v.Note != "" {
+		t.Errorf("the hand-off's own view = %+v %v", v, err)
+	}
+	if v, err := l.View("s1", "crm-api", "references/api.md"); err != nil || v.Note != "" {
+		t.Errorf("a file's view = %+v %v", v, err)
+	}
+}
+
 func TestReferenced(t *testing.T) {
 	l := library(t)
 	if s, ok := l.Referenced("python3 " + l.Home + "/skills/crm/crm-api/scripts/deals.py --today"); !ok || s.Dir != "crm/crm-api" {

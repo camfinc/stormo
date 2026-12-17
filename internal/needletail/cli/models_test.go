@@ -59,6 +59,22 @@ func TestJobModels(t *testing.T) {
 	if _, err = resolve(ctx, "m", "unkeyed"); err == nil || !strings.Contains(err.Error(), "UNKEYED_API_KEY") || strings.Contains(err.Error(), "key-0123") {
 		t.Errorf("unkeyed provider: %v", err)
 	}
+	// a pinned skill: its local name asked of the gateway, its model on the connection, its reasoning
+	pin := skillModels(cfg, sec, base)
+	if c, err = pin(ctx, wire.SkillModel{Model: "openai/gpt-6-mini", Local: "gpt-6-mini", Reasoning: "medium"}); err != nil ||
+		eps(c) != gw.URL+"|core-key-0123456789|gpt-6-mini ; https://openrouter.example/api/v1|or-key-0123456789|openai/gpt-6-mini" || c.Reasoning != "medium" {
+		t.Errorf("pinned, served on the core: %v %s %s", err, eps(c), c.Reasoning)
+	}
+	if c, err = pin(ctx, wire.SkillModel{Model: "openai/gpt-7", Local: "gpt-7"}); err != nil ||
+		eps(c) != "https://openrouter.example/api/v1|or-key-0123456789|openai/gpt-7" || c.Reasoning != "low" {
+		t.Errorf("pinned, not served (the agent's reasoning): %v %s %s", err, eps(c), c.Reasoning)
+	}
+	if _, err = pin(ctx, wire.SkillModel{Model: "m", Provider: "unkeyed"}); err == nil {
+		t.Error("pinned to an unkeyed provider")
+	}
+	if base.Reasoning != "low" {
+		t.Errorf("a pin changed the agent's reasoning: %s", base.Reasoning)
+	}
 	// off the core: the connection alone
 	aws := &config.Config{}
 	aws.Model = wire.ModelConfig{Primary: wire.Endpoint{BaseURL: "https://openrouter.example/api/v1", KeyEnv: "OPENROUTER_API_KEY", Model: "openai/gpt-6-luna"}}

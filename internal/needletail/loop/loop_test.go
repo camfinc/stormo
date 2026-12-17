@@ -231,6 +231,28 @@ func TestTurnLimitAndFilter(t *testing.T) {
 	}
 }
 
+// Exclude keeps tools out of a turn whatever Tools says: a hand-off's run is offered every tool but those.
+func TestExclude(t *testing.T) {
+	st := &stub{pick: func(req map[string]any) string { return say("Done.") }}
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	a := newAgent(t, srv)
+	_, _ = a.Store.Create(wire.Session{ID: "s1"})
+	all := len(a.Tools.Filter(nil))
+	if _, err := a.Run(context.Background(), "s1", "hi", Options{Exclude: []string{"write_file"}}); err != nil {
+		t.Fatal(err)
+	}
+	offered := st.requests[0]["tools"].([]any)
+	for _, x := range offered {
+		if x.(map[string]any)["function"].(map[string]any)["name"] == "write_file" {
+			t.Error("an excluded tool was offered")
+		}
+	}
+	if len(offered) != all-1 {
+		t.Errorf("offered %d of %d", len(offered), all)
+	}
+}
+
 func TestCompaction(t *testing.T) {
 	st := &stub{pick: func(req map[string]any) string {
 		msgs := req["messages"].([]any)

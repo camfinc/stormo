@@ -418,6 +418,11 @@ type Config struct {
 	// channel turns, refused on /chat, /v1/runs and POST /v1/sessions (set once the core runs them
 	// so; "" lets those routes serve them, as before).
 	ChannelTurns string `json:"channel_turns,omitempty" yaml:"channel_turns,omitempty"`
+	// SkillModels pin a skill to its own model and reasoning (engine/needletail/config.yaml
+	// skill_models, keyed by the skill's name or directory): the agent hands that skill's work to
+	// skill_run, which runs it in a child conversation on the pinned model (docs/needletail.md
+	// §4.6, "Skill models"). An image older than it refuses a needletail.yaml that has it.
+	SkillModels map[string]SkillModel `json:"skill_models,omitempty" yaml:"skill_models,omitempty"`
 	// Files is engine/needletail/config.yaml's files: how long people's uploads are kept and
 	// whether images reach the model. Absent: 14 days, vision auto. An image older than it
 	// refuses a needletail.yaml that has it.
@@ -767,6 +772,17 @@ type ModelConfig struct {
 	// agent's own and those agent.yaml's schedules name). An image older than the key refuses a
 	// needletail.yaml that has it.
 	Providers []Provider `json:"providers,omitempty" yaml:"providers,omitempty"`
+}
+
+// SkillModel is the model one skill runs on (Config.SkillModels). Model is the name the
+// connection knows it by (Provider's, else the agent's own); Local the core gateway's name for it,
+// tried first when the agent is on the core and the gateway lists it ("": Model); Reasoning the
+// effort ("": the agent's limits.reasoning).
+type SkillModel struct {
+	Model     string `json:"model" yaml:"model"`
+	Local     string `json:"local,omitempty" yaml:"local,omitempty"`
+	Provider  string `json:"provider,omitempty" yaml:"provider,omitempty"`
+	Reasoning string `json:"reasoning,omitempty" yaml:"reasoning,omitempty"`
 }
 
 // Provider is one API connection by its instance name: its chat-completions base URL and the env

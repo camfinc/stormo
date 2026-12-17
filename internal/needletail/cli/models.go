@@ -18,6 +18,31 @@ import (
 // with its key set; anything else is refused with why. An empty model is the agent's own model
 // (its connection's); the client keeps the agent's reasoning, vision and logging.
 func jobModels(cfg *config.Config, sec *secrets.Secrets, base *llm.Client) func(ctx context.Context, model, provider string) (*llm.Client, error) {
+	resolve := modelClients(cfg, sec, base)
+	return func(ctx context.Context, model, provider string) (*llm.Client, error) {
+		return resolve(ctx, model, provider, "")
+	}
+}
+
+// skillModels resolves a pinned skill's model (needletail.yaml skill_models) as jobModels does a
+// job's, its local name (else its model) asked of the core's gateway first, with the pin's
+// reasoning (else the agent's).
+func skillModels(cfg *config.Config, sec *secrets.Secrets, base *llm.Client) func(ctx context.Context, m wire.SkillModel) (*llm.Client, error) {
+	resolve := modelClients(cfg, sec, base)
+	return func(ctx context.Context, m wire.SkillModel) (*llm.Client, error) {
+		c, err := resolve(ctx, m.Model, m.Provider, m.Local)
+		if err != nil {
+			return nil, err
+		}
+		if m.Reasoning != "" {
+			c.Reasoning = m.Reasoning
+		}
+		return c, nil
+	}
+}
+
+// modelClients is jobModels' resolution, local the gateway's name for the model ("": model).
+func modelClients(cfg *config.Config, sec *secrets.Secrets, base *llm.Client) func(ctx context.Context, model, provider, local string) (*llm.Client, error) {
 	onCore := cfg.Core != nil && cfg.Model.Primary.KeyEnv == cfg.Core.KeyEnv
 	cloud := cfg.Model.Primary
 	if onCore {
@@ -26,7 +51,7 @@ func jobModels(cfg *config.Config, sec *secrets.Secrets, base *llm.Client) func(
 			cloud = cfg.Model.Fallbacks[0]
 		}
 	}
-	return func(ctx context.Context, model, provider string) (*llm.Client, error) {
+	return func(ctx context.Context, model, provider, local string) (*llm.Client, error) {
 		ep := llm.Endpoint{BaseURL: cloud.BaseURL, Key: sec.Get(cloud.KeyEnv), Model: model}
 		if model == "" {
 			ep.Model = cloud.Model
@@ -48,9 +73,12 @@ func jobModels(cfg *config.Config, sec *secrets.Secrets, base *llm.Client) func(
 			ep.BaseURL, ep.Key = p.BaseURL, key
 		}
 		var eps []llm.Endpoint
-		if onCore && len(base.Endpoints) > 0 && base.Serves(ctx, 0, ep.Model) {
+		if local == "" {
+			local = ep.Model
+		}
+		if onCore && len(base.Endpoints) > 0 && base.Serves(ctx, 0, local) {
 			gw := base.Endpoints[0]
-			gw.Model = ep.Model
+			gw.Model = local
 			eps = append(eps, gw)
 		}
 		if ep.BaseURL != "" {

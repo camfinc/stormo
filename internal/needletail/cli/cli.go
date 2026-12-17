@@ -41,6 +41,7 @@ import (
 	"github.com/camfinc/stormo/internal/needletail/sched"
 	"github.com/camfinc/stormo/internal/needletail/secrets"
 	"github.com/camfinc/stormo/internal/needletail/sessions"
+	"github.com/camfinc/stormo/internal/needletail/skillrun"
 	"github.com/camfinc/stormo/internal/needletail/skills"
 	"github.com/camfinc/stormo/internal/needletail/slack"
 	"github.com/camfinc/stormo/internal/needletail/stt"
@@ -310,6 +311,19 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	}
 	agent.Tools.Add(s.Tool(origin(store)))
 	agent.Tools.Add(s.RecheckToolDef()) // job-only: offered to the runs of jobs agent.yaml allows (rechecks)
+	// skill_models (§4.6): a pinned skill's work runs on its own model, handed over by skill_run;
+	// skill_view tells the agent so, except in the hand-off's own run
+	if len(cfg.SkillModels) > 0 {
+		sr := skillrun.Options{Pins: cfg.SkillModels, Skills: env.Skills, Client: skillModels(cfg, sec, client), Store: store, Run: agent.Run, Log: logf}
+		src := sourceOf(store)
+		env.Skills.Pinned = func(session string, sk skills.Skill) string {
+			if src(session) == skillrun.Source {
+				return ""
+			}
+			return sr.Note(sk)
+		}
+		agent.Tools.Add(sr.Tool())
+	}
 	// people's uploads (§4.9, §6): the gateway keeps them, view_file looks at a conversation's own
 	files := &attach.Store{Home: cfg.Home, Retention: cfg.FileRetention(), Log: logf}
 	agent.Tools.Add(files.Tool(slack.Neutralise))

@@ -12,6 +12,7 @@ import (
 	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -157,6 +158,10 @@ type Options struct {
 	// LLM, when set, is the client the turn runs on instead of the agent's (a scheduled job's
 	// own model and provider, docs/schedules.md).
 	LLM *llm.Client
+	// Exclude are tools never offered in this turn, whatever Tools says (a skill hand-off's run is
+	// not offered skill_run again, nor follow_up, whose notice would land in a conversation no
+	// one reads).
+	Exclude []string
 }
 
 // Result is a finished turn.
@@ -388,7 +393,7 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 	if a.Refresh != nil {
 		a.Refresh(ctx)
 	}
-	offered := a.Tools.Filter(opts.Tools)
+	offered := slices.DeleteFunc(a.Tools.Filter(opts.Tools), func(t tools.Tool) bool { return slices.Contains(opts.Exclude, t.Name) })
 	var specs []llm.Tool
 	for _, t := range offered {
 		specs = append(specs, llm.Tool{Name: t.Name, Description: t.Description, Parameters: t.Schema})

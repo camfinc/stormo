@@ -49,6 +49,10 @@ type Library struct {
 	// LuauTools, when set, is a skill's Luau tools as a view of its SKILL.md lists them (an invalid
 	// one with its error).
 	LuauTools func(dir string) []ToolStatus
+	// Pinned, when set, is a note for a skill that runs on its own model (needletail.yaml
+	// skill_models): how to hand its work over; "" when it is not pinned or session is the
+	// hand-off's own run.
+	Pinned func(session string, s Skill) string
 
 	mu     sync.Mutex
 	viewed map[string]string // session → dir of the skill it last viewed
@@ -270,6 +274,8 @@ type View struct {
 	MoreFiles   bool     `json:"more_files,omitempty"`
 	// Tools are the skill's Luau tools (tools/<name>.luau): registered, or why not.
 	Tools []ToolStatus `json:"tools,omitempty"`
+	// Note is the runtime's word on the skill (Library.Pinned): a pinned skill's hand-off.
+	Note string `json:"note,omitempty"`
 }
 
 // ToolStatus is one Luau tool of a skill: its file, its registered name and declared and
@@ -320,6 +326,9 @@ func (l *Library) View(session, name, file string) (*View, error) {
 		v.Files, v.MoreFiles = l.files(s)
 		if l.LuauTools != nil {
 			v.Tools = l.LuauTools(s.Dir)
+		}
+		if l.Pinned != nil {
+			v.Note = l.Pinned(session, s)
 		}
 		l.Viewed(session, s)
 	} else {

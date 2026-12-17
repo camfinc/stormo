@@ -745,17 +745,59 @@ func TestWebSearchRender(t *testing.T) {
 func TestScheduleProvidersRender(t *testing.T) {
 	inst, a := atlas(t)
 	conn, _ := inst.Connection(a.Engine.Provider)
-	p, err := scheduleProviders(a, inst)
+	p, err := scheduleProviders(a, inst, nil)
 	if err != nil || len(p) != 1 || p[0].Name != a.Engine.Provider || p[0].BaseURL != conn.BaseURL || p[0].KeyEnv != conn.Key {
 		t.Errorf("the agent's own provider: %+v %v", p, err)
 	}
 	a.Schedules = append(a.Schedules, manifest.Schedule{ID: "pinned", Provider: a.Engine.Provider})
-	if p, err = scheduleProviders(a, inst); err != nil || len(p) != 1 {
+	if p, err = scheduleProviders(a, inst, nil); err != nil || len(p) != 1 {
 		t.Errorf("providers = %+v %v", p, err)
 	}
 	a.Schedules = append(a.Schedules, manifest.Schedule{ID: "bad", Provider: "nowhere"})
-	if _, err := scheduleProviders(a, inst); err == nil {
+	if _, err := scheduleProviders(a, inst, nil); err == nil {
 		t.Error("an unknown provider rendered")
+	}
+}
+
+// skill_models reaches needletail.yaml for a skill the agent has (by its directory or its last
+// part), its provider joins model.providers, and a missing skill, model or level is refused.
+func TestSkillModelsRender(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "engine", "needletail"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "skills", "creative", "diorama"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "skills", "creative", "diorama", "SKILL.md"), []byte("---\nname: diorama\n---\n"), 0o644)
+	inst, a := atlas(t)
+	conn, _ := inst.Connection(a.Engine.Provider)
+	good := "skill_models:\n  diorama: {model: vendor/model-b, local: model-b, reasoning: medium, provider: " + a.Engine.Provider + "}\n"
+	_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte(good), 0o644)
+	ac, err := readAgentConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSkillModels(dir, ac, (&Needletail{}).Reasoning()); err != nil {
+		t.Fatal(err)
+	}
+	c := renderConfig(a, conn, manifest.AWS, manifest.CoreFor(inst, manifest.AWS), ac)
+	if m := c.SkillModels["diorama"]; m.Model != "vendor/model-b" || m.Local != "model-b" || m.Reasoning != "medium" {
+		t.Errorf("skill_models = %+v", c.SkillModels)
+	}
+	if p, err := scheduleProviders(a, inst, ac.SkillModels); err != nil || len(p) != 1 {
+		t.Errorf("providers = %+v %v", p, err)
+	}
+	if _, err := scheduleProviders(a, inst, map[string]wire.SkillModel{"diorama": {Model: "m", Provider: "nowhere"}}); err == nil {
+		t.Error("an unknown provider rendered")
+	}
+	for _, bad := range []map[string]wire.SkillModel{{"missing": {Model: "m"}}, {"diorama": {}}, {"creative/diorama": {Model: "m", Reasoning: "loud"}},
+		{"diorama": {Model: "m", Local: "a b"}}} {
+		if err := checkSkillModels(dir, &agentConfig{SkillModels: bad}, (&Needletail{}).Reasoning()); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	if err := checkSkillModels(dir, &agentConfig{SkillModels: map[string]wire.SkillModel{"creative/diorama": {Model: "m"}}}, nil); err != nil {
+		t.Errorf("by directory: %v", err)
+	}
+	if c := renderConfig(a, conn, manifest.AWS, manifest.CoreFor(inst, manifest.AWS), &agentConfig{}); c.SkillModels != nil {
+		t.Errorf("rendered without config: %+v", c.SkillModels)
 	}
 }
 

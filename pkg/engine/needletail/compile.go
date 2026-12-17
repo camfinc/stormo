@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -87,8 +89,11 @@ type agentConfig struct {
 	// Web is the agent's web search (needletail.yaml web): search {provider (brave, tavily),
 	// max_results (1 to 20; 5 when unset)}. Its key (BRAVE_SEARCH_API_KEY, TAVILY_API_KEY) must be
 	// among agent.yaml's secrets.
-	Web    *wire.WebConfig `yaml:"web"`
-	Memory struct {
+	Web *wire.WebConfig `yaml:"web"`
+	// SkillModels pin skills to their own model and reasoning (needletail.yaml skill_models): keyed
+	// by a skill's name or its directory under skills/, each {model, local, provider, reasoning}.
+	SkillModels map[string]wire.SkillModel `yaml:"skill_models"`
+	Memory      struct {
 		// Recall is the per-turn recall from the memory archive (needletail.yaml memory.recall;
 		// omitted when unset: on for user turns, off for scheduled runs).
 		Recall *wire.RecallConfig `yaml:"recall"`
@@ -461,6 +466,9 @@ func renderConfig(a *manifest.Agent, conn instance.Connection, target manifest.T
 			BackgroundLifetime: ac.Limits.BackgroundLifetime, ChatTurns: ac.Limits.ChatTurns},
 		Memory: wire.MemoryConfig{MemoryCharLimit: a.Learning.MemoryCharLimit, UserCharLimit: a.Learning.UserCharLimit, Recall: ac.Memory.Recall}}
 	c.Reflection = ac.Reflection
+	if len(ac.SkillModels) > 0 {
+		c.SkillModels = ac.SkillModels
+	}
 	c.BackgroundLearning = ac.BackgroundLearning
 	c.SkillMaintenance = ac.SkillMaintenance
 	c.Model.Primary = cloud
@@ -500,13 +508,19 @@ func renderConfig(a *manifest.Agent, conn instance.Connection, target manifest.T
 	return c
 }
 
-// scheduleProviders are the API connections a job may name (needletail.yaml model.providers): the
-// agent's own and each one agent.yaml's schedules name, by their instance names.
-func scheduleProviders(a *manifest.Agent, inst *instance.Instance) ([]wire.Provider, error) {
+// scheduleProviders are the API connections a job or a pinned skill may name (needletail.yaml
+// model.providers): the agent's own, each one agent.yaml's schedules name and each one
+// skill_models names, by their instance names.
+func scheduleProviders(a *manifest.Agent, inst *instance.Instance, pins map[string]wire.SkillModel) ([]wire.Provider, error) {
 	named := []string{a.Engine.Provider}
 	for _, s := range a.Schedules {
 		if s.Provider != "" && !slices.Contains(named, s.Provider) {
 			named = append(named, s.Provider)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(pins)) {
+		if p := pins[k].Provider; p != "" && !slices.Contains(named, p) {
+			named = append(named, p)
 		}
 	}
 	out := []wire.Provider{}
@@ -624,7 +638,10 @@ func (n *Needletail) Compile(a *manifest.Agent, ctx engine.CompileContext) (map[
 		return nil, fmt.Errorf("agents/%s: %w", a.ID, err)
 	}
 	rendered := renderConfig(a, conn, ctx.Target, manifest.CoreForPlacement(ctx.Instance, ctx.Target, ctx.Placement), ac)
-	if rendered.Model.Providers, err = scheduleProviders(a, ctx.Instance); err != nil {
+	if err := checkSkillModels(dir, ac, n.Reasoning()); err != nil {
+		return nil, fmt.Errorf("agents/%s: %w", a.ID, err)
+	}
+	if rendered.Model.Providers, err = scheduleProviders(a, ctx.Instance, ac.SkillModels); err != nil {
 		return nil, fmt.Errorf("agents/%s: %w", a.ID, err)
 	}
 	if rendered.TTS, err = voiceSpeak(a, ctx.Instance); err != nil {
@@ -714,6 +731,41 @@ func checkFirstPass(a *manifest.Agent, ac *agentConfig) error {
 	}
 	if screen := ac.Approvals.FirstPass.Screen; !slices.Contains(a.Capabilities, screen) {
 		return fmt.Errorf("%s: approvals.first_pass.screen %q is not a capability the agent is granted (agent.yaml capabilities:)", ConfigFile, screen)
+	}
+	return nil
+}
+
+// skillModelRe is a model name skill_models may give (a connection's or the core's).
+var skillModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
+
+// checkSkillModels checks skill_models: each key a skill of the agent (its directory under skills/,
+// or that directory's last part), with a model, and a reasoning among the engine's levels.
+func checkSkillModels(dir string, ac *agentConfig, levels []string) error {
+	if len(ac.SkillModels) == 0 {
+		return nil
+	}
+	have := map[string]bool{}
+	root := filepath.Join(dir, "skills")
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "SKILL.md" {
+			rel, _ := filepath.Rel(root, filepath.Dir(p))
+			rel = filepath.ToSlash(rel)
+			have[rel], have[path.Base(rel)] = true, true
+		}
+		return nil
+	})
+	for _, k := range slices.Sorted(maps.Keys(ac.SkillModels)) {
+		m := ac.SkillModels[k]
+		switch {
+		case !have[k]:
+			return fmt.Errorf("%s: skill_models: %q is not one of the agent's skills (its directory under skills/, or its last part)", ConfigFile, k)
+		case !skillModelRe.MatchString(m.Model):
+			return fmt.Errorf("%s: skill_models.%s: model is required (the connection's name for it)", ConfigFile, k)
+		case m.Local != "" && !skillModelRe.MatchString(m.Local):
+			return fmt.Errorf("%s: skill_models.%s: local %q is not a model name", ConfigFile, k, m.Local)
+		case m.Reasoning != "" && !slices.Contains(levels, m.Reasoning):
+			return fmt.Errorf("%s: skill_models.%s: reasoning %q is not a needletail level (%s)", ConfigFile, k, m.Reasoning, strings.Join(levels, ", "))
+		}
 	}
 	return nil
 }
