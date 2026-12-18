@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/camfinc/stormo/internal/needletail/runtimelearn"
 	"github.com/camfinc/stormo/pkg/learning"
@@ -41,7 +42,7 @@ func (a *Agent) LearningReview(ctx context.Context, session string, req *Learnin
 	if !ok {
 		return LearningData{}, ErrNoSession
 	}
-	unlock := a.lockLearning(session)
+	ctx, unlock := a.lockLearning(ctx, session)
 	defer unlock()
 	aud := a.learningAudience(session)
 	root = runtimelearn.Hash(root)
@@ -161,16 +162,29 @@ func (a *Agent) LearningReview(ctx context.Context, session string, req *Learnin
 	return LearningData{Events: events, Candidates: c, Status: status, Operation: operation, Background: background, Skills: skillData}, nil
 }
 
+// learningHeld is the context key of the learning lock the running turn holds.
+type learningHeld struct{}
+
 // Serialize owner feedback/reflection with turns so a root cannot become tainted
 // between its authority check and candidate persistence.
-func (a *Agent) lockLearning(session string) func() {
+//
+// A hand-off's conversation (wire.Session.Caller) is serialized with its caller's: they share the
+// lock, and a run inside its caller's turn (ctx says so) already holds it. Were it given a lock of
+// its own, the few there are would let a turn wait on itself, or two turns on each other.
+func (a *Agent) lockLearning(ctx context.Context, session string) (context.Context, func()) {
 	root, _ := a.Store.Root(session)
+	if h, ok := a.Store.Get(root); ok && h.Caller != "" {
+		root = h.Caller
+	}
 	sum := runtimelearn.Hash(root)
 	index := 0
 	for _, b := range []byte(sum) {
 		index = (index*31 + int(b)) % len(a.learningLocks)
 	}
 	mu := &a.learningLocks[index]
+	if held, _ := ctx.Value(learningHeld{}).(*sync.Mutex); held == mu {
+		return ctx, func() {}
+	}
 	mu.Lock()
-	return mu.Unlock
+	return context.WithValue(ctx, learningHeld{}, mu), mu.Unlock
 }

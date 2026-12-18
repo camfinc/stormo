@@ -44,6 +44,8 @@ func (s *store) Get(id string) (wire.Session, bool) {
 	return h, ok
 }
 
+func (s *store) Root(id string) (string, bool) { return id, true }
+
 func (s *store) AddTaint(id string, t wire.Taint) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -106,7 +108,8 @@ func setup(t *testing.T) *fixture {
 		Client: func(_ context.Context, m wire.SkillModel) (*llm.Client, error) {
 			return &llm.Client{Endpoints: []llm.Endpoint{{Model: m.Model}}, Reasoning: m.Reasoning}, nil
 		},
-		Store: f.st,
+		Store:   f.st,
+		Exclude: []string{"follow_up"},
 		Run: func(ctx context.Context, session, input string, opts loop.Options) (*loop.Result, error) {
 			f.session, f.input, f.opts = session, input, opts
 			// as loop.Agent.Run: the child's marks persist on its own header, the state is shared
@@ -159,14 +162,14 @@ func TestHandOff(t *testing.T) {
 	if f.opts.LLM == nil || f.opts.LLM.Endpoints[0].Model != "vendor/model-b" || f.opts.LLM.Reasoning != "medium" {
 		t.Errorf("client = %+v", f.opts.LLM)
 	}
-	if !slices.Contains(f.opts.Exclude, Name) || !slices.Contains(f.opts.Exclude, FollowUp) || f.opts.Untrusted {
+	if !slices.Contains(f.opts.Exclude, Name) || !slices.Contains(f.opts.Exclude, "follow_up") || f.opts.Untrusted {
 		t.Errorf("opts = %+v", f.opts)
 	}
 	dir := filepath.Join(f.o.Skills.Home, "skills", "creative", "diorama")
 	if !strings.Contains(f.input, "Build the scenes in "+dir+"/kit.") || !strings.HasSuffix(f.input, "## Task\n\nWrite the scenes of idea 7.") || !strings.Contains(f.input, "conversation parent") {
 		t.Errorf("input:\n%s", f.input)
 	}
-	if h, _ := f.st.Get(f.session); h.Source != Source || h.Untrusted || f.st.ended[f.session] != "skill_run_complete" {
+	if h, _ := f.st.Get(f.session); h.Source != Source || h.Caller != "parent" || h.Untrusted || f.st.ended[f.session] != "skill_run_complete" {
 		t.Errorf("child = %+v, ended %q", h, f.st.ended[f.session])
 	}
 	if len(calls) != 0 {

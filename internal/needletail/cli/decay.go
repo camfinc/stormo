@@ -110,6 +110,9 @@ func sweepDecay(ctx context.Context, rt *runtime, srv *api.Server, d *decay.Deca
 			if ctx.Err() != nil {
 				return
 			}
+			if handOff(rt.store, tip) {
+				continue
+			}
 			release, err := srv.Hold(tip)
 			if err != nil {
 				continue // a turn runs there (its next start ends it), or the runtime is closing
@@ -121,8 +124,8 @@ func sweepDecay(ctx context.Context, rt *runtime, srv *api.Server, d *decay.Deca
 			if ctx.Err() != nil {
 				return
 			}
-			if !d.Due(tip) {
-				continue
+			if !d.Due(tip) || handOff(rt.store, tip) {
+				continue // a hand-off's run holds no slot of its own, so it may be running: it ends with its report
 			}
 			release, err := srv.Hold(tip)
 			if err != nil {

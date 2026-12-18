@@ -275,6 +275,10 @@ func (rt *runtime) approve(ctx context.Context, env *tools.Env, tool string, arg
 		// an approved action would run later, outside this turn: never attributed to it
 		return nil, fmt.Errorf("%v; a turn bringing back a request's outcome cannot wait for an approval, so it is refused: tell the person where it stands instead", need)
 	}
+	if handOff(rt.store, session) {
+		// its conversation ends with its report: an outcome would come back to no one
+		return nil, fmt.Errorf("%v; a skill hand-off has no person to approve it, so it is refused: leave it out and say so in your report, for the conversation that handed this over to do", need)
+	}
 	svc := rt.approvals.Load()
 	if svc == nil {
 		return nil, fmt.Errorf("%v, and approvals are not available here (they run in serve, with the Slack gateway): it is refused", need)

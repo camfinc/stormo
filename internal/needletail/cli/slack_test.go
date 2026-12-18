@@ -321,7 +321,7 @@ func TestSearchableAudiences(t *testing.T) {
 	ops := &operators{}
 	ops.mark("oneshot-now")
 	dm := func(channel string) string { return map[string]string{"D0ANA": "U0ANA", "D0BOB": "U0BOB"}[channel] }
-	vis := searchable(audiences(store, dm, ops), sourceOf(store), dm, ops)
+	vis := searchable(audiences(store, dm, ops), conversationOf(store), dm, ops)
 	// odd-slack: a Slack conversation whose root does not name its channel (never made by the
 	// gateway): the owner's alone
 	everything := []string{"slack-D0ANA-dm", "slack-D0BOB-dm", "slack-D0NEW-dm", "slack-C0DEV-1.1", "slack-C0DEV-2.2", "slack-C0OPS-3.3", "api-1", "cron-1", "oneshot-old", "oneshot-now", "odd-slack"}

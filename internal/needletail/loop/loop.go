@@ -253,7 +253,7 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 	if !ok {
 		return nil, ErrNoSession
 	}
-	unlockLearning := a.lockLearning(tip)
+	ctx, unlockLearning := a.lockLearning(ctx, tip)
 	defer unlockLearning()
 	if a.Decay != nil {
 		a.Decay(ctx, tip)

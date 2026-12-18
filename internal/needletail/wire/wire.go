@@ -162,6 +162,10 @@ type Session struct {
 	// is screened first. Kept across compactions; cleared only by a person's endorsement (Trust),
 	// never by taint decay. Added 2026-12-12; absent: none.
 	Screened string `json:"screened,omitempty"`
+	// Caller is the conversation (its root) whose turn handed this one its work (skill_run, source
+	// "skill"): who may be shown what it saves, where its jobs and "here" point, and whose people's
+	// files it may see are the caller's. Added 2026-12-19; absent: none.
+	Caller string `json:"caller,omitempty"`
 	// ScreenedAt is when the last screened read came in (RFC 3339): taint decay ends Screened
 	// after_minutes after it. Absent: the session's last activity stands in.
 	ScreenedAt string `json:"screened_at,omitempty"`

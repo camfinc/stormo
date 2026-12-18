@@ -30,9 +30,6 @@ const (
 	Name = "skill_run"
 	// Source is a hand-off's conversations' source.
 	Source = "skill"
-	// FollowUp is the follow-up tool, never offered to a hand-off: its notice would wake a
-	// conversation no one reads.
-	FollowUp = "follow_up"
 	// maxTask bounds the caller's brief.
 	maxTask = 20000
 )
@@ -41,6 +38,7 @@ const (
 type Store interface {
 	Create(h wire.Session) (wire.Session, error)
 	Get(id string) (wire.Session, bool)
+	Root(id string) (string, bool)
 	AddTaint(id string, t wire.Taint) error
 	MarkScreened(id, why string) error
 	End(id, reason string) error
@@ -56,7 +54,10 @@ type Options struct {
 	Store  Store
 	// Run is the agent's turn (loop.Agent.Run).
 	Run func(ctx context.Context, session, input string, opts loop.Options) (*loop.Result, error)
-	Log func(string)
+	// Exclude are tools a hand-off is never offered besides skill_run: those that act through the
+	// conversation's own reply or a later turn of it, which a hand-off has not (follow_up, voice).
+	Exclude []string
+	Log     func(string)
 }
 
 // Pin is the model s is pinned to: by its directory, that directory's last part, or its name.
@@ -136,11 +137,24 @@ func (o Options) run(ctx context.Context, env *tools.Env, raw json.RawMessage) (
 	if err != nil {
 		return nil, fmt.Errorf("skill %q: %w", s.Dir, err)
 	}
+	if env == nil || env.Session == "" {
+		return nil, fmt.Errorf("%s runs in a conversation's turn: there is none here", Name)
+	}
+	caller := env.Session
+	if r, ok := o.Store.Root(caller); ok {
+		caller = r
+	}
 	marked, screened := messaging.UntrustedWhy(ctx), messaging.ScreenedWhy(ctx)
-	h, err := o.Store.Create(wire.Session{Source: Source, Title: "skill " + s.Dir})
+	h, err := o.Store.Create(wire.Session{Source: Source, Title: "skill " + s.Dir, Caller: caller})
 	if err != nil {
 		return nil, err
 	}
+	tip, reason := h.ID, "skill_run_failed"
+	defer func() {
+		if err := o.Store.End(tip, reason); err != nil && o.Log != nil {
+			o.Log(fmt.Sprintf("skill_run: ending %s: %v", tip, err))
+		}
+	}()
 	// the child starts with the caller's marks, on its header as in the context it shares
 	if marked != "" {
 		if err := o.Store.AddTaint(h.ID, wire.Taint{Why: marked}); err != nil {
@@ -156,17 +170,12 @@ func (o Options) run(ctx context.Context, env *tools.Env, raw json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	caller := ""
-	if env != nil {
-		caller = env.Session
-	}
 	input := fmt.Sprintf("[A hand-off from conversation %s: you run the %q skill on %s%s. You run once: do the task below with "+
 		"your tools and files and end with your report (what you did, the files you wrote, what is left and why). You cannot "+
-		"ask a person or wait for a notice: a capability job you start notifies the conversation that handed this over, not "+
-		"you, so wait for short ones with their status tool and leave long ones in your report. Its SKILL.md (directory %s) follows.]\n\n%s\n\n## Task\n\n%s",
+		"ask a person or wait for a notice: what needs a person's approval is refused here (report it), and a capability job "+
+		"you start notifies the agent, not you, so wait for short ones with their status tool and leave long ones in your report. Its SKILL.md (directory %s) follows.]\n\n%s\n\n## Task\n\n%s",
 		caller, s.Dir, pin.Model, effort(pin), v.SkillDir, strings.TrimSpace(v.Content), a.Task)
-	res, runErr := o.Run(ctx, h.ID, input, loop.Options{LLM: client, Exclude: []string{Name, FollowUp}, Untrusted: marked != ""})
-	tip := h.ID
+	res, runErr := o.Run(ctx, h.ID, input, loop.Options{LLM: client, Exclude: append([]string{Name}, o.Exclude...), Untrusted: marked != ""})
 	if res != nil && res.Session != "" {
 		tip = res.Session
 	}
@@ -175,20 +184,16 @@ func (o Options) run(ctx context.Context, env *tools.Env, raw json.RawMessage) (
 		return nil, err
 	}
 	if runErr != nil {
-		_ = o.Store.End(tip, "skill_run_failed")
 		return nil, fmt.Errorf("the %s run (conversation %s) failed: %w", s.Dir, tip, runErr)
 	}
-	if err := o.Store.End(tip, "skill_run_complete"); err != nil && o.Log != nil {
-		o.Log(fmt.Sprintf("skill_run: ending %s: %v", tip, err))
-	}
+	reason = "skill_run_complete"
 	return map[string]any{"skill": s.Dir, "model": pin.Model, "reasoning": pin.Reasoning, "conversation": tip,
 		"steps": res.Steps, "tokens": res.Tokens, "report": res.Text}, nil
 }
 
 // carry marks the caller's conversation with what its child took in: the run's mark (the context's,
-// shared with the child), persisted on the caller's own header; a caller already marked is marked
-// again only when the child took in marked data of its own (its header has more than it started
-// with), so taint decay waits for it.
+// shared with the child), persisted on the caller's own header. A caller already marked is marked
+// again, so taint decay waits for what the child may have added.
 func (o Options) carry(ctx context.Context, tip, screened string) error {
 	h, _ := o.Store.Get(tip)
 	if why := messaging.UntrustedWhy(ctx); why != "" || h.Untrusted {

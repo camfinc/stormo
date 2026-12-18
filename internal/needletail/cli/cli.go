@@ -249,8 +249,9 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	// when it is deleted or ends for good, at their lifetime, and at shutdown.
 	procs := &tools.Processes{Lifetime: cfg.BackgroundLifetime(), Log: logf}
 	env.Processes = procs
+	conv := conversationOf(store)
 	env.Conversation = func(session string) string {
-		root, _ := store.Root(session)
+		root, _, _ := conv(session)
 		return root
 	}
 	store.OnGone(procs.EndConversation)
@@ -271,7 +272,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	agent.Tools.Add(fu.Tool())
 	// session_search (§4.5): the agent's past conversations, in the turn's audience; indexed at
 	// the first search, then only what was appended since
-	agent.Tools.Add(history.Tool(&history.Index{Dir: cfg.SessionsDir(), Log: logf}, searchable(mem.Where, sourceOf(store), knownDM, ops), store.MarkUntrusted))
+	agent.Tools.Add(history.Tool(&history.Index{Dir: cfg.SessionsDir(), Log: logf}, searchable(mem.Where, conv, knownDM, ops), store.MarkUntrusted))
 	lr := startLuau(cfg, sec, red, mem, env.Skills, agent, logf)
 	if lr != nil {
 		lr.FollowUps = fu // follow_up and nt.followup, in the run's conversation
@@ -314,10 +315,10 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	// skill_models (§4.6): a pinned skill's work runs on its own model, handed over by skill_run;
 	// skill_view tells the agent so, except in the hand-off's own run
 	if len(cfg.SkillModels) > 0 {
-		sr := skillrun.Options{Pins: cfg.SkillModels, Skills: env.Skills, Client: skillModels(cfg, sec, client), Store: store, Run: agent.Run, Log: logf}
-		src := sourceOf(store)
+		sr := skillrun.Options{Pins: cfg.SkillModels, Skills: env.Skills, Client: skillModels(cfg, sec, client), Store: store, Run: agent.Run,
+			Exclude: []string{followup.ToolName, voice.ToolName}, Log: logf}
 		env.Skills.Pinned = func(session string, sk skills.Skill) string {
-			if src(session) == skillrun.Source {
+			if handOff(store, session) {
 				return ""
 			}
 			return sr.Note(sk)
@@ -405,12 +406,9 @@ func recaller(c *wire.RecallConfig, mem *memory.Store, store *sessions.Store, lo
 // when it is a Slack one.
 func audiences(store *sessions.Store, dmUser func(channel string) string, ops *operators) func(session string) memory.Audience {
 	return func(session string) memory.Audience {
-		root, source := session, ""
-		if r, ok := store.Root(session); ok {
-			h, _ := store.Get(r)
-			root, source = r, h.Source
-		} else {
-			source = sourceFromID(session)
+		root, source, ok := conversationOf(store)(session)
+		if !ok {
+			root, source = session, sourceFromID(session)
 		}
 		return audienceOf(root, source, dmUser, ops)
 	}
@@ -464,16 +462,34 @@ func audienceOf(root, source string, dmUser func(channel string) string, ops *op
 	return a
 }
 
-// sourceOf is the source of the conversation a session belongs to (its root's header; "" for a
-// session the store does not know).
-func sourceOf(store *sessions.Store) func(session string) string {
-	return func(session string) string {
-		if r, ok := store.Root(session); ok {
-			h, _ := store.Get(r)
-			return h.Source
+// conversationOf is the conversation a session speaks for: its root and that root's source; for a
+// hand-off's session (skill_run) its caller's, so what it saves, searches, schedules and sends
+// "here" is as the caller's would be. ok is false for a session the store does not know; a
+// hand-off whose caller is gone is its own (no one's audience, no origin).
+func conversationOf(store *sessions.Store) func(session string) (root, source string, ok bool) {
+	return func(session string) (string, string, bool) {
+		root, ok := store.Root(session)
+		if !ok {
+			return "", "", false
 		}
-		return ""
+		h, _ := store.Get(root)
+		if h.Caller != "" {
+			if c, ok := store.Get(h.Caller); ok {
+				return c.ID, c.Source, true
+			}
+		}
+		return root, h.Source, true
 	}
+}
+
+// handOff is whether session is a hand-off's (skill_run): a run with no person and no later turn.
+func handOff(store *sessions.Store, session string) bool {
+	root, ok := store.Root(session)
+	if !ok {
+		return false
+	}
+	h, _ := store.Get(root)
+	return h.Source == skillrun.Source
 }
 
 // searchable is session_search's audience (docs/needletail.md §4.5): which past conversations a
@@ -484,14 +500,23 @@ func sourceOf(store *sessions.Store) func(session string) string {
 // its own kind, never a Slack one: a scheduled run (source cron) the scheduled runs' only, any other
 // (the API's runs: the owner's chat and the core's wakes) the API's, never a scheduled run's.
 // An earlier oneshot's conversation (source cli: the owner's, which may have searched every
-// scope) is only the owner's. sourceOf is a session's conversation's source.
-func searchable(who func(session string) memory.Audience, sourceOf func(session string) string, dmUser func(channel string) string, ops *operators) func(session string) history.Visible {
+// scope) is only the owner's. conv is a session's conversation (conversationOf): a hand-off's is
+// its caller's, whether it searches or is found; one whose caller is gone is only the owner's.
+func searchable(who func(session string) memory.Audience, conv func(session string) (root, source string, ok bool), dmUser func(channel string) string, ops *operators) func(session string) history.Visible {
 	return func(session string) history.Visible {
 		me := who(session)
-		cron := sourceOf(session) == followup.SourceCron
+		_, mine, _ := conv(session)
+		cron := mine == followup.SourceCron
 		return func(root, source string) bool {
 			if me.Operator {
 				return true
+			}
+			if source == skillrun.Source {
+				r, s, ok := conv(root)
+				if !ok || s == skillrun.Source {
+					return false
+				}
+				root, source = r, s
 			}
 			if source == followup.SourceOneshot || ops.has(root) {
 				return false
@@ -690,12 +715,11 @@ func luauCommand(ctx context.Context, args []string, stdout, stderr io.Writer) i
 // (slack-<channel>-dm, no thread: the DM itself); none for the API's.
 func origin(store *sessions.Store) func(session string) json.RawMessage {
 	return func(session string) json.RawMessage {
-		root, ok := store.Root(session)
+		root, source, ok := conversationOf(store)(session)
 		if !ok {
 			return nil
 		}
-		h, _ := store.Get(root)
-		if chat, topic, ok := telegram.Origin(root); ok && h.Source == telegram.Source {
+		if chat, topic, ok := telegram.Origin(root); ok && source == telegram.Source {
 			o := map[string]any{"platform": telegram.Source, "chat_id": strconv.FormatInt(chat, 10), "thread_id": nil}
 			if topic != 0 {
 				o["thread_id"] = strconv.Itoa(topic)
@@ -704,7 +728,7 @@ func origin(store *sessions.Store) func(session string) json.RawMessage {
 			return b
 		}
 		channel, thread, ok := slack.Origin(root)
-		if h.Source != slack.Source || !ok {
+		if source != slack.Source || !ok {
 			return nil
 		}
 		o := map[string]any{"platform": "slack", "chat_id": channel, "thread_id": nil}

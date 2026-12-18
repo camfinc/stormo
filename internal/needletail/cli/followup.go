@@ -38,12 +38,9 @@ func followUpOrigin(store *sessions.Store, where func(session string) memory.Aud
 		if session == "" {
 			return followup.Conversation{}
 		}
-		root, source := session, ""
-		if r, ok := store.Root(session); ok {
-			h, _ := store.Get(r)
-			root, source = r, h.Source
-		} else {
-			source = sourceFromID(session)
+		root, source, ok := conversationOf(store)(session)
+		if !ok {
+			root, source = session, sourceFromID(session)
 		}
 		c := followup.Conversation{Session: root, Source: source, Untrusted: store.Untrusted(session)}
 		if where != nil {
