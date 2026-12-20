@@ -852,6 +852,18 @@ func TestHTTPSecretMethodsAndTerminal(t *testing.T) {
 	if strings.Join(s.Methods, ",") != "GET,HEAD" || s.InTerminal() || !s.Allows("get") || s.Allows("POST") {
 		t.Errorf("http_secrets = %+v", s)
 	}
+	ac, err = write(head + "write_paths: [/api/items]}\n  approve: [crm-api__change]\n")
+	if err != nil || strings.Join(ac.Luau.HTTPSecrets[0].WritePaths, ",") != "/api/items" || strings.Join(ac.Luau.Approve, ",") != "crm-api__change" {
+		t.Errorf("write_paths, approve: %+v %v", ac, err)
+	}
+	for _, bad := range []string{"write_paths: [api]}\n", "write_paths: [/]}\n", "write_paths: [/a/../b]}\n", "write_paths: [/a/]}\n"} {
+		if _, err := write(head + bad); err == nil || !strings.Contains(err.Error(), "write_paths") {
+			t.Errorf("%s: err = %v", bad, err)
+		}
+	}
+	if _, err := write(head + "methods: [GET]}\n  approve: [change]\n"); err == nil || !strings.Contains(err.Error(), "luau.approve") {
+		t.Errorf("approve without a skill: %v", err)
+	}
 	for _, bad := range []string{"methods: [get]}\n", "methods: [CONNECT]}\n"} {
 		if _, err := write(head + bad); err == nil || !strings.Contains(err.Error(), "methods") {
 			t.Errorf("%s: err = %v", bad, err)

@@ -79,11 +79,13 @@ func Bindings() []Binding {
 			Grant: "fs.write:shared", Example: `lock("/shared/group/plan.md", 10)`, Write: true, run: fsLock},
 		{Name: "fs.unlock", Global: "unlock", Params: []Param{path}, Returns: "table: the core's answer",
 			Doc: "Releases your lock on a shared-space path (fs_unlock).", Grant: "fs.write:shared", Example: `unlock("/shared/group/plan.md")`, Write: true, run: fsUnlock},
-		{Name: "http.request", Global: "http_request", Spread: true, Fields: "method, url, headers, body, timeout_ms",
+		{Name: "http.request", Global: "http_request", Spread: true, Fields: "method, url, headers, body, file, timeout_ms",
 			Params:  []Param{{Name: "request", Type: "table", Doc: "{method = \"GET\", url = \"https://…\", headers = {…}, body = \"…\", timeout_ms = 10000}"}},
 			Returns: "{status, headers, body}",
 			Doc: "An HTTPS request to a granted host (exact, or *.suffix). Internal addresses are refused, redirects (at most 3) are checked again, " +
-				"credentials for the host are added by the runtime (you never see them), the body is cut at 5 MiB, the call at 20 s.",
+				"credentials for the host are added by the runtime (you never see them), the body is cut at 5 MiB, the call at 20 s. " +
+				"file = {path = \"/shared/group/clip.mp4\", field = \"file\", name = \"clip.mp4\", type = \"video/mp4\", fields = {role = \"final\"}} instead of body " +
+				"sends a file you may read as multipart/form-data (POST or PUT, at most 128 MiB, 5 minutes): only path is required.",
 			Grant: "http:<host>", Example: `local r = http_request{url = "https://api.example.com/fares?from=LIS"}`, Write: true, run: httpRequest},
 		{Name: "core.call", Global: "core_call", Params: []Param{{Name: "tool", Type: "string", Doc: "a core tool (msg_send, fs_info, …)"}, {Name: "args", Type: "table", Optional: true}},
 			Returns: "table: the tool's answer", Doc: "Calls a swarm core tool as the agent.", Grant: "core:<tool> (core:msg_* by default on a core)",

@@ -122,9 +122,9 @@ Releases your lock on a shared-space path (fs_unlock).
 - needs `fs.write:shared`
 - e.g. `unlock("/shared/group/plan.md")`
 
-### nt.http.request{method, url, headers, body, timeout_ms} · `http_request{method, url, headers, body, timeout_ms}`
+### nt.http.request{method, url, headers, body, file, timeout_ms} · `http_request{method, url, headers, body, file, timeout_ms}`
 
-An HTTPS request to a granted host (exact, or *.suffix). Internal addresses are refused, redirects (at most 3) are checked again, credentials for the host are added by the runtime (you never see them), the body is cut at 5 MiB, the call at 20 s.
+An HTTPS request to a granted host (exact, or *.suffix). Internal addresses are refused, redirects (at most 3) are checked again, credentials for the host are added by the runtime (you never see them), the body is cut at 5 MiB, the call at 20 s. file = {path = "/shared/group/clip.mp4", field = "file", name = "clip.mp4", type = "video/mp4", fields = {role = "final"}} instead of body sends a file you may read as multipart/form-data (POST or PUT, at most 128 MiB, 5 minutes): only path is required.
 
 - `request` (table): {method = "GET", url = "https://…", headers = {…}, body = "…", timeout_ms = 10000}
 - returns {status, headers, body}

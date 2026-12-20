@@ -27,6 +27,9 @@ var envNameRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
 // listenRe is a channel slack.listen may name: a public or private channel's (or a group DM's) id;
 // DMs are always answered.
+// luauToolRe is a Luau tool's registered name, <skill>__<tool> (luau.approve).
+var luauToolRe = regexp.MustCompile(`^[A-Za-z0-9_-]+__[a-z][a-z0-9_]*$`)
+
 var listenRe = regexp.MustCompile(`^[CG][A-Z0-9]{8,}$`)
 
 // relayRe is a bot slack.relay_bots may name (its bot id, or its user id); userRe an approver.
@@ -45,6 +48,9 @@ type agentConfig struct {
 	Luau     struct {
 		Grants      []string          `yaml:"grants"`
 		HTTPSecrets []wire.HTTPSecret `yaml:"http_secrets"`
+		// Approve are Luau tools a run holding web content asks for instead of running without the
+		// owner's credentials (wire.LuauConfig.Approve): <skill>__<tool>.
+		Approve []string `yaml:"approve"`
 		// Timeout bounds a Luau tool the model calls, in seconds (needletail.yaml
 		// limits.luau_timeout; the runtime's default when 0). Schedules keep script_timeout.
 		Timeout int `yaml:"timeout"`
@@ -297,6 +303,14 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 		if !wire.ValidHTTPSecretMethods(s.Methods) {
 			return nil, fmt.Errorf("%s: http_secrets %s: methods are %s (upper case), not %v", ConfigFile, s.Host, strings.Join(wire.HTTPMethods, ", "), s.Methods)
 		}
+		if !wire.ValidWritePaths(s.WritePaths) {
+			return nil, fmt.Errorf("%s: http_secrets %s: write_paths are absolute URL paths (/api/items), not %v", ConfigFile, s.Host, s.WritePaths)
+		}
+	}
+	for _, t := range c.Luau.Approve {
+		if !luauToolRe.MatchString(t) {
+			return nil, fmt.Errorf("%s: luau.approve %q is not a Luau tool's name (<skill>__<tool>)", ConfigFile, t)
+		}
 	}
 	for _, ch := range c.Slack.Listen {
 		if ch == "*" && len(c.Slack.Listen) > 1 || ch != "*" && !listenRe.MatchString(ch) {
@@ -486,7 +500,7 @@ func renderConfig(a *manifest.Agent, conn instance.Connection, target manifest.T
 			grants = append(grants, g)
 		}
 	}
-	c.Luau = wire.LuauConfig{Grants: grants, HTTPSecrets: ac.Luau.HTTPSecrets}
+	c.Luau = wire.LuauConfig{Grants: grants, HTTPSecrets: ac.Luau.HTTPSecrets, Approve: ac.Luau.Approve}
 	c.Timezone = ac.Timezone
 	if ac.Slack.Broadcast || len(ac.Slack.Listen) > 0 || len(ac.Slack.RelayBots) > 0 || ac.Slack.Commands != nil {
 		c.Slack = &wire.SlackConfig{Broadcast: ac.Slack.Broadcast, Listen: ac.Slack.Listen, RelayBots: ac.Slack.RelayBots, Commands: ac.Slack.Commands}

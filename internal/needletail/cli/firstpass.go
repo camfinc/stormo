@@ -144,12 +144,17 @@ func firstPassTools(cfg *wire.FirstPassConfig) string {
 // screen passes the action itself (rt.screenedPass): its own schedules, reminders and memory.
 // Anything else it is held for (a skill, a file under skills/ or scripts/, a follow-up to another
 // target, a send the outbound screen held) waits for a person.
+// The owner's luau.approve tools are judged so too (judgedInScreenedPass).
 var screenedPassTools = map[string]bool{"cronjob_manage": true, "follow_up": true, "memory": true, "memory_manage": true}
+
+func (rt *runtime) judgedInScreenedPass(tool string) bool {
+	return screenedPassTools[tool] || rt.cfg != nil && slices.Contains(rt.cfg.Luau.Approve, tool)
+}
 
 // screenedOnly is whether a request (tool, held by need) in session is held only because its run
 // or conversation took in screened web content, and is an action the screen judges itself.
 func (rt *runtime) screenedOnly(ctx context.Context, session, tool string, args json.RawMessage, need *messaging.ApprovalNeeded) bool {
-	if need == nil || need.HumanOnly || !screenedPassTools[tool] || messaging.UntrustedWhy(ctx) != "" || session != "" && rt.store.Untrusted(session) {
+	if need == nil || need.HumanOnly || !rt.judgedInScreenedPass(tool) || messaging.UntrustedWhy(ctx) != "" || session != "" && rt.store.Untrusted(session) {
 		return false
 	}
 	if tool == "follow_up" && !ownFollowUp(args) {
@@ -167,7 +172,7 @@ func (rt *runtime) screenedPass(e *wire.EndorseConfig) func(ctx context.Context,
 	audit := filepath.Join(rt.cfg.StateDir(), "approvals-audit.jsonl")
 	cfg := &wire.FirstPassConfig{Screen: e.Screen, Context: e.Context, Thresholds: e.Thresholds}
 	return func(ctx context.Context, r *approvals.Request) (string, string) {
-		if r.Action.Kind != approvals.KindTool || !screenedPassTools[r.Action.Tool] {
+		if r.Action.Kind != approvals.KindTool || !rt.judgedInScreenedPass(r.Action.Tool) {
 			return "", ""
 		}
 		if r.Action.Tool == "follow_up" && !ownFollowUp(r.Action.Args) {

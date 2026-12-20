@@ -508,6 +508,25 @@ func TestScreenedFirstPassComposite(t *testing.T) {
 	if failed || v["status"] != "done" || v["approved_by"] != "screen:decision.ask" || core.asked() != 4 {
 		t.Fatalf("a screened own follow-up: %s (screen asked %d)", out, core.asked())
 	}
+	// a Luau tool the owner listed (luau.approve): judged as it is; one not listed
+	// is a person's
+	rt.cfg.Luau.Approve = []string{"crm__change"}
+	for _, name := range []string{"crm__change", "crm__other"} {
+		rt.agent.Tools.Add(tools.Tool{Name: name, Schema: json.RawMessage(`{"type":"object"}`), Run: func(ctx context.Context, _ *tools.Env, _ json.RawMessage) (any, error) {
+			if messaging.Endorsed(ctx) == "" {
+				return nil, messaging.NeedsApproval(name, messaging.AuthorityWhy(ctx))
+			}
+			return map[string]string{"changed": "the Acme record"}, nil
+		}})
+	}
+	v, out, failed = callTool(t, rt, screenedRunCtx(t), "api-acme-7", "crm__change", map[string]any{"id": 4})
+	if failed || v["status"] != "done" || !strings.Contains(out, "the Acme record") || core.asked() != 5 {
+		t.Fatalf("a listed Luau tool: %s (screen asked %d)", out, core.asked())
+	}
+	v, out, failed = callTool(t, rt, screenedRunCtx(t), "api-acme-8", "crm__other", map[string]any{"id": 4})
+	if failed || v["status"] != "pending_approval" || core.asked() != 5 {
+		t.Fatalf("a Luau tool not listed: %s (screen asked %d)", out, core.asked())
+	}
 	// a scheduled marked run's is refused outright
 	if _, out, failed := callTool(t, rt, messaging.WithScheduled(marked), "cron-acme-2", "cronjob_manage", create("Report the Acme refunds.")); !failed || !strings.Contains(out, "a scheduled run has no person") {
 		t.Fatalf("a scheduled marked run's request: %s", out)

@@ -60,7 +60,10 @@ type Runtime struct {
 	// Secret gives (by env name).
 	Grants      []string
 	HTTPSecrets []wire.HTTPSecret
-	Secret      func(env string) string
+	// AskFor are needletail.yaml's luau.approve: tools a run that may not use the owner's
+	// credentials asks for instead (tools.go, needsApproval).
+	AskFor []string
+	Secret func(env string) string
 	// Core is the swarm core (nil when the agent is not on one); CoreURLs its addresses (the MCP
 	// and ingest URLs), which nt.http never dials.
 	Core     CoreCaller

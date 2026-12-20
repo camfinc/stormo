@@ -259,6 +259,9 @@ func (rt *Runtime) tool(tf ToolFile) tools.Tool {
 	}
 	return tools.Tool{Name: tf.Name, Description: desc, Schema: tf.Header.Args, Hook: HookPrefix + tf.Name,
 		Run: func(ctx context.Context, env *tools.Env, args json.RawMessage) (any, error) {
+			if err := rt.needsApproval(ctx, env.Session, tf.Name); err != nil {
+				return nil, err
+			}
 			res, call, err := rt.Exec(ctx, Exec{Name: tf.Name, Session: env.Session, Source: tf.Source, Header: tf.Header, Args: args})
 			if call != nil && env.Touched != nil {
 				for _, p := range call.Touched() {
@@ -270,6 +273,24 @@ func (rt *Runtime) tool(tf ToolFile) tools.Tool {
 			}
 			return toolResult(res, call, false)
 		}}
+}
+
+// needsApproval is the request a call of tool name makes when the owner listed it in luau.approve and
+// the run may not act with the owner's credentials (untrusted words, or screened web content): the
+// whole call is put to the approvals, and only an approved one runs (then endorsed, so it has the
+// credentials). nil for any other run or tool.
+func (rt *Runtime) needsApproval(ctx context.Context, session, name string) error {
+	if messaging.Endorsed(ctx) != "" || !contains(rt.AskFor, name) {
+		return nil
+	}
+	why := messaging.AuthorityWhy(ctx)
+	if why == "" && rt.Untrusted != nil {
+		why = rt.Untrusted(ctx, session)
+	}
+	if why == "" {
+		return nil
+	}
+	return messaging.NeedsApproval(name+" (it acts with the owner's credentials)", why)
 }
 
 // toolResult is what the model gets from a run: its result, its logs and output.

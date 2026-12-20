@@ -119,6 +119,9 @@ func Load(home string, getenv func(string) string) (*Config, error) {
 		if !wire.ValidHTTPSecretMethods(secret.Methods) {
 			return nil, fmt.Errorf("%s: http_secrets %s: methods are %s (upper case)", File, secret.Host, strings.Join(wire.HTTPMethods, ", "))
 		}
+		if !wire.ValidWritePaths(secret.WritePaths) {
+			return nil, fmt.Errorf("%s: http_secrets %s: write_paths are absolute URL paths (/api/items), not %v", File, secret.Host, secret.WritePaths)
+		}
 	}
 	if c.Scrub != nil {
 		for i, r := range c.Scrub.Rules {

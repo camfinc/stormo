@@ -57,7 +57,7 @@ func TestManualLuauPage(t *testing.T) {
 	}
 	for _, want := range []string{"--[[needletail", "skills/<skill>/tools/<name>.luau", "skills/<skill>/handlers/<name>.luau",
 		"30 s (tools, handlers; luau_timeout)", "900 s (on_schedule, .luau job scripts; script_timeout)", g.Grants[len(g.Grants)-1],
-		"`http_request{method, url, headers, body, timeout_ms}`"} {
+		"`http_request{method, url, headers, body, file, timeout_ms}`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("manual/luau.md lacks %q", want)
 		}

@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -852,12 +854,20 @@ type RecallConfig struct {
 type LuauConfig struct {
 	Grants      []string     `json:"grants" yaml:"grants"`
 	HTTPSecrets []HTTPSecret `json:"http_secrets,omitempty" yaml:"http_secrets,omitempty"`
+	// Approve are Luau tools (<skill>__<name>) a run that holds untrusted or screened web content
+	// may still ask for: the call goes to the approvals as it is (the screened first pass judges a
+	// screened run's; a person, a marked one's) and, approved, runs with the owner's credentials.
+	// Any other tool just runs there without them. Added 2026-12-20: an image older than the key
+	// refuses a needletail.yaml that has it.
+	Approve []string `json:"approve,omitempty" yaml:"approve,omitempty"`
 }
 
 // HTTPSecret injects the value of env Env into header Header (Template's "{value}" replaced) on
 // requests to Host. Luau never sees the value. Methods, when set, are the only HTTP methods Luau
 // may use on Host at all (say [GET] for a key that must only read); Terminal false keeps the
 // value out of the terminal's env too, so only the runtime's Luau requests ever carry it.
+// WritePaths, when set, are the only URL paths (each with all under it) a request other than GET or
+// HEAD may go to on Host: a key that reads a whole app and changes one part of it (2026-12-20).
 type HTTPSecret struct {
 	Host     string   `json:"host" yaml:"host"`
 	Env      string   `json:"env" yaml:"env"`
@@ -865,6 +875,8 @@ type HTTPSecret struct {
 	Template string   `json:"template,omitempty" yaml:"template,omitempty"`
 	Methods  []string `json:"methods,omitempty" yaml:"methods,omitempty"`
 	Terminal *bool    `json:"terminal,omitempty" yaml:"terminal,omitempty"`
+
+	WritePaths []string `json:"write_paths,omitempty" yaml:"write_paths,omitempty"`
 }
 
 // HTTPMethods are the methods an http_secrets entry's methods may name.
@@ -884,6 +896,34 @@ func (s HTTPSecret) Allows(method string) bool {
 		}
 	}
 	return false
+}
+
+// AllowsWrite reports whether Luau may change something at u on the entry's host: a path of
+// WritePaths or under one, spelled plainly (no dot segments, no doubled or encoded separators).
+func (s HTTPSecret) AllowsWrite(u *url.URL) bool {
+	if len(s.WritePaths) == 0 {
+		return true
+	}
+	p := strings.TrimSuffix(u.Path, "/")
+	if u.RawPath != "" || path.Clean("/"+p) != p || strings.Contains(p, "\\") {
+		return false
+	}
+	for _, w := range s.WritePaths {
+		if p == w || strings.HasPrefix(p, w+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidWritePaths reports whether every path is absolute and plain ("/api/items"), never "/".
+func ValidWritePaths(paths []string) bool {
+	for _, p := range paths {
+		if len(p) < 2 || p[0] != '/' || path.Clean(p) != p || strings.ContainsAny(p, "%?#\\ ") {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidHTTPSecretMethods reports whether every method is one of HTTPMethods (upper case).
