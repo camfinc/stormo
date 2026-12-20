@@ -202,9 +202,13 @@ func TestFSBytesKeepSecrets(t *testing.T) {
 	}
 	defer f.Close()
 	for _, r := range [][2]int64{{50000, 100}, {0, 1 << 20}, {3000, 1}} {
-		if _, err := rt.NewCall("t", "s1", caps0, false).holdsSecret(f, r[0], r[1], true); err != nil {
+		if _, err := rt.NewCall("t", "s1", caps0, false).holdsSecret(f, r[0], make([]byte, r[1]), true); err != nil {
 			t.Errorf("%v: %v", r, err)
 		}
+	}
+	// the bytes handed out are the ones looked at
+	if held, _ := rt.NewCall("t", "s1", caps0, false).holdsSecret(f, 50000, []byte("x"+secret+"x"), true); !held {
+		t.Error("a secret in the returned bytes was not seen")
 	}
 	fails(t, rt, homeRW, `write_file("reports/luau-0123456789abcdef/x.md", "x")`, "refused")
 	write(t, filepath.Join(rt.Home, "e.txt"), "😀x")
@@ -350,6 +354,11 @@ func TestScratch(t *testing.T) {
 	}
 	failsCtx(t, rt, marked(), homeRW, fmt.Sprintf(`write_file(%s .. "/out/a.txt", "x")`, res.Value), "symlink")
 	// over a day old: gone with the next, and only the runtime's own luau-<16 hex>
+	other := filepath.Join(rt.Home, "work", "conv-a", "luau-0123456789abcdef")
+	write(t, filepath.Join(other, "keep.md"), "a file tool's")
+	if err := os.Chtimes(other, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	mine := filepath.Join(rt.Home, "work", "conv-a", "luau-reports")
 	write(t, filepath.Join(mine, "keep.md"), "agent's")
 	if err := os.Chtimes(mine, time.Now().Add(-48*time.Hour), time.Now().Add(-48*time.Hour)); err != nil {
@@ -362,6 +371,9 @@ func TestScratch(t *testing.T) {
 	execCtx(t, rt, marked(), nil, `scratch_dir()`)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Error("an old scratch directory stays")
+	}
+	if _, err := os.Stat(filepath.Join(other, "keep.md")); err != nil {
+		t.Error("the sweep removed a directory scratch_dir did not make")
 	}
 	if _, err := os.Stat(filepath.Join(mine, "keep.md")); err != nil {
 		t.Error("the sweep removed an agent's own directory")

@@ -138,8 +138,10 @@ func sweepScratch(dir string, now time.Time) {
 		if err != nil {
 			continue
 		}
+		// scratch_dir's own: the runtime's, with its mode (no file tool or command makes that)
 		st, ok := info.Sys().(*syscall.Stat_t)
-		if ok && int(st.Uid) == os.Geteuid() && now.Sub(info.ModTime()) > scratchLife {
+		own := ok && int(st.Uid) == os.Geteuid() && info.Mode()&(os.ModePerm|os.ModeSetgid|os.ModeSticky) == os.ModeSetgid|0o770
+		if own && now.Sub(info.ModTime()) > scratchLife {
 			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
 		}
 	}
@@ -190,7 +192,7 @@ func (c *Call) readChunk(p place, f *os.File, size int64, o fileOpts) (any, erro
 	if err := c.quota(int64(len(b)), 0); err != nil {
 		return nil, err
 	}
-	if held, err := c.holdsSecret(f, o.Offset, int64(len(b)), o.Encoding != "" || ranged || o.Offset > 0); err != nil {
+	if held, err := c.holdsSecret(f, o.Offset, b, o.Encoding != "" || ranged || o.Offset > 0); err != nil {
 		return nil, ioErr(p, err)
 	} else if held {
 		return nil, errf("refused", "%s holds a secret of yours: read it whole as text (masked)", display(p))
@@ -226,20 +228,25 @@ func wholeRunes(b []byte) []byte {
 // any key or token a redactor knows.
 const secretReach = 4096
 
-// holdsSecret: the n bytes read at off, or a secret crossing their edges, would be masked as text
-// (the redactor's and the run's known values), which base64 or a range would carry unmasked. It reads
-// the bytes again with their surroundings, however the file changed meanwhile.
-func (c *Call) holdsSecret(f *os.File, off, n int64, check bool) (bool, error) {
-	if !check || n <= 0 {
+// holdsSecret: the bytes b read at off, or a secret crossing their edges, would be masked as text
+// (the redactor's and the run's known values), which base64 or a range would carry unmasked. What is
+// looked at is b itself, with up to secretReach bytes read on either side.
+func (c *Call) holdsSecret(f *os.File, off int64, b []byte, check bool) (bool, error) {
+	if !check || len(b) == 0 {
 		return false, nil
 	}
 	from := max(0, off-secretReach)
-	b := make([]byte, off-from+n+secretReach)
-	m, err := f.ReadAt(b, from)
+	before := make([]byte, off-from)
+	m, err := f.ReadAt(before, from)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
 	}
-	s := string(b[:m])
+	after := make([]byte, secretReach)
+	k, err := f.ReadAt(after, off+int64(len(b)))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	s := string(before[:m]) + string(b) + string(after[:k])
 	return c.rt.redact(s) != s, nil
 }
 
