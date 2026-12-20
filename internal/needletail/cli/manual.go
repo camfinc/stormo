@@ -714,7 +714,8 @@ func luauPage(g guide) string {
 	fmt.Fprintf(&b, "A call needs a cap the header's `caps:` declares and you are granted. Your grants: %s. http:, message:, memory:, "+
 		"route: and fs.*:shared need one from your owner; skill_view shows each tool's and handler's effective caps.\n", grants)
 	fmt.Fprintf(&b, "Time: %d s (tools, handlers; luau_timeout), %d s (on_schedule, .luau job scripts; script_timeout); "+
-		"`timeout:` only lowers it. 48 MiB of memory, 8 MiB read and 4 MiB written.\n\n", g.LuauTimeout, g.ScriptTimeout)
+		"`timeout:` only lowers it. 48 MiB of memory, 64 MiB read and 64 MiB written through the script (5 MiB a read); "+
+		"files of any size move by path (copy_file, http_request's save and file, cap_attach's path). A marked run writes only in its conversation's work/<conversation>/ (scratch_dir() works in every run).\n\n", g.LuauTimeout, g.ScriptTimeout)
 	b.WriteString(strings.Replace(luau.Reference(), "## Luau tool functions", "## Functions", 1))
 	return b.String()
 }

@@ -802,16 +802,16 @@ func (c *Client) Register(ctx context.Context, reg *tools.Registry, minWait, max
 
 // Upload sends one file to a capability job of this agent that waits for it (the core's
 // POST /v1/capabilities/jobs/<id>/files) and gives the job as the core answers it.
-func (c *Client) Upload(ctx context.Context, job int64, name string, body []byte) (json.RawMessage, error) {
+func (c *Client) Upload(ctx context.Context, job int64, name string, body io.Reader, size int64) (json.RawMessage, error) {
 	base := strings.TrimSuffix(strings.TrimRight(c.URL, "/"), "/mcp")
 	u := fmt.Sprintf("%s/v1/capabilities/jobs/%d/files?name=%s", base, job, url.QueryEscape(name))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, io.NopCloser(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("Content-Type", "application/octet-stream")
-	req.ContentLength = int64(len(body))
+	req.ContentLength = size
 	hc := &http.Client{Timeout: 10 * time.Minute} // a video is not a tool call: its own bound
 	res, err := hc.Do(req)
 	if err != nil {

@@ -390,9 +390,24 @@ func TestQuotas(t *testing.T) {
 		t.Skip("megabytes through the interpreter under the race detector")
 	}
 	rt, _ := newRuntime(t)
-	write(t, filepath.Join(rt.Home, "big.txt"), strings.Repeat("x", 3<<20))
-	fails(t, rt, homeRW, `for i = 1, 3 do read_file("big.txt") end`, "quota")
-	fails(t, rt, homeRW, `local s = string.rep("y", 1024 * 1024) for i = 1, 5 do write_file("w" .. i, s) end`, "quota")
+	write(t, filepath.Join(rt.Home, "big.txt"), strings.Repeat("x", 4<<20))
+	if res, _ := exec(t, rt, homeRW, `for i = 1, 2 do read_file("big.txt") end write_file("w", string.rep("y", 4 * 1024 * 1024))`); res.Err != nil {
+		t.Fatalf("within the quotas: %v", res.Err)
+	}
+	// the host bounds a run whatever its script does (called directly: megabytes through the
+	// interpreter take longer than a tool call may)
+	caps, _ := NewCaps(homeRW, rt.Grants)
+	call := rt.NewCall("t", "s1", caps, false)
+	content, _ := json.Marshal(map[string]string{"path": "w", "content": strings.Repeat("y", 4<<20)})
+	for name, in := range map[string][]byte{"fs.read": []byte(`{"path":"big.txt"}`), "fs.write": content} {
+		var last []byte
+		for i := 0; i <= ReadQuota/(4<<20); i++ {
+			last = call.Call(context.Background(), name, in)
+		}
+		if !strings.Contains(string(last), `"quota"`) {
+			t.Errorf("%s past the quota: %.200s", name, last)
+		}
+	}
 }
 
 // Past the run's log quota nothing more reaches the runtime's log either, but one notice.
@@ -433,8 +448,8 @@ func TestCoreCallTouchesOnlyOnSuccess(t *testing.T) {
 	}
 }
 
-// A file that grows after it was measured is read only up to what is left of the quota, and the
-// run is charged what it read.
+// A file that grows after it was measured is read only up to what one read carries, and the run is
+// charged what it read.
 func TestReadQuotaGrowingFile(t *testing.T) {
 	if raceEnabled {
 		t.Skip("megabytes through the interpreter under the race detector")
@@ -453,10 +468,10 @@ func TestReadQuotaGrowingFile(t *testing.T) {
 	}
 	t.Cleanup(func() { readStatted = nil })
 	res, call := exec(t, rt, homeRW, `local ok, e = pcall(read_file, "grow.txt") return {ok, ok and #e or e}`)
-	if res.Err != nil || !strings.Contains(string(res.Value), "quota") {
+	if res.Err != nil || string(res.Value) != fmt.Sprintf("[true,%d]", maxText) {
 		t.Fatalf("read a grown file: %v %.200s", res.Err, res.Value)
 	}
-	if call.read > ReadQuota {
+	if call.read > maxText {
 		t.Fatalf("charged %d", call.read)
 	}
 }

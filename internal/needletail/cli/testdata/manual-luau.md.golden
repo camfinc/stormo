@@ -41,27 +41,29 @@ Handlers run in order (skill dir, name); a failing one is skipped, a failing bef
 
 ## Capabilities and limits
 A call needs a cap the header's `caps:` declares and you are granted. Your grants: fs.read:home, fs.write:home, core:msg_*, http:api.example.com, message:slack. http:, message:, memory:, route: and fs.*:shared need one from your owner; skill_view shows each tool's and handler's effective caps.
-Time: 30 s (tools, handlers; luau_timeout), 900 s (on_schedule, .luau job scripts; script_timeout); `timeout:` only lowers it. 48 MiB of memory, 8 MiB read and 4 MiB written.
+Time: 30 s (tools, handlers; luau_timeout), 900 s (on_schedule, .luau job scripts; script_timeout); `timeout:` only lowers it. 48 MiB of memory, 64 MiB read and 64 MiB written through the script (5 MiB a read); files of any size move by path (copy_file, http_request's save and file, cap_attach's path). A marked run writes only in its conversation's work/<conversation>/ (scratch_dir() works in every run).
 
 ## Functions
 
 A tool is `skills/<skill>/tools/<name>.luau`: a `--[[needletail … ]]` header (format, name, description, args, caps, timeout), then `return function(args) … end`. Each function is `nt.<name>` and, where listed, a plain global. A call outside the tool's effective capabilities (declared in its header and granted to the agent) fails with `denied`. Errors are Luau errors (`pcall` catches them).
 
-### nt.fs.read(path) · `read_file(path)`
+### nt.fs.read(path, opts?) · `read_file(path, opts?)`
 
-Reads a file of the home or the shared space. Symlinks are refused; at most 8 MiB per run. The memory archive (memories/RECORDS.md) and its counters need memory:read besides.
+Reads a file of the home or the shared space: UTF-8 text, or any bytes with encoding = "base64" (base64_decode gives them). At most 5 MiB a read, 64 a run; a text range ends at a whole character, so the next starts at offset + #text. Larger files are worked on by path (copy_file, hash_file, http_request's file and save). Symlinks are refused. The memory archive (memories/RECORDS.md) and its counters need memory:read besides.
 
 - `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
-- returns string: the file's content
+- `opts` (table, optional): {offset = 0, limit = 65536, encoding = "base64"}: a range in bytes; base64 for what is not text
+- returns string: the file's content, or the range's
 - needs `fs.read:home | fs.read:shared`
 - e.g. `local text = read_file("notes/today.md")`
 
-### nt.fs.write(path, content) · `write_file(path, content)`
+### nt.fs.write(path, content, opts?) · `write_file(path, content, opts?)`
 
-Writes (replaces) a file. Home: protected paths (needletail.yaml, SOUL.md, memories/, sessions/, logs/, state/, files/, skills/, cron/, scripts/, manual/, the home's hidden entries, .git/) and work/ (a marked conversation's area) are refused, missing directories are made. Shared: written through the core (fs_write), recorded as yours. At most 4 MiB per run.
+Writes (replaces) a file. Home: protected paths (needletail.yaml, SOUL.md, memories/, sessions/, logs/, state/, files/, skills/, cron/, scripts/, manual/, the home's hidden entries, .git/) and work/ are refused, missing directories are made. Shared: text up to 1 MB goes through the core (fs_write), recorded as yours; more, or bytes, only to a new name. At most 5 MiB a write, 64 MiB per run. In a marked conversation only its own work/<conversation>/ can be written: scratch_dir() gives a place that works in every run.
 
 - `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
 - `content` (string): the text to write
+- `opts` (table, optional): {encoding = "base64"}: content is base64 (base64_encode), the file gets its bytes
 - returns nil
 - needs `fs.write:home[/glob] | fs.write:shared`
 - e.g. `write_file("reports/fares.md", text)`
@@ -103,6 +105,41 @@ Removes a home file (not a directory). Shared files cannot be removed from Luau.
 - needs `fs.write:home[/glob]`
 - e.g. `remove_file("cache.json")`
 
+### nt.fs.copy(from, to) · `copy_file(from, to)`
+
+Copies a file of any size and kind, whole or not at all. It replaces a home file (with a new file: other names of the old one keep it); in the shared space the copy needs a new name (`exists`), and is recorded as yours. At most 1 GiB copied, hashed and saved per run.
+
+- `from` (string)
+- `to` (string)
+- returns nil
+- needs `fs.read and fs.write for each side`
+- e.g. `copy_file(clip, "/shared/group/handoffs/atlas/clip.mp4")`
+
+### nt.fs.mkdir(path) · `make_dir(path)`
+
+Makes a home directory, and what is missing above it (writes make their own).
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- returns nil
+- needs `fs.write:home[/glob]`
+- e.g. `make_dir("reports/2026")`
+
+### nt.fs.hash(path) · `hash_file(path)`
+
+The SHA-256 of a file of any size, its size, and its type by its name.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…
+- returns {sha256, size, type}
+- needs `fs.read:home | fs.read:shared`
+- e.g. `if hash_file(a).sha256 == hash_file(b).sha256 then … end`
+
+### nt.fs.scratch() · `scratch_dir()`
+
+Makes a directory for temporary files that this conversation's commands can read and write too, in every run (a marked one's included). It needs no grant and is removed after a day.
+
+- returns string: the path of a new empty directory of this run's
+- e.g. `local clip = scratch_dir() .. "/clip.mp4"`
+
 ### nt.fs.lock(path, minutes?) · `lock(path, minutes?)`
 
 Locks a shared-space path through the core (fs_lock), so other agents see you work on it.
@@ -122,12 +159,12 @@ Releases your lock on a shared-space path (fs_unlock).
 - needs `fs.write:shared`
 - e.g. `unlock("/shared/group/plan.md")`
 
-### nt.http.request{method, url, headers, body, file, timeout_ms} · `http_request{method, url, headers, body, file, timeout_ms}`
+### nt.http.request{method, url, headers, body, file, save, timeout_ms} · `http_request{method, url, headers, body, file, save, timeout_ms}`
 
-An HTTPS request to a granted host (exact, or *.suffix). Internal addresses are refused, redirects (at most 3) are checked again, credentials for the host are added by the runtime (you never see them), the body is cut at 5 MiB, the call at 20 s. file = {path = "/shared/group/clip.mp4", field = "file", name = "clip.mp4", type = "video/mp4", fields = {role = "final"}} instead of body sends a file you may read as multipart/form-data (POST or PUT, at most 128 MiB, 5 minutes): only path is required.
+An HTTPS request to a granted host (exact, or *.suffix). Internal addresses are refused, redirects (at most 3) are checked again, credentials for the host are added by the runtime (you never see them), the body is cut at 5 MiB, the call at 20 s. file = {path = "/shared/group/clip.mp4", field = "file", name = "clip.mp4", type = "video/mp4", fields = {role = "final"}} instead of body sends a file you may read as multipart/form-data (POST or PUT, at most 128 MiB, 5 minutes): only path is required. save = scratch_dir() .. "/clip.mp4" (GET) streams a 2xx answer to that file instead (at most 512 MiB, 5 minutes and the tool's own timeout), whole or not at all; any other status answers its body and writes nothing. A host with credentials of yours cannot be saved from.
 
 - `request` (table): {method = "GET", url = "https://…", headers = {…}, body = "…", timeout_ms = 10000}
-- returns {status, headers, body}
+- returns {status, headers, url, body, set_cookies}: url after redirects; set_cookies a list, when there are any; with save {status, headers, url, path, size, sha256, type}
 - needs `http:<host>`
 - e.g. `local r = http_request{url = "https://api.example.com/fares?from=LIS"}`
 
@@ -276,6 +313,22 @@ Parses JSON text.
 - `text` (string)
 - returns any (JSON null is nil)
 - e.g. `local v = json_decode(r.body)`
+
+### nt.base64.encode(bytes) · `base64_encode(bytes)`
+
+Base64 text of a string's bytes.
+
+- `bytes` (string)
+- returns string
+- e.g. `write_file("dot.gif", base64_encode(bytes), {encoding = "base64"})`
+
+### nt.base64.decode(text) · `base64_decode(text)`
+
+The bytes of a base64 text.
+
+- `text` (string)
+- returns string: the bytes
+- e.g. `local bytes = base64_decode(read_file("dot.gif", {encoding = "base64"}))`
 
 ### nt.log(level, msg) · `log(level, msg)`
 

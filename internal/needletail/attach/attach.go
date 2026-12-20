@@ -565,6 +565,23 @@ func (s *Store) Read(e Entry) ([]byte, error) {
 	return fsx.ReadFileBelow(s.Home, e.Path, MaxBytesOf(e.Kind))
 }
 
+// Open opens an upload to stream it (cap_attach), with its size.
+func (s *Store) Open(e Entry) (*os.File, int64, error) {
+	if !strings.HasPrefix(e.Path, Root+"/") {
+		return nil, 0, fmt.Errorf("%s is not in the file store", e.Path)
+	}
+	f, err := fsx.OpenFileBelow(s.Home, e.Path, os.O_RDONLY, 0, false)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxBytesOf(e.Kind) {
+		f.Close()
+		return nil, 0, fmt.Errorf("%s is not a file of the store", e.Name)
+	}
+	return f, info.Size(), nil
+}
+
 // Remove deletes one of a conversation's uploads and its entry (cap_attach consume: the file
 // went to the job and is not kept).
 func (s *Store) Remove(conv, id string) error {

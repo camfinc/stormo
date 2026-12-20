@@ -588,6 +588,74 @@ int l_json_decode(lua_State* L)
     return 1;
 }
 
+// base64 (the standard alphabet, padded): how bytes that are not text cross to and from the host,
+// whose answers are JSON. Luau strings hold any bytes.
+const char* const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+int l_base64_encode(lua_State* L)
+{
+    size_t n;
+    const unsigned char* s = (const unsigned char*)luaL_checklstring(L, 1, &n);
+    std::string out;
+    out.reserve((n + 2) / 3 * 4);
+    for (size_t i = 0; i < n; i += 3)
+    {
+        uint32_t v = (uint32_t)s[i] << 16 | (i + 1 < n ? (uint32_t)s[i + 1] << 8 : 0) | (i + 2 < n ? (uint32_t)s[i + 2] : 0);
+        out.push_back(b64[v >> 18]);
+        out.push_back(b64[v >> 12 & 63]);
+        out.push_back(i + 1 < n ? b64[v >> 6 & 63] : '=');
+        out.push_back(i + 2 < n ? b64[v & 63] : '=');
+    }
+    lua_pushlstring(L, out.data(), out.size());
+    return 1;
+}
+
+int b64_value(char c)
+{
+    if (c >= 'A' && c <= 'Z')
+        return c - 'A';
+    if (c >= 'a' && c <= 'z')
+        return c - 'a' + 26;
+    if (c >= '0' && c <= '9')
+        return c - '0' + 52;
+    return c == '+' ? 62 : c == '/' ? 63 : -1;
+}
+
+int l_base64_decode(lua_State* L)
+{
+    size_t n;
+    const char* s = luaL_checklstring(L, 1, &n);
+    bool ok = n % 4 == 0;
+    size_t pad = 0;
+    while (ok && pad < 2 && pad < n && s[n - 1 - pad] == '=')
+        pad++;
+    std::string out;
+    out.reserve(n / 4 * 3);
+    for (size_t i = 0; ok && i < n; i += 4)
+    {
+        uint32_t v = 0;
+        size_t have = i + 4 == n ? 4 - pad : 4;
+        for (size_t j = 0; j < 4; j++)
+        {
+            int d = j < have ? b64_value(s[i + j]) : 0;
+            ok = ok && d >= 0;
+            v = v << 6 | (uint32_t)(d & 63);
+        }
+        out.push_back((char)(v >> 16));
+        if (have > 2)
+            out.push_back((char)(v >> 8));
+        if (have > 3)
+            out.push_back((char)v);
+    }
+    if (!ok)
+    {
+        out = std::string(); // luaL_error leaves by an exception; keep nothing large meanwhile
+        luaL_error(L, "base64: not base64 text");
+    }
+    lua_pushlstring(L, out.data(), out.size());
+    return 1;
+}
+
 // ---- the host ----------------------------------------------------------------------------------
 
 // call_host sends name and the JSON in to the host and pushes the decoded answer's "v", or raises
@@ -760,6 +828,10 @@ void install(lua_State* L, int bindings)
                 lua_pushcfunction(L, l_json_encode, "json.encode");
             else if (strcmp(name, "json.decode") == 0)
                 lua_pushcfunction(L, l_json_decode, "json.decode");
+            else if (strcmp(name, "base64.encode") == 0)
+                lua_pushcfunction(L, l_base64_encode, "base64.encode");
+            else if (strcmp(name, "base64.decode") == 0)
+                lua_pushcfunction(L, l_base64_decode, "base64.decode");
             else
                 luaL_error(L, "unknown local binding %s", name);
         }

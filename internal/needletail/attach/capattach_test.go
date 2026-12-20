@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/camfinc/stormo/internal/needletail/messaging"
+	"github.com/camfinc/stormo/internal/needletail/sandbox"
 	"github.com/camfinc/stormo/internal/needletail/tools"
 )
 
@@ -28,8 +32,12 @@ func TestCapAttach(t *testing.T) {
 		n    int
 	}
 	var got []sent
-	tool := s.AttachTool(func(_ context.Context, job int64, name string, body []byte) (json.RawMessage, error) {
-		got = append(got, sent{job, name, len(body)})
+	tool := s.AttachTool(func(_ context.Context, job int64, name string, body io.Reader, size int64) (json.RawMessage, error) {
+		b, _ := io.ReadAll(body)
+		if int64(len(b)) != size {
+			t.Errorf("sent %d of %d bytes", len(b), size)
+		}
+		got = append(got, sent{job, name, len(b)})
 		return json.RawMessage(`{"status":"queued"}`), nil
 	}, false)
 	env := &tools.Env{Session: "convA"}
@@ -75,8 +83,12 @@ func TestCapAttach(t *testing.T) {
 	}
 	// approvals.marked internal: a tainted run hands the file to its own job, and a marked upload
 	// still marks the conversation first
-	inside := s.AttachTool(func(_ context.Context, job int64, name string, body []byte) (json.RawMessage, error) {
-		got = append(got, sent{job, name, len(body)})
+	inside := s.AttachTool(func(_ context.Context, job int64, name string, body io.Reader, size int64) (json.RawMessage, error) {
+		b, _ := io.ReadAll(body)
+		if int64(len(b)) != size {
+			t.Errorf("sent %d of %d bytes", len(b), size)
+		}
+		got = append(got, sent{job, name, len(b)})
 		return json.RawMessage(`{"status":"queued"}`), nil
 	}, true)
 	if _, err := inside.Run(tainted, env, json.RawMessage(`{"job":10,"file":"F4"}`)); err != nil || len(got) != 3 {
@@ -85,5 +97,44 @@ func TestCapAttach(t *testing.T) {
 	marked = ""
 	if _, err := inside.Run(ctx, env, json.RawMessage(`{"job":11,"file":"F2"}`)); err != nil || marked == "" || len(got) != 4 {
 		t.Errorf("internal, a marked upload: marked %q, %v %v", marked, err, got)
+	}
+}
+
+// cap_attach path streams a file the agent may read by read_file's rules, and nothing else.
+func TestCapAttachPath(t *testing.T) {
+	home := t.TempDir()
+	s := &Store{Home: home}
+	for p, body := range map[string]string{"work/convA/.tmp/luau-1/clip.mp4": strings.Repeat("c", 5<<20), "work/convB/theirs.mp4": "b",
+		"memories/RECORDS.md": "private", "sessions/x.jsonl": "x"} {
+		full := filepath.Join(home, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sent []int
+	tool := s.AttachTool(func(_ context.Context, job int64, name string, body io.Reader, size int64) (json.RawMessage, error) {
+		b, _ := io.ReadAll(body)
+		sent = append(sent, len(b))
+		return json.RawMessage(`{"status":"queued"}`), nil
+	}, false)
+	env := &tools.Env{Home: home, Session: "convA", Sandbox: sandbox.Sandbox{Home: home}}
+	out, err := tool.Run(context.Background(), env, json.RawMessage(`{"job":4,"path":"work/convA/.tmp/luau-1/clip.mp4"}`))
+	if err != nil || len(sent) != 1 || sent[0] != 5<<20 || out.(map[string]any)["file"] != "clip.mp4" {
+		t.Fatalf("%v %v %v", out, err, sent)
+	}
+	for _, args := range []string{`{"job":4,"path":"work/convB/theirs.mp4"}`, `{"job":4,"path":"memories/RECORDS.md"}`, `{"job":4,"path":"sessions/x.jsonl"}`,
+		`{"job":4,"path":"../x"}`, `{"job":4,"path":"work/convA/.tmp/luau-1/clip.mp4","file":"F1"}`, `{"job":4,"path":"work/convA/.tmp/luau-1/clip.mp4","consume":true}`} {
+		if _, err := tool.Run(context.Background(), env, json.RawMessage(args)); err == nil {
+			t.Errorf("%s went", args)
+		}
+	}
+	if _, err := tool.Run(messaging.WithUntrusted(context.Background(), "a guest"), env, json.RawMessage(`{"job":4,"path":"work/convA/.tmp/luau-1/clip.mp4"}`)); err == nil || !strings.Contains(err.Error(), "cannot be made here") {
+		t.Errorf("a marked run's file went without a person: %v", err)
+	}
+	if len(sent) != 1 {
+		t.Errorf("sent %v", sent)
 	}
 }

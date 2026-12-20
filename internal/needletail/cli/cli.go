@@ -635,7 +635,7 @@ func startLuau(cfg *config.Config, sec *secrets.Secrets, red *secrets.Redactor, 
 	}
 	lr := &luau.Runtime{Runner: eng, Home: cfg.Home, SharedDir: cfg.SharedDir, Layers: layers, Grants: cfg.Luau.Grants,
 		HTTPSecrets: cfg.Luau.HTTPSecrets, AskFor: cfg.Luau.Approve, Secret: sec.Get, Memory: mem, Redact: red.Redact, Log: logf,
-		Untrusted: agent.Env.Untrusted, Conversation: agent.Env.Conversation,
+		Agent: cfg.Agent, Untrusted: agent.Env.Untrusted, Screened: agent.Env.Screened, Conversation: agent.Env.Conversation,
 		LuauTimeout: time.Duration(cfg.Limits.LuauTimeout) * time.Second, ScriptTimeout: time.Duration(cfg.Limits.ScriptTimeout) * time.Second}
 	lr.CoreURLs = coreURLs(cfg)
 	// handler runs are hooked like tool calls, to whatever observes the turns (the core's hooks

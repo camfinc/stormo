@@ -3,6 +3,8 @@ package luau
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +35,8 @@ const (
 	callCap      = 20 * time.Second
 	maxReqBody   = 4 << 20
 	maxUpload    = 128 << 20       // a request's file
-	uploadCap    = 5 * time.Minute // a request that sends one
+	maxSave      = 512 << 20       // a response saved to a file
+	uploadCap    = 5 * time.Minute // a request that sends or saves one
 )
 
 // internal and the other address checks are netguard's (shared with web_extract).
@@ -46,6 +49,8 @@ type httpArgs struct {
 	Body      *string           `json:"body"`
 	TimeoutMS int               `json:"timeout_ms"`
 	File      *uploadArgs       `json:"file"`
+	// Save is where a 2xx answer's body goes instead of to the script, streamed (saveBody).
+	Save string `json:"save"`
 }
 
 // uploadArgs is a file a request sends as multipart/form-data: streamed from the disk, never through
@@ -101,6 +106,19 @@ func httpRequest(ctx context.Context, c *Call, in json.RawMessage) (any, error) 
 		defer up.f.Close()
 		timeout = uploadCap
 	}
+	var dest place
+	if a.Save != "" {
+		// a saved file is bytes nobody redacted: no credential goes out with the request that makes
+		// it, so none can come back in it
+		if a.Method != "GET" || a.Body != nil || a.File != nil {
+			return nil, errf("bad_args", "http.request: save goes with GET alone")
+		}
+		var err error
+		if dest, err = c.writePlace(ctx, "http.request", pathArgs{Path: a.Save}); err != nil {
+			return nil, err
+		}
+		timeout = uploadCap
+	}
 	if a.TimeoutMS > 0 && time.Duration(a.TimeoutMS)*time.Millisecond < timeout {
 		timeout = time.Duration(a.TimeoutMS) * time.Millisecond
 	}
@@ -145,6 +163,9 @@ func httpRequest(ctx context.Context, c *Call, in json.RawMessage) (any, error) 
 		if !c.rt.writable(req) {
 			return nil, errf("refused", "http.request: %s %s: its credentials may not change anything there", req.Method, req.URL.Path)
 		}
+		if a.Save != "" && c.rt.hasSecret(req.URL.Hostname()) {
+			return nil, errf("refused", "http.request: %s has credentials of yours, so its answers go to the script (masked), never straight to a file", req.URL.Hostname())
+		}
 		if !tainted {
 			c.rt.inject(req)
 		}
@@ -180,6 +201,9 @@ func httpRequest(ctx context.Context, c *Call, in json.RawMessage) (any, error) 
 			continue
 		}
 		defer res.Body.Close()
+		if a.Save != "" && res.StatusCode >= 200 && res.StatusCode < 300 {
+			return c.saveBody(ctx, dest, u, res)
+		}
 		body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 		if err != nil {
 			return nil, errf("http", "http.request %s: reading the body: %v", u.Host, err)
@@ -187,12 +211,55 @@ func httpRequest(ctx context.Context, c *Call, in json.RawMessage) (any, error) 
 		if len(body) > maxBody {
 			return nil, errf("too_large", "http.request: the response is over %d bytes", maxBody)
 		}
-		headers := map[string]string{}
-		for k, v := range res.Header {
-			headers[strings.ToLower(k)] = strings.Join(v, ", ")
-		}
-		return map[string]any{"status": res.StatusCode, "headers": headers, "body": string(body)}, nil
+		out := answer(u, res)
+		out["body"] = string(body)
+		return out, nil
 	}
+}
+
+// answer is what a script learns of a response besides its body: set_cookies apart, since joined
+// as the other headers are they cannot be told from each other.
+func answer(u *url.URL, res *http.Response) map[string]any {
+	headers := map[string]string{}
+	for k, v := range res.Header {
+		headers[strings.ToLower(k)] = strings.Join(v, ", ")
+	}
+	out := map[string]any{"status": res.StatusCode, "headers": headers, "url": u.String()}
+	if cookies := res.Header.Values("Set-Cookie"); len(cookies) > 0 {
+		out["set_cookies"] = cookies
+	}
+	return out
+}
+
+// saveBody streams a response to the file the script named, which appears once it is whole.
+func (c *Call) saveBody(ctx context.Context, dest place, u *url.URL, res *http.Response) (any, error) {
+	if res.ContentLength > maxSave {
+		return nil, errf("too_large", "http.request: the response is %d MB, over the %d a file may have", res.ContentLength>>20, maxSave>>20)
+	}
+	sum := sha256.New()
+	var size int64
+	err := c.store(ctx, dest, func(w io.Writer) error {
+		n, err := io.Copy(io.MultiWriter(metered{ctx, c, w}, sum), io.LimitReader(res.Body, maxSave+1))
+		size = n
+		var he *hostError
+		switch {
+		case errors.As(err, &he):
+			return he
+		case ctx.Err() != nil:
+			return errf("timeout", "http.request: %s timed out after %d bytes", u.Host, n)
+		case err != nil:
+			return errf("http", "http.request %s: the download broke off after %d bytes: %v", u.Host, n, unwrapURL(err))
+		case n > maxSave:
+			return errf("too_large", "http.request: the response is over %d MB", maxSave>>20)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := answer(u, res)
+	out["path"], out["size"], out["sha256"], out["type"] = display(dest), size, hex.EncodeToString(sum.Sum(nil)), res.Header.Get("Content-Type")
+	return out, nil
 }
 
 func isRedirect(code int) bool {
@@ -375,7 +442,7 @@ func (c *Call) openUpload(a *uploadArgs) (*upload, error) {
 		err = ioErr(p, err)
 	case !info.Mode().IsRegular():
 		err = errf("bad_args", "%s is not a file", display(p))
-	case !p.shared && c.memoryFile(p.rel, info):
+	case p.shared && c.memoryInode(info), !p.shared && c.memoryFile(p.rel, info):
 		err = errf("refused", "%s is the memory's store: it is never sent", display(p))
 	case info.Size() > maxUpload:
 		err = errf("too_large", "%s is over %d MB", display(p), maxUpload>>20)
@@ -421,6 +488,16 @@ func (c *Call) openUpload(a *uploadArgs) (*upload, error) {
 	u.tail = append([]byte(nil), b.Bytes()...)
 	u.size = int64(len(u.head)) + u.fileSize + int64(len(u.tail))
 	return u, nil
+}
+
+// hasSecret: an http_secrets entry is for host.
+func (rt *Runtime) hasSecret(host string) bool {
+	for _, s := range rt.HTTPSecrets {
+		if hostMatch(normHost(s.Host), normHost(host)) {
+			return true
+		}
+	}
+	return false
 }
 
 // inject adds the http_secrets headers for the request's host; nothing else ever sees them.

@@ -8,7 +8,7 @@ import (
 
 // SHA256 is luau.wasm's sum as build.sh printed it. Changing the module (shim.cpp, a Luau or
 // wasi-sdk bump, a flag) means rebuilding it with build.sh and updating this pin in one commit.
-const SHA256 = "f3328240d15da7895c59f28ed964ff23d00557335af23ca6b61869031ff030e6"
+const SHA256 = "eeda8ca77b6ed5b9785ec9098de7800b92eb2ce19c99918f8f2db98f9489aec6"
 
 func TestModuleSHA256(t *testing.T) {
 	sum := sha256.Sum256(Module)

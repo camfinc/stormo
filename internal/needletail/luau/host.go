@@ -1,6 +1,7 @@
 package luau
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -19,20 +20,25 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/camfinc/stormo/internal/needletail/followup"
 	"github.com/camfinc/stormo/internal/needletail/fsx"
 	"github.com/camfinc/stormo/internal/needletail/mcp"
 	"github.com/camfinc/stormo/internal/needletail/memory"
 	"github.com/camfinc/stormo/internal/needletail/messaging"
+	"github.com/camfinc/stormo/internal/needletail/tools"
 	"github.com/camfinc/stormo/internal/needletail/wire"
 )
 
 // Per-run quotas and bounds of the host side.
 const (
-	ReadQuota  = 8 << 20 // bytes nt.fs reads in one run
-	WriteQuota = 4 << 20 // bytes nt.fs writes in one run
-	maxList    = 1000    // entries of one fs.list
+	ReadQuota  = 64 << 20 // bytes nt.fs reads into a script in one run
+	WriteQuota = 64 << 20 // bytes nt.fs writes from a script in one run
+	maxText    = 5 << 20  // bytes one read gives as text (under the host call's own bound, MaxHostOut)
+	maxChunk   = 5 << 20  // …and in base64, a third longer
+	maxMoved   = 1 << 30  // bytes one run moves by path (copies, saved downloads), never through the script
+	maxList    = 1000     // entries of one fs.list
 	maxLogs    = 64 << 10
 	// SharedPrefix is how scripts name the shared space (the agents' mount point).
 	SharedPrefix = "/shared"
@@ -88,6 +94,11 @@ type Runtime struct {
 	Now           func() time.Time
 	// Untrusted is the persisted conversation provenance, resolved by the host.
 	Untrusted func(context.Context, string) string
+	// Agent is the agent's id, as the core names it (its own shared locks are its own).
+	Agent string
+	// Screened is whether a session's conversation took in screened web content (its commands
+	// then run in the screened jail, so its scratch_dir is in work/<conversation>/).
+	Screened func(context.Context, string) string
 	// Conversation is a session's conversation (its root): a script reaches only its own
 	// conversation's work/<conversation>/ (nil: the session itself).
 	Conversation func(session string) string
@@ -158,7 +169,9 @@ type Call struct {
 	mu      sync.Mutex
 	read    int64
 	wrote   int64
-	touched []string // /shared paths written (the hooks attribute them)
+	moved   int64
+	scratch []scratchDir // the run's own scratch directories (files.go)
+	touched []string     // /shared paths written (the hooks attribute them)
 	logs    []string
 	logSize int
 	logCut  bool
@@ -209,6 +222,8 @@ func quarantineWrite(name string, b Binding) bool {
 	switch name {
 	case "core.call", "http.request", "message.send", "kv.set", "kv.delete", "followup.create", "followup.cancel", "memory.save":
 		return false
+	case "fs.write", "fs.append", "fs.remove", "fs.copy", "fs.move", "fs.mkdir", "fs.scratch":
+		return false // writePlace: a marked run writes in its own conversation's work directory alone
 	}
 	return true
 }
@@ -364,8 +379,11 @@ func isProtected(rel string) bool {
 		return true
 	}
 	last := strings.ToLower(segs[len(segs)-1])
-	if len(segs) == 1 && (strings.HasSuffix(last, ".py") || strings.HasSuffix(last, ".pyc")) ||
-		len(segs) == 2 && (last == "__init__.py" || last == "__init__.pyc") {
+	// a native extension too (json.so, json.cpython-312-x86_64-linux-gnu.so, json/__init__.abi3.so):
+	// Python imports it as readily as json.py, and a script can now write any bytes
+	native := strings.HasSuffix(last, ".so") || strings.HasSuffix(last, ".pyd")
+	if len(segs) == 1 && (strings.HasSuffix(last, ".py") || strings.HasSuffix(last, ".pyc") || native) ||
+		len(segs) == 2 && (last == "__init__.py" || last == "__init__.pyc" || native && strings.HasPrefix(last, "__init__.")) {
 		return true
 	}
 	for _, p := range protected {
@@ -473,6 +491,15 @@ type pathArgs struct {
 	Path    string   `json:"path"`
 	Content *string  `json:"content"`
 	Minutes *float64 `json:"minutes"`
+	Opts    fileOpts `json:"opts"`
+}
+
+// fileOpts are read_file's and write_file's options: a range of the file (reads), and base64, the
+// form bytes that are not UTF-8 text cross into and out of a script in.
+type fileOpts struct {
+	Offset   int64  `json:"offset"`
+	Limit    int64  `json:"limit"`
+	Encoding string `json:"encoding"`
 }
 
 func pathArg(in json.RawMessage) (pathArgs, error) {
@@ -494,7 +521,7 @@ func (c *Call) readPlace(name string, in json.RawMessage) (place, error) {
 	}
 	if !p.shared {
 		first, _, _ := strings.Cut(p.rel, "/")
-		for _, private := range []string{"sessions", "state", "logs", "files"} {
+		for _, private := range []string{"sessions", "state", "logs", "files", fsx.TmpDir} {
 			if strings.EqualFold(first, private) {
 				return place{}, errf("refused", "%s is private runtime data: use the model's session_search for history, search_memory for memory, or kv_get for KV so provenance is preserved", display(p))
 			}
@@ -503,16 +530,49 @@ func (c *Call) readPlace(name string, in json.RawMessage) (place, error) {
 			return place{}, err
 		}
 	}
-	if !c.Caps.FSRead(scope(p)) {
+	if !c.Caps.FSRead(scope(p)) && !c.inScratch(p) {
 		return place{}, c.deny(name, "fs.read:"+scope(p))
 	}
 	return p, nil
 }
 
-func (c *Call) writePlace(name string, a pathArgs) (place, error) {
+// writePlace is where a run may write what a script names (docs/needletail.md §5.3, §7). An unmarked
+// run: the home but its protected paths and work/, and the shared space, within its caps. A marked
+// one: its own conversation's work directory and nothing else, as its commands and file tools. Either
+// also writes in the scratch directories it was given (scratch_dir), which need no cap.
+func (c *Call) writePlace(ctx context.Context, name string, a pathArgs) (place, error) {
 	p, err := c.place(a.Path)
 	if err != nil {
 		return place{}, err
+	}
+	why := c.quarantined(ctx)
+	inWork := !p.shared && strings.EqualFold(firstSeg(p.rel), tools.WorkRoot)
+	if why != "" {
+		// exactly work/<conversation>/…, spelled as the jail names it: on Linux Work/ is another
+		// directory, outside it
+		own := tools.WorkRel(c.conversation())
+		if p.shared || !strings.HasPrefix(p.rel, own+"/") {
+			return place{}, errf("refused", "%v", messaging.Deferred(name+" to "+display(p), why))
+		}
+		if err := c.ensureWork(); err != nil {
+			return place{}, err
+		}
+	}
+	if !p.shared && !c.inScratch(p) {
+		// only scratch_dir makes a runtime directory of that name: what sweeps them knows them so
+		for _, s := range strings.Split(p.rel, "/") {
+			if scratchName.MatchString(s) {
+				return place{}, errf("refused", "%s: %s is a name only scratch_dir() gives", display(p), s)
+			}
+		}
+	}
+	if c.inScratch(p) {
+		for _, s := range strings.Split(p.rel, "/") {
+			if strings.EqualFold(s, ".git") {
+				return place{}, errf("protected", "%s: Luau never writes a .git directory", display(p))
+			}
+		}
+		return p, nil
 	}
 	if p.shared {
 		if !c.Caps.FSWrite("shared", "") {
@@ -524,12 +584,11 @@ func (c *Call) writePlace(name string, a pathArgs) (place, error) {
 		return place{}, errf("protected", "%s is protected: Luau never writes the runtime's files, memories/, skills/, cron/, scripts/, logs/, manual/, "+
 			"the home's hidden entries (.profile, .config, …) or a .git directory", a.Path)
 	}
-	if first, _, _ := strings.Cut(p.rel, "/"); strings.EqualFold(first, "work") {
-		// Luau writes only in an unmarked run (a tainted run's are refused), and an unmarked run's
-		// commands never reach work/ (a tainted run's area): a file written there could not be read
-		// back by its scripts
+	if inWork && why == "" {
+		// an unmarked run's commands never reach work/ (a tainted run's area): a file written there
+		// could not be read back by its scripts
 		return place{}, errf("refused", "%s is in work/, which holds only a marked conversation's writes: write it elsewhere in the "+
-			"home, where this run's commands can read it", display(p))
+			"home or in scratch_dir(), where this run's commands can read it", display(p))
 	}
 	if !c.Caps.FSWrite("home", p.rel) {
 		return place{}, c.deny(name, "fs.write:home/"+p.rel)
@@ -549,12 +608,7 @@ func (c *Call) otherWork(p place) error {
 		return nil
 	}
 	conv, _, _ := strings.Cut(rest, "/")
-	own := c.Session
-	if c.rt.Conversation != nil && own != "" {
-		if r := c.rt.Conversation(own); r != "" {
-			own = r
-		}
-	}
+	own := c.conversation()
 	if conv == "" || own == "" || conv != own {
 		return errf("refused", "%s is not this conversation's work directory: a script reaches only its own (work/<this conversation>/)", display(p))
 	}
@@ -583,6 +637,10 @@ func (c *Call) quota(read, wrote int64) error {
 }
 
 func fsRead(_ context.Context, c *Call, in json.RawMessage) (any, error) {
+	a, err := pathArg(in)
+	if err != nil {
+		return nil, err
+	}
 	p, err := c.readPlace("fs.read", in)
 	if err != nil {
 		return nil, err
@@ -596,6 +654,9 @@ func fsRead(_ context.Context, c *Call, in json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, ioErr(p, err)
 	}
+	if p.shared && c.memoryInode(info) {
+		return nil, errf("refused", "%s is the memory's store: search_memory reads it", display(p))
+	}
 	if !p.shared && c.memoryFile(p.rel, info) {
 		if !c.Caps.Memory("read") {
 			return nil, c.deny("fs.read", "memory:read")
@@ -608,20 +669,7 @@ func fsRead(_ context.Context, c *Call, in json.RawMessage) (any, error) {
 	if readStatted != nil {
 		readStatted(p.rel)
 	}
-	// refused early by its size, then read only up to what is left of the quota (the file may
-	// grow), and charged what was read
-	left := c.readLeft()
-	if info.Size() > left {
-		return nil, errf("quota", "the run's read quota (%d bytes) is used up", ReadQuota)
-	}
-	b, err := io.ReadAll(io.LimitReader(f, left+1))
-	if err != nil {
-		return nil, ioErr(p, err)
-	}
-	if err := c.quota(int64(len(b)), 0); err != nil {
-		return nil, err
-	}
-	return string(b), nil
+	return c.readChunk(p, f, info.Size(), a.Opts)
 }
 
 // memoryFile: the file a script opened at rel (in the home) is one of the memory's store files
@@ -632,6 +680,23 @@ func fsRead(_ context.Context, c *Call, in json.RawMessage) (any, error) {
 // file itself (the opened descriptor's), so another spelling of the path (case, on a
 // case-insensitive disk; the path is cleaned by place) or a hard link is the same file; place
 // and openFile never follow a symlink.
+// memoryInode: info is one of the memory's store files, by its inode alone (a link from the shared
+// space, should it share the home's filesystem).
+func (c *Call) memoryInode(info os.FileInfo) bool {
+	for _, f := range []string{memory.RecordsFile, memory.UsageFile, memory.LockFile} {
+		if st, err := os.Stat(filepath.Join(c.rt.Home, filepath.FromSlash(f))); err == nil && os.SameFile(st, info) {
+			return true
+		}
+	}
+	return false
+}
+
+// linked: the file has more than one name.
+func linked(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return !ok || st.Nlink > 1
+}
+
 func (c *Call) memoryFile(rel string, info os.FileInfo) bool {
 	for _, f := range []string{memory.RecordsFile, memory.UsageFile, memory.LockFile} {
 		if strings.EqualFold(rel, f) {
@@ -691,19 +756,36 @@ func (c *Call) write(ctx context.Context, name string, in json.RawMessage, appen
 	if a.Content == nil {
 		return nil, errf("bad_args", "%s needs content (a string)", name)
 	}
-	p, err := c.writePlace(name, a)
+	if appendTo && a.Opts.Encoding != "" {
+		return nil, errf("bad_args", "%s appends text; write_file takes bytes", name)
+	}
+	body, err := a.Opts.bytes(name, *a.Content)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.quota(0, int64(len(*a.Content))); err != nil {
+	if len(body) > maxChunk {
+		return nil, errf("too_large", "%s: %d bytes, over the %d one write carries (copy_file and http_request's save move larger files)", name, len(body), maxChunk)
+	}
+	p, err := c.writePlace(ctx, name, a)
+	if err != nil {
 		return nil, err
+	}
+	if err := c.quota(0, int64(len(body))); err != nil {
+		return nil, err
+	}
+	if p.shared && (a.Opts.Encoding != "" || len(body) > maxCoreWrite || !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0) {
+		// more than the core's fs_write carries, or not text: published beside it, new files only
+		if appendTo {
+			return nil, errf("unsupported", "fs.append to %s: the shared space takes appends of text, at most %d bytes at a time", p.agent, maxCoreWrite)
+		}
+		return nil, c.publish(ctx, p, func(w io.Writer) error { _, err := w.Write(body); return err })
 	}
 	if p.shared {
 		mode := "overwrite"
 		if appendTo {
 			mode = "append"
 		}
-		if _, err := c.core(ctx, "fs_write", map[string]any{"path": p.agent, "content": *a.Content, "mode": mode}); err != nil {
+		if _, err := c.core(ctx, "fs_write", map[string]any{"path": p.agent, "content": string(body), "mode": mode}); err != nil {
 			return nil, err
 		}
 		c.mu.Lock()
@@ -711,23 +793,21 @@ func (c *Call) write(ctx context.Context, name string, in json.RawMessage, appen
 		c.mu.Unlock()
 		return nil, nil
 	}
-	// directories made on the way, the file opened without truncating, then truncated once it is
-	// known to be a regular file
-	flags := os.O_WRONLY | os.O_CREATE
-	if appendTo {
-		flags |= os.O_APPEND
+	if !appendTo {
+		// a new file given the name (staged): whatever else links to the old one keeps it
+		return nil, c.committed(p, p.staged(false, func(w io.Writer) error { _, err := w.Write(body); return err }))
 	}
-	f, err := p.openFile(flags, true)
+	// an append changes the file in place: never one with another name (a hard link to a file the
+	// script may not write, the memory's store say)
+	f, err := p.openFile(os.O_WRONLY|os.O_CREATE|os.O_APPEND, true)
 	if err != nil {
 		return nil, err
 	}
-	if !appendTo {
-		if err := f.Truncate(0); err != nil {
-			f.Close()
-			return nil, ioErr(p, err)
-		}
+	if info, err := f.Stat(); err != nil || linked(info) {
+		f.Close()
+		return nil, errf("refused", "%s has other names (hard links): append_file changes no file through one", display(p))
 	}
-	_, werr := f.WriteString(*a.Content)
+	_, werr := f.Write(body)
 	cerr := f.Close()
 	if werr != nil || cerr != nil {
 		return nil, ioErr(p, errors.Join(werr, cerr))
@@ -787,7 +867,7 @@ func fsStat(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 	return map[string]any{"type": statKind(st), "size": st.Size, "mtime": mtime}, nil
 }
 
-func fsRemove(_ context.Context, c *Call, in json.RawMessage) (any, error) {
+func fsRemove(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
 	a, err := pathArg(in)
 	if err != nil {
 		return nil, err
@@ -799,7 +879,7 @@ func fsRemove(_ context.Context, c *Call, in json.RawMessage) (any, error) {
 	if p.shared {
 		return nil, errf("unsupported", "shared files cannot be removed from Luau")
 	}
-	if p, err = c.writePlace("fs.remove", a); err != nil {
+	if p, err = c.writePlace(ctx, "fs.remove", a); err != nil {
 		return nil, err
 	}
 	return nil, p.remove()

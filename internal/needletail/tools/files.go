@@ -208,6 +208,24 @@ func openRead(env *Env, real, display string) (*os.File, os.FileInfo, error) {
 	return f, got, nil
 }
 
+// OpenAgentFile opens a file the agent names to stream it, under read_file's rules (ReadAgentFile),
+// and gives it, its size and the path as the agent sees it. cap_attach's path uses it.
+func OpenAgentFile(env *Env, p string) (*os.File, int64, string, error) {
+	if env == nil {
+		return nil, 0, "", errors.New("files are read only in an agent's conversation")
+	}
+	real, err := env.Sandbox.Resolve(p)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	display := env.Sandbox.Display(real)
+	f, info, err := openRead(env, real, display)
+	if err != nil {
+		return nil, 0, display, err
+	}
+	return f, info.Size(), display, nil
+}
+
 // ReadAgentFile reads a file the agent names (relative to the home, or absolute in the shared
 // space) under read_file's rules: no private runtime data, no store of uploads, no other
 // conversation's work directory, a regular file reached without links, of at most max bytes. It
@@ -705,7 +723,7 @@ func runSearch(ctx context.Context, env *Env, raw json.RawMessage) (any, error) 
 
 // runtimeDirs are the runtime's own directories in the home, never searched (sessions hold whole
 // conversations).
-var runtimeDirs = []string{"sessions", "state", "logs", FileStore}
+var runtimeDirs = []string{"sessions", "state", "logs", FileStore, fsx.TmpDir}
 
 // runtimeDir: p is one of runtimeDirs or inside one.
 func runtimeDir(env *Env, p string) bool {

@@ -55,14 +55,18 @@ func (b Binding) wire() wireBinding {
 func Bindings() []Binding {
 	path := Param{Name: "path", Type: "string", Doc: "a home path (relative, ~/…, or absolute under the home) or /shared/<group|unit>/…"}
 	content := Param{Name: "content", Type: "string", Doc: "the text to write"}
+	asBytes := Param{Name: "opts", Type: "table", Optional: true, Doc: `{encoding = "base64"}: content is base64 (base64_encode), the file gets its bytes`}
+	from, to := Param{Name: "from", Type: "string"}, Param{Name: "to", Type: "string"}
 	return []Binding{
-		{Name: "fs.read", Global: "read_file", Params: []Param{path}, Returns: "string: the file's content",
-			Doc: "Reads a file of the home or the shared space. Symlinks are refused; at most 8 MiB per run. " +
+		{Name: "fs.read", Global: "read_file", Params: []Param{path, {Name: "opts", Type: "table", Optional: true, Doc: `{offset = 0, limit = 65536, encoding = "base64"}: a range in bytes; base64 for what is not text`}}, Returns: "string: the file's content, or the range's",
+			Doc: "Reads a file of the home or the shared space: UTF-8 text, or any bytes with encoding = \"base64\" (base64_decode gives them). At most 5 MiB a read, 64 a run; " +
+				"a text range ends at a whole character, so the next starts at offset + #text. Larger files are worked on by path (copy_file, hash_file, http_request's file and save). Symlinks are refused. " +
 				"The memory archive (memories/RECORDS.md) and its counters need memory:read besides.",
 			Grant: "fs.read:home | fs.read:shared", Example: `local text = read_file("notes/today.md")`, run: fsRead},
-		{Name: "fs.write", Global: "write_file", Params: []Param{path, content}, Returns: "nil",
-			Doc: "Writes (replaces) a file. Home: protected paths (needletail.yaml, SOUL.md, memories/, sessions/, logs/, state/, files/, skills/, cron/, scripts/, manual/, the home's hidden entries, .git/) and work/ (a marked conversation's area) are refused, missing directories are made. " +
-				"Shared: written through the core (fs_write), recorded as yours. At most 4 MiB per run.",
+		{Name: "fs.write", Global: "write_file", Params: []Param{path, content, asBytes}, Returns: "nil",
+			Doc: "Writes (replaces) a file. Home: protected paths (needletail.yaml, SOUL.md, memories/, sessions/, logs/, state/, files/, skills/, cron/, scripts/, manual/, the home's hidden entries, .git/) and work/ are refused, missing directories are made. " +
+				"Shared: text up to 1 MB goes through the core (fs_write), recorded as yours; more, or bytes, only to a new name. At most 5 MiB a write, 64 MiB per run. " +
+				"In a marked conversation only its own work/<conversation>/ can be written: scratch_dir() gives a place that works in every run.",
 			Grant: "fs.write:home[/glob] | fs.write:shared", Example: `write_file("reports/fares.md", text)`, Write: true, run: fsWrite},
 		{Name: "fs.append", Global: "append_file", Params: []Param{path, content}, Returns: "nil",
 			Doc: "Appends to a file (made when missing), with fs.write's rules.", Grant: "fs.write:home[/glob] | fs.write:shared",
@@ -74,18 +78,30 @@ func Bindings() []Binding {
 		{Name: "fs.remove", Global: "remove_file", Params: []Param{path}, Returns: "nil",
 			Doc: "Removes a home file (not a directory). Shared files cannot be removed from Luau.", Grant: "fs.write:home[/glob]",
 			Example: `remove_file("cache.json")`, Write: true, run: fsRemove},
+		{Name: "fs.copy", Global: "copy_file", Params: []Param{from, to}, Returns: "nil",
+			Doc:   "Copies a file of any size and kind, whole or not at all. It replaces a home file (with a new file: other names of the old one keep it); in the shared space the copy needs a new name (`exists`), and is recorded as yours. At most 1 GiB copied, hashed and saved per run.",
+			Grant: "fs.read and fs.write for each side", Example: `copy_file(clip, "/shared/group/handoffs/atlas/clip.mp4")`, Write: true, run: fsCopy},
+		{Name: "fs.mkdir", Global: "make_dir", Params: []Param{path}, Returns: "nil", Doc: "Makes a home directory, and what is missing above it (writes make their own).",
+			Grant: "fs.write:home[/glob]", Example: `make_dir("reports/2026")`, Write: true, run: fsMkdir},
+		{Name: "fs.hash", Global: "hash_file", Params: []Param{path}, Returns: "{sha256, size, type}", Doc: "The SHA-256 of a file of any size, its size, and its type by its name.",
+			Grant: "fs.read:home | fs.read:shared", Example: `if hash_file(a).sha256 == hash_file(b).sha256 then … end`, run: fsHash},
+		{Name: "fs.scratch", Global: "scratch_dir", Returns: "string: the path of a new empty directory of this run's",
+			Doc:     "Makes a directory for temporary files that this conversation's commands can read and write too, in every run (a marked one's included). It needs no grant and is removed after a day.",
+			Example: `local clip = scratch_dir() .. "/clip.mp4"`, Write: true, run: fsScratch},
 		{Name: "fs.lock", Global: "lock", Params: []Param{path, {Name: "minutes", Type: "number", Optional: true, Doc: "lifetime (the core's default when nil)"}},
 			Returns: "table: the core's answer", Doc: "Locks a shared-space path through the core (fs_lock), so other agents see you work on it.",
 			Grant: "fs.write:shared", Example: `lock("/shared/group/plan.md", 10)`, Write: true, run: fsLock},
 		{Name: "fs.unlock", Global: "unlock", Params: []Param{path}, Returns: "table: the core's answer",
 			Doc: "Releases your lock on a shared-space path (fs_unlock).", Grant: "fs.write:shared", Example: `unlock("/shared/group/plan.md")`, Write: true, run: fsUnlock},
-		{Name: "http.request", Global: "http_request", Spread: true, Fields: "method, url, headers, body, file, timeout_ms",
+		{Name: "http.request", Global: "http_request", Spread: true, Fields: "method, url, headers, body, file, save, timeout_ms",
 			Params:  []Param{{Name: "request", Type: "table", Doc: "{method = \"GET\", url = \"https://…\", headers = {…}, body = \"…\", timeout_ms = 10000}"}},
-			Returns: "{status, headers, body}",
+			Returns: "{status, headers, url, body, set_cookies}: url after redirects; set_cookies a list, when there are any; with save {status, headers, url, path, size, sha256, type}",
 			Doc: "An HTTPS request to a granted host (exact, or *.suffix). Internal addresses are refused, redirects (at most 3) are checked again, " +
 				"credentials for the host are added by the runtime (you never see them), the body is cut at 5 MiB, the call at 20 s. " +
 				"file = {path = \"/shared/group/clip.mp4\", field = \"file\", name = \"clip.mp4\", type = \"video/mp4\", fields = {role = \"final\"}} instead of body " +
-				"sends a file you may read as multipart/form-data (POST or PUT, at most 128 MiB, 5 minutes): only path is required.",
+				"sends a file you may read as multipart/form-data (POST or PUT, at most 128 MiB, 5 minutes): only path is required. " +
+				"save = scratch_dir() .. \"/clip.mp4\" (GET) streams a 2xx answer to that file instead (at most 512 MiB, 5 minutes and the tool's own timeout), whole or not at all; " +
+				"any other status answers its body and writes nothing. A host with credentials of yours cannot be saved from.",
 			Grant: "http:<host>", Example: `local r = http_request{url = "https://api.example.com/fares?from=LIS"}`, Write: true, run: httpRequest},
 		{Name: "core.call", Global: "core_call", Params: []Param{{Name: "tool", Type: "string", Doc: "a core tool (msg_send, fs_info, …)"}, {Name: "args", Type: "table", Optional: true}},
 			Returns: "table: the tool's answer", Doc: "Calls a swarm core tool as the agent.", Grant: "core:<tool> (core:msg_* by default on a core)",
@@ -154,6 +170,8 @@ func Bindings() []Binding {
 			Doc: "JSON text of a value: {} for an empty table, an array for keys 1..n, nt.json.null for null.", Example: `local s = json_encode({a = 1})`, Local: true},
 		{Name: "json.decode", Global: "json_decode", Params: []Param{{Name: "text", Type: "string"}}, Returns: "any (JSON null is nil)",
 			Doc: "Parses JSON text.", Example: `local v = json_decode(r.body)`, Local: true},
+		{Name: "base64.encode", Global: "base64_encode", Params: []Param{{Name: "bytes", Type: "string"}}, Returns: "string", Doc: "Base64 text of a string's bytes.", Example: `write_file("dot.gif", base64_encode(bytes), {encoding = "base64"})`, Local: true},
+		{Name: "base64.decode", Global: "base64_decode", Params: []Param{{Name: "text", Type: "string"}}, Returns: "string: the bytes", Doc: "The bytes of a base64 text.", Example: `local bytes = base64_decode(read_file("dot.gif", {encoding = "base64"}))`, Local: true},
 		{Name: "log", Global: "log", Params: []Param{{Name: "level", Type: "string", Doc: "debug, info, warn or error"}, {Name: "msg", Type: "string"}},
 			Returns: "nil", Doc: "Writes to the run's log (shown to the agent, redacted).", Example: `log("info", "3 fares found")`, run: logLine},
 		{Name: "time.now", Global: "now", Returns: "number: Unix time in seconds, with fractions", Doc: "The wall clock (os.time() is the same, in whole seconds).",

@@ -7,6 +7,11 @@
         {
           "name": "path",
           "type": "string"
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "optional": true
         }
       ],
       "grant": "fs.read:home | fs.read:shared",
@@ -14,7 +19,8 @@
         "name": "fs.read",
         "global": "read_file",
         "params": [
-          "path"
+          "path",
+          "opts"
         ]
       }
     },
@@ -29,6 +35,11 @@
         {
           "name": "content",
           "type": "string"
+        },
+        {
+          "name": "opts",
+          "type": "table",
+          "optional": true
         }
       ],
       "grant": "fs.write:home[/glob] | fs.write:shared",
@@ -38,7 +49,8 @@
         "global": "write_file",
         "params": [
           "path",
-          "content"
+          "content",
+          "opts"
         ]
       }
     },
@@ -119,6 +131,77 @@
         "params": [
           "path"
         ]
+      }
+    },
+    {
+      "name": "fs.copy",
+      "global": "copy_file",
+      "params": [
+        {
+          "name": "from",
+          "type": "string"
+        },
+        {
+          "name": "to",
+          "type": "string"
+        }
+      ],
+      "grant": "fs.read and fs.write for each side",
+      "write": true,
+      "wire": {
+        "name": "fs.copy",
+        "global": "copy_file",
+        "params": [
+          "from",
+          "to"
+        ]
+      }
+    },
+    {
+      "name": "fs.mkdir",
+      "global": "make_dir",
+      "params": [
+        {
+          "name": "path",
+          "type": "string"
+        }
+      ],
+      "grant": "fs.write:home[/glob]",
+      "write": true,
+      "wire": {
+        "name": "fs.mkdir",
+        "global": "make_dir",
+        "params": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "fs.hash",
+      "global": "hash_file",
+      "params": [
+        {
+          "name": "path",
+          "type": "string"
+        }
+      ],
+      "grant": "fs.read:home | fs.read:shared",
+      "wire": {
+        "name": "fs.hash",
+        "global": "hash_file",
+        "params": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "fs.scratch",
+      "global": "scratch_dir",
+      "params": [],
+      "write": true,
+      "wire": {
+        "name": "fs.scratch",
+        "global": "scratch_dir"
       }
     },
     {
@@ -506,6 +589,44 @@
       }
     },
     {
+      "name": "base64.encode",
+      "global": "base64_encode",
+      "params": [
+        {
+          "name": "bytes",
+          "type": "string"
+        }
+      ],
+      "local": true,
+      "wire": {
+        "name": "base64.encode",
+        "global": "base64_encode",
+        "params": [
+          "bytes"
+        ],
+        "local": true
+      }
+    },
+    {
+      "name": "base64.decode",
+      "global": "base64_decode",
+      "params": [
+        {
+          "name": "text",
+          "type": "string"
+        }
+      ],
+      "local": true,
+      "wire": {
+        "name": "base64.decode",
+        "global": "base64_decode",
+        "params": [
+          "text"
+        ],
+        "local": true
+      }
+    },
+    {
       "name": "log",
       "global": "log",
       "params": [
@@ -542,14 +663,18 @@
     "_VERSION",
     "append_file",
     "assert",
+    "base64_decode",
+    "base64_encode",
     "bit32",
     "buffer",
     "collectgarbage",
+    "copy_file",
     "core_call",
     "delete_memory",
     "error",
     "follow_up",
     "getmetatable",
+    "hash_file",
     "http_request",
     "ipairs",
     "json_decode",
@@ -560,6 +685,7 @@
     "list_files",
     "lock",
     "log",
+    "make_dir",
     "math",
     "next",
     "now",
@@ -576,6 +702,7 @@
     "read_memory",
     "remove_file",
     "save_memory",
+    "scratch_dir",
     "search_memory",
     "select",
     "send_message",
@@ -596,6 +723,9 @@
     "xpcall"
   ],
   "nt": [
+    "base64",
+    "base64.decode",
+    "base64.encode",
     "core",
     "core.call",
     "followup",
@@ -604,10 +734,14 @@
     "followup.list",
     "fs",
     "fs.append",
+    "fs.copy",
+    "fs.hash",
     "fs.list",
     "fs.lock",
+    "fs.mkdir",
     "fs.read",
     "fs.remove",
+    "fs.scratch",
     "fs.stat",
     "fs.unlock",
     "fs.write",

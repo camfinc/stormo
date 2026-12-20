@@ -205,7 +205,7 @@ func TestLuauCheckCommand(t *testing.T) {
 		}
 	}
 	var stdout bytes.Buffer
-	if code := Run(context.Background(), []string{"luau", "reference"}, &stdout, &bytes.Buffer{}); code != 0 || !strings.Contains(stdout.String(), "nt.fs.read(path) · `read_file(path)`") {
+	if code := Run(context.Background(), []string{"luau", "reference"}, &stdout, &bytes.Buffer{}); code != 0 || !strings.Contains(stdout.String(), "nt.fs.read(path, opts?) · `read_file(path, opts?)`") {
 		t.Errorf("reference: %d %s", code, stdout.String())
 	}
 }
