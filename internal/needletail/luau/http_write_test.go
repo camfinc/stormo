@@ -98,6 +98,9 @@ func TestHTTPFile(t *testing.T) {
 	if last.name != `a "b".mov` || last.typ != "video/quicktime" {
 		t.Fatalf("sent %+v", last)
 	}
+	if fileType(".MOV") != "video/quicktime" || fileType(".png") != "image/png" || fileType(".zzz") != "application/octet-stream" {
+		t.Fatal("file types")
+	}
 	n := calls
 	fails(t, rt, []string{"http:127.0.0.1"}, up("/shared/group/clip.mp4", "", "/up"), "denied")
 	fails(t, rt, caps, up("/shared/other/x", "", "/up"), "outside")

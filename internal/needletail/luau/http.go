@@ -336,6 +336,22 @@ type upload struct {
 	contentType string
 }
 
+// mediaTypes are the audio and video types Go knows only from the system's own table, which a slim
+// image does not have.
+var mediaTypes = map[string]string{".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+	".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".wav": "audio/wav"}
+
+func fileType(ext string) string {
+	ext = strings.ToLower(ext)
+	if t := mediaTypes[ext]; t != "" {
+		return t
+	}
+	if t := mime.TypeByExtension(ext); t != "" {
+		return t
+	}
+	return "application/octet-stream"
+}
+
 func (u *upload) body() io.ReadCloser {
 	return io.NopCloser(io.MultiReader(bytes.NewReader(u.head), io.LimitReader(u.f, u.fileSize), bytes.NewReader(u.tail)))
 }
@@ -376,9 +392,7 @@ func (c *Call) openUpload(a *uploadArgs) (*upload, error) {
 		name = path.Base(filepath.ToSlash(p.rel))
 	}
 	if typ == "" {
-		if typ = mime.TypeByExtension(strings.ToLower(path.Ext(name))); typ == "" {
-			typ = "application/octet-stream"
-		}
+		typ = fileType(path.Ext(name))
 	}
 	for _, v := range []string{field, name, typ} {
 		if strings.ContainsAny(v, "\r\n") {
