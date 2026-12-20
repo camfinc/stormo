@@ -1,0 +1,37 @@
+description: Narration, sound effects and music on ElevenLabs - text to speech in the account's voices with word timings for captions, sound effects from a prompt, instrumental music beds - and the account's voices to pick from.
+files: both
+port: 8080
+health: /health
+concurrency: 3
+timeout_minutes: 15
+idle_minutes: 10
+boot_minutes: 1
+memory_mb: 256
+input_schema:
+  type: object
+  properties:
+    op: {type: string, enum: [tts, sfx, music, voices], description: "tts (default) narration; sfx a sound effect; music a bed; voices the account's voices (free)"}
+    text: {type: string, description: "tts: what to say (audio tags such as [whispers] work with Eleven v4)"}
+    text_file: {type: string, description: "tts: instead of text, the name of a handed-over text file to read"}
+    voice: {type: string, description: "tts: a voice id (op: voices lists them)"}
+    model: {type: string, description: "tts default eleven_v4; sfx default eleven_text_to_sound_v3 (v2 when loop); music default music_v2_5"}
+    language: {type: string, description: "tts: an ISO 639-1 code to force the language (es, en…)"}
+    stability: {type: number, description: "tts voice setting, 0-1"}
+    similarity: {type: number, description: "tts voice setting (similarity_boost), 0-1"}
+    style: {type: number, description: "tts voice setting, 0-1"}
+    speed: {type: number, description: "tts voice setting, around 0.7-1.2"}
+    prompt: {type: string, description: "sfx: the sound; music: genre, mood, instruments, tempo, structure"}
+    seconds: {type: number, description: "sfx 0.5-30 (left out, the model picks); music 3-300"}
+    influence: {type: number, description: "sfx: how literally to follow the prompt, 0-1"}
+    loop: {type: boolean, description: "sfx: a seamless loop"}
+    instrumental: {type: boolean, description: "music: no vocals (default true)"}
+    search: {type: string, description: "voices: a name or word to look for"}
+    output_format: {type: string, description: "default mp3_44100_128 (pcm_44100, opus_48000_64…)"}
+    name: {type: string, description: "base name of the file written (default vo, sfx or music)"}
+examples:
+  - {op: voices, search: "narrator"}
+  - {text: "Before you travel, check three things.", voice: "21m00Tcm4TlvDq8ikWAM", name: vo}
+  - {text_file: "vo.lines.txt", voice: "21m00Tcm4TlvDq8ikWAM", language: es, name: vo}
+  - {op: sfx, prompt: "a soft paper whoosh, close, dry", seconds: 1.5, name: sfx-whoosh}
+  - {op: music, prompt: "warm upbeat lo-fi travel bed, light percussion, no vocals", seconds: 40, name: bed}
+notes: "Paid on the instance's ElevenLabs account (characters for speech, credits for effects and music; the Music API needs a paid plan): declare it with secrets: [ELEVENLABS_API_KEY] and a cost_usd estimate. Models as of December 2026: eleven_v4 (default) and eleven_v4_turbo for speech (GET /v1/models lists them), eleven_text_to_sound_v3 for effects (v2 is deprecated but the only one that loops), music_v2_5 for music (music_v1 is deprecated)."
