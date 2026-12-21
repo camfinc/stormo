@@ -575,6 +575,38 @@ The gateway (`internal/needletail/telegram`) follows Hermes' Telegram platform (
 - **Commands** (§4.9, "Slash commands"): `/new`, `/status`, `/memory`, `/jobs`, `/stop`, `/help` as bot commands, gated the same way (verified callers), answered in the chat (Telegram has no message only one person sees: in a group everyone sees the answer). **Approvals stay on Slack**: cards go to the approvers' Slack DMs, the outcome is told in the Telegram chat it was asked in; approvers are Slack users, so `/trust` is not available on Telegram (an approver uses the card's "Approve & trust thread" or the app), and an agent with Telegram but no Slack refuses what needs approval (decided for now: inline-keyboard approvals for Telegram approvers are a follow-up).
 - **Memory audiences** (§4.6): a private chat is its person's (`dm:telegram:<id>`), a group or topic its chat's (`channel:telegram:<chat id>`); `session_search` scopes the same way.
 
+### 4.15 Look-back: work the agent repeats by hand (`lookback`)
+
+`needletail lookback [--since 7d] [--json] [--all] [--home <dir>]` (2026-12-21) reads the agent's
+session files, read only (a serving runtime may be appending: a torn last line is skipped, nothing
+is repaired), and reports the inline programs its terminal commands wrote since `--since`: a
+heredoc or `-c`/`-e` script to an interpreter (Python, Node, Ruby, Perl, a shell, `sqlite3`), or a
+file written with `cat >`/`tee` and run, of 200 bytes or more. A conversation that holds marked
+content is left out whole (counted as marked); one that held screened web content counts, flagged.
+
+Each program is reduced to what it works on and what it does, never its text (a short hash says
+which are equal): its **resources** (database files, the command line's included; the agent's own
+modules, imports that are not the system's; hosts it calls) and its **ops** (the tables its SQL
+reads, Python's `from … import` aside; its own modules' functions it calls; and for a program with
+no resource of its own, the system modules' calls, the kinds of file it touches and the programs it
+runs). Programs form **themes**: the same key (its databases, else its own modules, else its hosts,
+else its language) and ops that overlap the theme's first by half (Jaccard), in time order. A
+theme counts its programs and different texts, and apart: the **conversations** (a compacted
+conversation is one, by its parent chain), the **jobs** and the **days** that wrote them (one
+hourly job alone makes many conversations), and the failed ones (a non-zero exit, a timeout).
+It is **repeated** from three conversations, two jobs or three days; the report shows those
+(`--all`: every theme). Each scheduled job's runs since then: how many wrote a program, programs a
+run, and the median tool calls a run, the measure of a saved tool taking a hand script's place.
+
+It tells the agent nothing and keeps no state: the owner's measure. Replayed on two agents'
+histories (2026-12-21, two weeks), themes keyed by a resource were the agent's real repeated work
+(one database's freshness, post metrics and queue, in 19, 9 and 7 conversations; one job's 57 runs,
+52 with a hand script, 1.16 a run, 10 tool calls), while generic file work (JSON, images, copies)
+gave loose themes. A note to the agent at the third conversation of a theme (the plan's "tell")
+waits until this measure shows such themes are precise enough not to nag; a background run that
+builds the tool waits for staged review of executable proposals (§4.13 keeps background output
+proposal-only).
+
 ## 5. Luau
 
 ### 5.1 Library choice

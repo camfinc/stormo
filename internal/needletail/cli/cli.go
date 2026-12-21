@@ -32,6 +32,7 @@ import (
 	"github.com/camfinc/stormo/internal/needletail/history"
 	"github.com/camfinc/stormo/internal/needletail/jail"
 	"github.com/camfinc/stormo/internal/needletail/llm"
+	"github.com/camfinc/stormo/internal/needletail/lookback"
 	"github.com/camfinc/stormo/internal/needletail/loop"
 	"github.com/camfinc/stormo/internal/needletail/luau"
 	"github.com/camfinc/stormo/internal/needletail/mcp"
@@ -68,6 +69,8 @@ const usage = `usage: needletail <command>
   luau reference                          print the Luau functions tools may call (markdown)
   luau run <tool.luau> --home <dir> [--args <json>]
                                           run a tool as luau_test does (reads only) in a home; print its answer
+  lookback [--since 7d] [--json] [--home <dir>]
+                                          the work the agent repeats by hand: its inline programs by theme, its jobs' runs
   version                                 print the version
 `
 
@@ -101,6 +104,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return healthcheck(stderr)
 	case "luau":
 		return luauCommand(ctx, args[1:], stdout, stderr)
+	case "lookback":
+		return lookbackCommand(args[1:], stdout, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "needletail", Version)
 		return 0
@@ -717,6 +722,81 @@ func luauRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, string(res.Value))
 	return 0
+}
+
+// lookbackCommand is `needletail lookback`: the inline programs the agent's conversations wrote
+// since --since (a duration in days or hours, or a date), by theme, and its jobs' runs
+// (lookback.Scan; read only, beside a serving runtime too).
+func lookbackCommand(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("needletail lookback", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	home := fs.String("home", "", "agent home (default $AGENT_HOME, else /opt/data)")
+	sinceArg := fs.String("since", "7d", "how far back: 7d, 36h, or a date (2026-12-01)")
+	asJSON := fs.Bool("json", false, "the report as JSON")
+	all := fs.Bool("all", false, "every theme, not only those repeated")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	since, err := sinceTime(*sinceArg, time.Now())
+	if err != nil {
+		fmt.Fprintf(stderr, "needletail lookback: %v\n", err)
+		return 2
+	}
+	dir := *home
+	if dir == "" {
+		dir = os.Getenv("AGENT_HOME")
+	}
+	if dir == "" {
+		dir = "/opt/data"
+	}
+	rep, err := lookback.Scan(filepath.Join(dir, "sessions"), since)
+	if err != nil {
+		fmt.Fprintf(stderr, "needletail lookback: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		b, _ := json.MarshalIndent(rep, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return 0
+	}
+	fmt.Fprintf(stdout, "since %s: %d conversations read (%d marked, left out), %d inline programs\n", rep.Since, rep.Sessions, rep.Marked, rep.Programs)
+	shown := 0
+	for _, t := range rep.Themes {
+		if !*all && !t.Repeated() {
+			continue
+		}
+		shown++
+		fmt.Fprintf(stdout, "\n%s: %d programs (%d different) in %d conversations, %d jobs, %d days; %d failed",
+			t.Key, t.Programs, t.Distinct, t.Roots, t.Jobs, t.Days, t.Failed)
+		if t.Screened > 0 {
+			fmt.Fprintf(stdout, ", %d with screened web content", t.Screened)
+		}
+		fmt.Fprintf(stdout, "\n  ops: %s\n  first %s, last %s\n", strings.Join(t.Ops, ", "), t.First, t.Last)
+	}
+	if shown == 0 {
+		fmt.Fprintln(stdout, "\nno theme repeated (three conversations, two jobs or three days)")
+	}
+	if len(rep.Jobs) > 0 {
+		fmt.Fprintln(stdout, "\njobs: runs, runs with a program, programs a run, median tool calls a run")
+		for _, j := range rep.Jobs {
+			fmt.Fprintf(stdout, "  %s: %d runs, %d with a program, %.2f a run, %.0f calls\n", j.ID, j.Runs, j.RunsWithPrograms, j.ProgramsPerRun, j.MedianCalls)
+		}
+	}
+	return 0
+}
+
+// sinceTime reads --since: Nd, Nh, or a date (UTC).
+func sinceTime(s string, now time.Time) (time.Time, error) {
+	if n, err := strconv.Atoi(strings.TrimSuffix(s, "d")); err == nil && strings.HasSuffix(s, "d") && n > 0 {
+		return now.Add(-time.Duration(n) * 24 * time.Hour), nil
+	}
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return now.Add(-d), nil
+	}
+	if t, err := time.Parse(time.DateOnly, s); err == nil {
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("--since %q: 7d, 36h or a date (2026-12-01)", s)
 }
 
 // sqliteHelper makes the command of sqlite_query's helper: the runtime's own binary as
