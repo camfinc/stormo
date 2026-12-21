@@ -254,6 +254,7 @@ func TestHeldUnderMaskedKinds(t *testing.T) {
 		ScrubKinds: map[string]instance.ScrubKind{"phone": {MaskLessons: true}, "email": {MaskLessons: true}}}
 	for in, want := range map[string]string{
 		"PIN-15551234567": "[SECRET]", "mail alice.smith+PIN-1234@company.co": "mail [SECRET]", "PIN-1234": "[SECRET]",
+		"Bearer abcdefghijklmnop https://meet.test/12345678901?pwd=AbCdEf123456":      "[SECRET] [SECRET]",
 		"join https://meet.test/12345678901?pwd=AbCdEf123456 or call +1 415 555 0123": "join [SECRET] or call [PHONE]",
 	} {
 		if text, kinds := NewScrubber(inst).Scrub(in); text != want || !slices.Equal(inst.Holds(kinds), []string{"secret"}) {

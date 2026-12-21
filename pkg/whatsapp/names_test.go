@@ -260,13 +260,13 @@ func TestNamesEdges(t *testing.T) {
 		"393338888888.pdf": "carl.pdf", "39 333 888 8888.pdf": "carl.pdf", "15550002222.pdf": "….pdf", "+1 555 000 2222.pdf": "….pdf",
 		"244000000000001@lid.jpg": "….jpg", "plan 20261221.pdf": "plan 20261221.pdf",
 		"39 333 888 8888 (1).pdf": "carl (1).pdf", "1 415 555 0123.pdf": "….pdf", "+1 415 555 0123 (2).pdf": "… (2).pdf",
-		"2026-12-21 1430.pdf": "2026-12-21 1430.pdf", "invoice 0042-2026 (1).pdf": "invoice 0042-2026 (1).pdf", "IMG_202612211430.jpg": "IMG_202612211430.jpg", "1790000000000.png": "1790000000000.png",
+		"39 333 888 8888.7z": "carl.7z", "39 333 888 8888.001": "carl.001", "2026-12-21 1430.pdf": "2026-12-21 1430.pdf", "invoice 0042-2026 (1).pdf": "invoice 0042-2026 (1).pdf", "IMG_202612211430.jpg": "IMG_202612211430.jpg", "1790000000000.png": "1790000000000.png",
 	} {
 		if got := n.file(in); got != want {
 			t.Errorf("file(%q) = %q, want %q", in, got, want)
 		}
 	}
-	for in, want := range map[string]string{"[document] +393338888888.pkpass": "[document] carl.pkpass", "[document] +15550002222": "[document] …"} {
+	for in, want := range map[string]string{"[document] +393338888888.pkpass": "[document] carl.pkpass", "[document] +15550002222": "[document] …", "[document] Backup +393338888888.001": "[document] Backup carl.001"} {
 		if got := n.text("g", in, nil); got != want {
 			t.Errorf("text(%q) = %q", in, got)
 		}

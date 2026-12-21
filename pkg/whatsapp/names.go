@@ -104,11 +104,13 @@ var (
 	// number or LID. The log cuts long texts, so a cut one counts too.
 	tagToken = regexp.MustCompile(`@\+?\d{6,20}`)
 	// namedDocument is the line of a document without a caption (its file's name).
-	namedDocument = regexp.MustCompile(`^\[document\] (?:\S+|[^\n]*\.[A-Za-z0-9]{0,11}[A-Za-z][A-Za-z0-9]{0,11})$`)
+	namedDocument = regexp.MustCompile(`^\[document\] (?:\S+|[^\n]*\.[A-Za-z0-9]{1,12})$`)
 	// dateRun opens a file name's date (20261221…), which is digits as a phone number is.
 	dateRun = regexp.MustCompile(`^20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])`)
 	// copyRun ends a second download's name: "report (1).pdf".
-	copyRun  = regexp.MustCompile(`\s*\(\d{1,2}$`)
+	copyRun = regexp.MustCompile(`\s*\(\d{1,2}$`)
+	// extRun is a file's extension, one that is or opens with digits too (.7z, .001).
+	extRun   = regexp.MustCompile(`\.(?:[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*|\d{3})$`)
 	digitRun = regexp.MustCompile(`\d+`)
 	// numberRun is digits that may be a phone number, written with its separators or not.
 	numberRun = regexp.MustCompile(`\+?\d[\d\s().-]{5,}\d`)
@@ -177,7 +179,9 @@ func (n Names) file(name string) string {
 	if !n.On {
 		return name
 	}
-	return numberRun.ReplaceAllStringFunc(jidInText.ReplaceAllString(name, "…"), func(m string) string {
+	name = jidInText.ReplaceAllString(name, "…")
+	ext := extRun.FindString(name)
+	return numberRun.ReplaceAllStringFunc(strings.TrimSuffix(name, ext), func(m string) string {
 		tail := copyRun.FindString(m) // the run ends at its last digit, before the ")"
 		number := digits(strings.TrimSuffix(m, tail))
 		if k := n.Book.Key(number); k != "" {
@@ -195,7 +199,7 @@ func (n Names) file(name string) string {
 			}
 			return d
 		})
-	})
+	}) + ext
 }
 
 // text is a message's text as it may be shown (tags): one the connector wrote for a document without

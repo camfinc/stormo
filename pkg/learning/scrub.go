@@ -86,7 +86,7 @@ func (s *Scrubber) Scrub(input string) (string, []string) {
 		// hold what carries it (a phone number in an address): that is still reported, and a secret is
 		// masked whole.
 		for _, h := range s.held(input) {
-			if h == "secret" && !found[h] {
+			if h == "secret" {
 				text = s.whole(input)
 			}
 			found[h] = true
