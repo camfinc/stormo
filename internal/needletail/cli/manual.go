@@ -575,7 +575,9 @@ func environmentPage(g guide) string {
 		"a message to anyone else, a risky command) needs the owner's approval or is refused; in a scheduled run it is refused, " +
 		"its report aside. The tool's answer says which: on \"pending approval\" say so, and never retry.\n" +
 		"- Continue the parts of the task your tools allow: a marked message to another agent still delivers. When one specific " +
-		"action needs approval, report that action and do the rest; never pause the whole task for the mark.\n")
+		"action needs approval, report that action and do the rest; never pause the whole task for the mark.\n" +
+		"- Only a tool's refusal is a block: a start directory, a label or a relative path that is not found is none. Try the " +
+		"action first, and quote the refusal when you report one.\n")
 	if g.ScreenedWeb {
 		mins := g.ScreenedMinutes
 		if mins <= 0 {
@@ -595,8 +597,8 @@ func environmentPage(g guide) string {
 			"change to a record not saved from the web is checked by the owner's screen on the action itself (it goes ahead when the " +
 			"screen passes it); a skill or a write to `skills/` or `scripts/` needs the owner's approval")
 		if g.TaintedCommands {
-			b.WriteString("; your commands run without the network (they may write the shared directories and `work/<conversation>/`, " +
-				"not the rest of your home)")
+			b.WriteString("; your commands start in `work/<conversation>/` (use absolute paths for the rest of your home) and run " +
+				"without the network (they may write the shared directories and `work/<conversation>/`, not the rest of your home)")
 		}
 		b.WriteString("; what you send to people (replies, messages, reports, files to your own people) is screened first: one it holds " +
 			"is not sent (a reply becomes a short note saying so; a message or report waits for the owner's approval).\n" +

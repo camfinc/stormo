@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,6 +76,19 @@ type terminalResult struct {
 // noteBackground: the command exited but a process it left in the background still held the
 // output open. That process is not killed (an agent may start a server on purpose).
 const noteBackground = "background processes are still running; output they write from now on is not captured"
+
+// screenedNote tells a screened run's command what its jail allows ("" for any other command). The
+// jail shows only as a start directory that is not the home, which agents read as the mark: they
+// stopped work nothing had refused.
+func screenedNote(env *Env, dir string) string {
+	if !env.screened {
+		return ""
+	}
+	writable := append(slices.Clone(env.Sandbox.Shared), env.WorkDir)
+	return "this conversation took in web content the screen passed: it is not marked and its work goes on. The command started in " + dir +
+		" (use absolute paths: the home is " + env.Home + ") and ran without the network; commands may write " + strings.Join(writable, ", ") +
+		", not the rest of the home"
+}
 
 func runTerminal(ctx context.Context, env *Env, raw json.RawMessage) (any, error) {
 	var a terminalArgs
@@ -147,7 +161,7 @@ func runTerminal(ctx context.Context, env *Env, raw json.RawMessage) (any, error
 	command(cmd, env)
 	cmd.WaitDelay = 2 * time.Second
 	err = cmd.Run()
-	res := terminalResult{Output: out.String(env.Redact)}
+	res := terminalResult{Output: out.String(env.Redact), Note: screenedNote(env, dir)}
 	switch {
 	case cctx.Err() == context.DeadlineExceeded && ctx.Err() == nil:
 		res.ExitCode, res.Error = -1, fmt.Sprintf("timed out after %s and was killed", timeout)
@@ -155,7 +169,7 @@ func runTerminal(ctx context.Context, env *Env, raw json.RawMessage) (any, error
 		res.ExitCode, res.Error = -1, "cancelled"
 	case errors.Is(err, exec.ErrWaitDelay):
 		// Go reports this only for a command that otherwise exited 0
-		res.ExitCode, res.Note = cmd.ProcessState.ExitCode(), noteBackground
+		res.ExitCode, res.Note = cmd.ProcessState.ExitCode(), joinNotes(noteBackground, res.Note)
 	case err != nil:
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -165,6 +179,11 @@ func runTerminal(ctx context.Context, env *Env, raw json.RawMessage) (any, error
 		}
 	}
 	return res, nil
+}
+
+// joinNotes is a result's notes as one, the empty ones left out.
+func joinNotes(notes ...string) string {
+	return strings.Join(slices.DeleteFunc(notes, func(n string) bool { return n == "" }), "; ")
 }
 
 func riskyRule(env *Env, command string) string {
@@ -327,6 +346,7 @@ func readOnlyCommandEnv(env *Env, why string, sharedWritable bool) (*Env, error)
 	copy.TmpDir = filepath.Join(work, ".tmp")
 	copy.WorkDir = work
 	copy.tainted = true
+	copy.screened = sharedWritable
 	return &copy, nil
 }
 

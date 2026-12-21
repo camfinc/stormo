@@ -137,6 +137,8 @@ type Env struct {
 	// it starts and may write.
 	WorkDir string
 	tainted bool
+	// screened: the command env is a screened run's (the shared layers writable), not a marked one's.
+	screened bool
 }
 
 // User is a uid and gid a command runs as.

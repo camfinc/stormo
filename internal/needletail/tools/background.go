@@ -183,8 +183,8 @@ func startBackground(env *Env, a terminalArgs, dir, skillDir string) (any, error
 	p.mu.Unlock()
 	p.logf("background process %s started (pid %d, conversation %s)", pr.id, pr.pid, conv)
 	return map[string]any{"output": "Background process started", "session_id": pr.id, "pid": pr.pid, "exit_code": 0,
-		"note": fmt.Sprintf("It runs until it exits, is killed, or %s pass; you are not notified when it ends: "+
-			"process_manage poll (new output), wait, log, write, kill with session_id %s.", p.lifetime(), pr.id)}, nil
+		"note": joinNotes(fmt.Sprintf("It runs until it exits, is killed, or %s pass; you are not notified when it ends: "+
+			"process_manage poll (new output), wait, log, write, kill with session_id %s.", p.lifetime(), pr.id), screenedNote(env, dir))}, nil
 }
 
 // conversationOf is the calling turn's conversation (its root session; the session itself when

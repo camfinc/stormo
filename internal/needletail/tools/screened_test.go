@@ -188,3 +188,31 @@ func TestScreenedCommandEnvSharedWritable(t *testing.T) {
 		t.Errorf("tainted spec %+v", tainted.Jail.Spec)
 	}
 }
+
+// A screened run's command says what its jail allows, so its start directory is not read as the
+// mark; a marked run's and a plain one's say nothing of it.
+func TestScreenedNote(t *testing.T) {
+	_, env := setup(t)
+	env.Session = "conv1"
+	env.Jail = &jail.Launcher{Self: "/runtime", Spec: jail.Spec{Home: env.Home, Shared: env.Sandbox.Shared}}
+	screened, err := readOnlyCommandEnv(env, "read a page", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := screenedNote(screened, screened.WorkDir)
+	for _, want := range []string{"not marked", "started in " + screened.WorkDir, env.Sandbox.Shared[0], "without the network"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q: %s", want, note)
+		}
+	}
+	if got := joinNotes(noteBackground, note); !strings.HasPrefix(got, noteBackground+"; ") {
+		t.Errorf("joined: %s", got)
+	}
+	marked, err := readOnlyCommandEnv(env, "may not obey", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := screenedNote(marked, marked.WorkDir), screenedNote(env, env.Home); a != "" || b != "" {
+		t.Errorf("marked %q, plain %q", a, b)
+	}
+}

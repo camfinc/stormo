@@ -385,7 +385,8 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 // recaller is the per-turn recall (§4.6) as needletail.yaml's memory.recall sets it: on for user
 // turns and off for scheduled runs unless it says otherwise.
 func recaller(c *wire.RecallConfig, mem *memory.Store, store *sessions.Store, logf func(string)) *memory.Recaller {
-	rc := &memory.Recaller{Store: mem, Root: store.Root, Auto: true, Log: logf}
+	rc := &memory.Recaller{Store: mem, Root: store.Root, Auto: true, Log: logf,
+		NoWeb: func(session string) bool { return handOff(store, session) && store.Screened(session) == "" }}
 	if c != nil {
 		rc.Auto = c.Auto == nil || *c.Auto
 		rc.Jobs, rc.Max, rc.Budget = c.Jobs, c.Max, c.Budget

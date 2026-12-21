@@ -47,6 +47,11 @@ func (s *Store) Recall(a Audience, input string, skip func(id string) bool, max,
 // RecallWeb is Recall, and whether a recalled record holds screened web content (Record.Web),
 // read in the same snapshot as the block.
 func (s *Store) RecallWeb(a Audience, input string, skip func(id string) bool, max, budget int) (string, []string, bool) {
+	return s.recall(a, input, skip, false, max, budget)
+}
+
+// recall is RecallWeb; noWeb leaves out the records saved from screened web content.
+func (s *Store) recall(a Audience, input string, skip func(id string) bool, noWeb bool, max, budget int) (string, []string, bool) {
 	if max <= 0 {
 		max = DefaultRecallMax
 	}
@@ -84,7 +89,7 @@ func (s *Store) RecallWeb(a Audience, input string, skip func(id string) bool, m
 	hits := []*hit{}
 	for _, h := range st.idx.score(terms, max1(st.idx.n/100)) {
 		r := h.doc.rec
-		if r.Hot > 0 || r.Untrusted || r.Expired(now) || skip != nil && skip(r.ID) || !s.visible(r, a, false) {
+		if r.Hot > 0 || r.Untrusted || r.Expired(now) || noWeb && r.Web || skip != nil && skip(r.ID) || !s.visible(r, a, false) {
 			continue
 		}
 		hits = append(hits, h)
@@ -197,7 +202,11 @@ type Recaller struct {
 	// Auto: recall for user turns; Jobs: for scheduled runs too.
 	Auto, Jobs  bool
 	Max, Budget int
-	Log         func(string)
+	// NoWeb is whether session's turn is not given records saved from screened web content (a
+	// hand-off's that has taken none in: a recall nobody asked for must not screen it, and with it
+	// the conversation that handed it the work). memory_search still finds them. nil: given.
+	NoWeb func(session string) bool
+	Log   func(string)
 }
 
 // Block selects current, visible records afresh for this turn.
@@ -212,7 +221,7 @@ func (rc *Recaller) BlockWeb(session, input string, job bool) (string, bool) {
 	if rc == nil || rc.Store == nil || !rc.Auto || job && !rc.Jobs {
 		return "", false
 	}
-	block, ids, web := rc.Store.RecallWeb(rc.Store.AudienceOf(session), input, nil, rc.Max, rc.Budget)
+	block, ids, web := rc.Store.recall(rc.Store.AudienceOf(session), input, nil, rc.NoWeb != nil && rc.NoWeb(session), rc.Max, rc.Budget)
 	if len(ids) > 0 && rc.Log != nil {
 		rc.Log(fmt.Sprintf("memory: recalled %s for session=%s", strings.Join(ids, ","), session))
 	}

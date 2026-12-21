@@ -219,3 +219,27 @@ func TestHandOffConversation(t *testing.T) {
 		t.Error("handOff")
 	}
 }
+
+// A hand-off's recall leaves out the records saved from screened web content while nothing has
+// screened it, so an old note never screens it and the conversation that handed it the work.
+func TestHandOffRecallTakesInNoWeb(t *testing.T) {
+	store, err := sessions.Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []wire.Session{{ID: "api-1", Source: "api"}, {ID: "h-plain", Source: skillrun.Source, Caller: "api-1"},
+		{ID: "h-screened", Source: skillrun.Source, Caller: "api-1"}} {
+		if _, err := store.Create(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.MarkScreened("h-screened", "the caller read a page"); err != nil {
+		t.Fatal(err)
+	}
+	rc := recaller(nil, nil, store, nil)
+	for id, want := range map[string]bool{"api-1": false, "h-plain": true, "h-screened": false} {
+		if got := rc.NoWeb(id); got != want {
+			t.Errorf("%s: NoWeb %v, want %v", id, got, want)
+		}
+	}
+}

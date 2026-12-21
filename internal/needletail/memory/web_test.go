@@ -129,3 +129,22 @@ func TestRecallerBlockWeb(t *testing.T) {
 		t.Errorf("nil recaller = %q, %v", block, web)
 	}
 }
+
+// NoWeb: a turn it names is recalled the trusted records only, so its recall never screens it.
+func TestRecallerNoWeb(t *testing.T) {
+	s := newStore(newHome(t, "", ""))
+	if _, err := s.Save(SaveOptions{Text: "Acme prefers balcony cabins on Mediterranean cruises.", Kind: KindPreference, Web: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Save(SaveOptions{Text: "Acme pays its balcony cabins in two instalments.", Kind: KindFact}); err != nil {
+		t.Fatal(err)
+	}
+	rc := &Recaller{Store: s, Auto: true, NoWeb: func(session string) bool { return session == "handoff" }}
+	const ask = "Which balcony cabins does Acme want?"
+	if block, web := rc.BlockWeb("chat", ask, false); !strings.Contains(block, "Mediterranean") || !web {
+		t.Errorf("another turn = %q, %v", block, web)
+	}
+	if block, web := rc.BlockWeb("handoff", ask, false); strings.Contains(block, "Mediterranean") || !strings.Contains(block, "instalments") || web {
+		t.Errorf("a hand-off = %q, %v", block, web)
+	}
+}
