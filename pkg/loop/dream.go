@@ -336,6 +336,10 @@ func Dream(inst *instance.Instance, agentID string, s Store) (*DreamReport, erro
 	if err := os.RemoveAll(proposals); err != nil {
 		return nil, err
 	}
+	// a new agent has no learnings/ until something is written there
+	if err := os.MkdirAll(learningsDir(root, agentID), 0o755); err != nil {
+		return nil, err
+	}
 	if last != nil {
 		var readErr error
 		resolve := func(kind string) (engine.Engine, error) { return engineFor(kind, inst) }
