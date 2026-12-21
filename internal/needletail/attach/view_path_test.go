@@ -25,7 +25,8 @@ func TestViewToolPath(t *testing.T) {
 	os.WriteFile(filepath.Join(home, "state", "x.png"), pngOf(t, 4, 4), 0o644)
 	var shown []string
 	env := &tools.Env{Session: "convA", Home: home, Sandbox: sandbox.Sandbox{Home: home, Shared: []string{group}},
-		Show: func(name, mime string, _ []byte) error { shown = append(shown, name+" "+mime); return nil }, Sees: func() bool { return true }}
+		Show: func(name, mime string, _ []byte) error { shown = append(shown, name+" "+mime); return nil }, Sees: func() bool { return true },
+		ImagesLeft: func() int { return 3 - len(shown) }}
 	tool := s.Tool(nil)
 	call := func(p string) (map[string]any, error) {
 		b, _ := json.Marshal(map[string]string{"path": p})
@@ -36,7 +37,7 @@ func TestViewToolPath(t *testing.T) {
 		m, _ := out.(map[string]any)
 		return m, nil
 	}
-	if out, err := call(filepath.Join(group, "renders", "sheet.png")); err != nil || out["shown"] != true || out["width"] != 40 {
+	if out, err := call(filepath.Join(group, "renders", "sheet.png")); err != nil || out["shown"] != true || out["width"] != 40 || out["images_left_this_turn"] != 2 {
 		t.Fatalf("sheet: %v %v", out, err)
 	}
 	if len(shown) != 1 || !strings.HasSuffix(shown[0], "image/png") {

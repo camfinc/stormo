@@ -494,11 +494,14 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 			callID := c.ID
 			env.Show = func(name, mime string, data []byte) error {
 				if len(inputImages)+len(shown) >= MaxTurnImages {
-					return fmt.Errorf("this turn already shows %d images, the most one turn may: answer with what you have, or look again in a later turn", MaxTurnImages)
+					// a scheduled run has no later turn: say how to see more in this one
+					return fmt.Errorf("not shown: this turn already shows %d images, the most one turn may (those it was sent included). "+
+						"To compare more now, combine them into one image (a contact sheet) and view that; else answer with what you have", MaxTurnImages)
 				}
 				shown = append(shown, shownImage{after: callID, img: llm.Image{Name: name, MIME: mime, Data: data}})
 				return nil
 			}
+			env.ImagesLeft = func() int { return max(0, MaxTurnImages-len(inputImages)-len(shown)) }
 			var actErr error
 			if e := messaging.ExecutionOf(ctx); e != nil && allowed[c.Name] {
 				// recorded before it runs: a channel turn that acted is never run again

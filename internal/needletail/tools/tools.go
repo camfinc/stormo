@@ -103,6 +103,9 @@ type Env struct {
 	// view_file looks at an upload again. It fails past the turn's image limit. nil: outside a
 	// turn.
 	Show func(name, mime string, data []byte) error
+	// ImagesLeft, set by the loop beside Show, is how many more images this turn may show
+	// (MaxTurnImages less those it was sent and those shown). nil: outside a turn.
+	ImagesLeft func() int
 	// Sees, set by the loop, is whether the turn's model is given images (nil: unknown, no).
 	Sees func() bool
 	// Touched, set per call by the loop, is told the /shared paths a tool wrote another way than

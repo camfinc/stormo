@@ -124,8 +124,10 @@ func TestTurnImagesBounded(t *testing.T) {
 	defer srv.Close()
 	a := newAgent(t, srv)
 	var showErr error
+	left := -1
 	a.Tools.Add(tools.Tool{Name: "show_it", Schema: json.RawMessage(`{"type":"object"}`), Run: func(ctx context.Context, env *tools.Env, _ json.RawMessage) (any, error) {
 		showErr = env.Show("x.png", "image/png", []byte("x"))
+		left = env.ImagesLeft()
 		return "ok", nil
 	}})
 	_, _ = a.Store.Create(wire.Session{ID: "s1", Source: "api_server"})
@@ -138,5 +140,41 @@ func TestTurnImagesBounded(t *testing.T) {
 	}
 	if showErr == nil {
 		t.Error("a fifth image was shown")
+	} else if !strings.Contains(showErr.Error(), "contact sheet") {
+		t.Errorf("the refusal does not say how to see more in this turn: %v", showErr)
+	}
+	if left != 0 {
+		t.Errorf("images left after the limit: %d", left)
+	}
+}
+
+// Each shown image tells how many more the turn may show.
+func TestTurnImagesLeft(t *testing.T) {
+	st := &stub{pick: func(req map[string]any) string {
+		if lastRow(req)["role"] == "tool" {
+			return say("ok")
+		}
+		return callTool("call_v1", "show_it", `{}`)
+	}}
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	a := newAgent(t, srv)
+	var before, after, calls int
+	a.Tools.Add(tools.Tool{Name: "show_it", Schema: json.RawMessage(`{"type":"object"}`), Run: func(ctx context.Context, env *tools.Env, _ json.RawMessage) (any, error) {
+		calls++
+		if calls > 1 { // the shown image follows the result, so the stub calls again
+			return "ok", nil
+		}
+		before = env.ImagesLeft()
+		_ = env.Show("x.png", "image/png", []byte("x"))
+		after = env.ImagesLeft()
+		return "ok", nil
+	}})
+	_, _ = a.Store.Create(wire.Session{ID: "s1", Source: "api_server"})
+	if _, err := a.Run(context.Background(), "s1", "look", Options{Images: []llm.Image{{Name: "i.png", MIME: "image/png", Data: []byte("x")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if before != MaxTurnImages-1 || after != MaxTurnImages-2 {
+		t.Errorf("images left: %d before, %d after (want %d, %d), %d calls", before, after, MaxTurnImages-1, MaxTurnImages-2, calls)
 	}
 }
