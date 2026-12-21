@@ -25,9 +25,12 @@ import (
 // the runtime past its deadline nor take its memory, nothing is locked or written, and every
 // query of a run sees the same data.
 const (
-	maxSQLiteDB       = 64 << 20 // one database
-	maxSQLiteOpen     = 2        // databases a run may query
-	maxSQLiteHelpers  = 2        // helpers live in the whole runtime: 2 × sqliteMemory at most
+	// maxSQLiteDB is one database: the helper holds it twice while it opens it (its read, SQLite's
+	// copy, rounded up by the allocator), and RLIMIT_DATA counts both; measured on Linux under
+	// sqliteMemory, 48 MB opens and groups every row, 60 MB does not
+	maxSQLiteDB       = 48 << 20
+	maxSQLiteOpen     = 2 // databases a run may query
+	maxSQLiteHelpers  = 2 // helpers live in the whole runtime: 2 × sqliteMemory at most
 	maxSQLiteRows     = 5000
 	maxSQLiteBytes    = 1 << 20                                    // one answer's rows
 	maxSQLiteAnswer   = maxSQLiteBytes + maxSQLiteColumns + 16<<10 // rows, columns, the envelope
@@ -296,6 +299,11 @@ func (d *sqliteDB) exchange(ctx context.Context, send func() error, v any) error
 		}
 	}()
 	if err := send(); err != nil {
+		// a helper that refused before reading (it could not confine itself) closed its input
+		// after saying why: its answer, if it gave one, is the reason
+		if line, rerr := d.out.ReadSlice('\n'); rerr == nil && json.Unmarshal(line, v) == nil {
+			return nil
+		}
 		return err
 	}
 	line, err := d.out.ReadSlice('\n')

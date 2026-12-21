@@ -115,14 +115,10 @@ func Scan(dir string, since time.Time) (*Report, error) {
 			screened = screened || h.Screened != ""
 			rows = append(rows, rs...)
 		}
-		results := map[string]string{}
 		active := false
 		for _, r := range rows {
 			marked = marked || r.Untrusted
 			screened = screened || r.Screened
-			if r.Role == "tool" {
-				results[r.ToolCallID] = r.Content
-			}
 			if at, err := time.Parse(time.RFC3339Nano, r.At); err == nil && !at.Before(since) {
 				active = true
 			}
@@ -140,17 +136,20 @@ func Scan(dir string, since time.Time) (*Report, error) {
 			job = m[1]
 		}
 		n := run{}
+		// a call compaction carried into the next session is the same id with the same
+		// arguments; ids alone repeat across answers (call_0)
 		seen := map[string]bool{}
-		for _, r := range rows {
+		for i, r := range rows {
 			at, err := time.Parse(time.RFC3339Nano, r.At)
 			if err != nil || at.Before(since) {
 				continue
 			}
 			for _, c := range r.ToolCalls {
-				if c.ID != "" && seen[c.ID] {
+				same := c.ID + "\x00" + c.Name + "\x00" + c.Arguments
+				if c.ID != "" && seen[same] {
 					continue // carried into the next session by compaction
 				}
-				seen[c.ID] = true
+				seen[same] = true
 				n.calls++
 				if c.Name != "terminal" {
 					continue
@@ -163,7 +162,7 @@ func Scan(dir string, since time.Time) (*Report, error) {
 				}
 				for _, p := range Programs(a.Command) {
 					n.programs++
-					uses = append(uses, Use{Program: p, Session: root, Root: root, Job: job, At: at, Failed: failed(results[c.ID]), Screened: screened})
+					uses = append(uses, Use{Program: p, Session: root, Root: root, Job: job, At: at, Failed: failed(resultOf(rows[i+1:], c.ID)), Screened: screened})
 				}
 			}
 		}
@@ -194,6 +193,17 @@ func Scan(dir string, since time.Time) (*Report, error) {
 		return strings.Compare(a.ID, b.ID)
 	})
 	return rep, nil
+}
+
+// resultOf is the answer to the call id among the rows after it: the first, as ids repeat
+// across answers.
+func resultOf(after []row, id string) string {
+	for _, r := range after[:min(len(after), 64)] {
+		if r.Role == "tool" && r.ToolCallID == id {
+			return r.Content
+		}
+	}
+	return ""
 }
 
 // depth is how many parents id has (its place in its lineage).

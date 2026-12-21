@@ -455,3 +455,22 @@ func TestSQLiteConfined(t *testing.T) {
 	}
 	waitHelpers(t)
 }
+
+// A helper that refuses before reading (it could not confine itself) says why, even when the
+// database is larger than what the pipe holds and the write failed first.
+func TestSQLiteRefusedBeforeRead(t *testing.T) {
+	rt, _ := newRuntime(t)
+	rt.SQLite = func() *osexec.Cmd {
+		return osexec.Command("sh", "-c", `printf '%s\n' '{"error":{"code":"unavailable","msg":"the helper could not confine itself: landlock is not available"}}'`)
+	}
+	stmts := []string{"CREATE TABLE t(x)"}
+	for i := 0; i < 200; i++ {
+		stmts = append(stmts, "INSERT INTO t VALUES (randomblob(8000))")
+	}
+	makeDB(t, filepath.Join(rt.Home, "big.db"), false, stmts...)
+	res, _ := exec(t, rt, readCaps, `return sqlite_query("big.db", "SELECT 1")`)
+	if res.Err == nil || !strings.Contains(res.Err.Msg, "unavailable") || !strings.Contains(res.Err.Msg, "confine") {
+		t.Errorf("a refusal before reading: %v", res.Err)
+	}
+	waitHelpers(t)
+}

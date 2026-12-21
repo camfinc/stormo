@@ -55,7 +55,10 @@ func SQLiteChild(in io.Reader, out io.Writer) int {
 		say(childErr("bad_database", fmt.Sprintf("could not be opened: %v", err)))
 		return 1
 	}
+	// SQLite holds its own copy now: the Go one goes back to the system before any query, as
+	// RLIMIT_DATA counts it while it is mapped
 	body = nil
+	debug.FreeOSMemory()
 	say(map[string]bool{"ok": true})
 	dec := json.NewDecoder(r)
 	dec.UseNumber()

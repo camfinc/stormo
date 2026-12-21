@@ -61,12 +61,14 @@ func Programs(command string) []Program {
 		for _, m := range heredoc.FindAllStringSubmatchIndex(line, -1) {
 			before, after := line[:m[0]], line[m[1]:]
 			lang, file := "", ""
+			// an interpreter reading the heredoc runs it (its output may go to a file: python3
+			// <<PY > out.py); cat or tee writing it makes a file, a program if the command runs it
 			if w := written.FindStringSubmatch(before); w != nil {
-				file = w[1]
-			} else if w := writtenAfter.FindStringSubmatch(after); w != nil {
 				file = w[1]
 			} else if x := interp.FindAllStringSubmatch(before, -1); x != nil {
 				lang = langOf(x[len(x)-1][1])
+			} else if w := writtenAfter.FindStringSubmatch(after); w != nil {
+				file = w[1]
 			}
 			tag, dash := line[m[6]:m[7]], line[m[2]:m[3]] == "-"
 			var body []string
@@ -100,10 +102,14 @@ func Programs(command string) []Program {
 		if lit[0] == '"' {
 			body = strings.NewReplacer(`\"`, `"`, `\\`, `\`, `\$`, `$`).Replace(body)
 		}
-		// its command line without the script: the arguments (a database) are the invocation
-		from := strings.LastIndexByte(text[:m[0]+1], '\n') + 1
+		// its own command without the script: the arguments (a database) are the invocation,
+		// up to the separators around it (another command on the line is not its own)
+		from := 0
+		if k := strings.LastIndexAny(text[:m[0]+1], ";&|\n"); k >= 0 {
+			from = k + 1
+		}
 		to := len(text)
-		if k := strings.IndexByte(text[m[5]:], '\n'); k >= 0 {
+		if k := strings.IndexAny(text[m[5]:], ";&|\n"); k >= 0 {
 			to = m[5] + k
 		}
 		if p, ok := program(langOf(text[m[2]:m[3]]), body, text[from:m[4]]+text[m[5]:to]); ok {
@@ -113,7 +119,8 @@ func Programs(command string) []Program {
 	return out
 }
 
-// runsFile: rest (the command after a heredoc) runs file, by its path or its name.
+// runsFile: rest (the command after a heredoc) runs file: an interpreter given it, or it run
+// as ./name (cat or ls naming it is not a run).
 func runsFile(rest, file string) bool {
 	base := path.Base(file)
 	for _, m := range interp.FindAllStringIndex(rest, -1) {
@@ -125,7 +132,7 @@ func runsFile(rest, file string) bool {
 			return true
 		}
 	}
-	return strings.Contains(rest, "./"+base) || strings.Contains(rest, file+" ") || strings.HasSuffix(strings.TrimSpace(rest), file)
+	return strings.Contains(rest, "./"+base)
 }
 
 func langOf(s string) string {
