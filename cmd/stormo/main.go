@@ -26,6 +26,7 @@ import (
 	"github.com/camfinc/stormo/pkg/bridge"
 	"github.com/camfinc/stormo/pkg/build"
 	"github.com/camfinc/stormo/pkg/config"
+	"github.com/camfinc/stormo/pkg/contacts"
 	"github.com/camfinc/stormo/pkg/core/llm"
 	"github.com/camfinc/stormo/pkg/deploy"
 	"github.com/camfinc/stormo/pkg/elevenlabs"
@@ -863,6 +864,9 @@ func run(args []string) error {
 	case "tables", "table":
 		return tablesCmd(inst, sub, rest)
 
+	case "contacts", "contact":
+		return contactsCmd(inst, sub)
+
 	case "device", "devices":
 		return deviceCmd(inst, sub, rest)
 
@@ -1024,6 +1028,9 @@ func check(inst *instance.Instance, ids []string) ([]checked, error) {
 		if err != nil || a.Unit != unit {
 			return nil, fmt.Errorf("stormo.yaml office.units.%s.head: %q is not an agent of %s", unit, look.Head, unit)
 		}
+	}
+	if _, err := contacts.Load(inst.Root); err != nil {
+		return nil, err
 	}
 	rows := []checked{}
 	for _, id := range ids {

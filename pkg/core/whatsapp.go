@@ -58,6 +58,17 @@ func (c *Core) whatsappPolicy(id string) whatsapp.Policy {
 	}
 	return whatsapp.Policy{}
 }
+
+// whatsappNames is how id's agent is shown the people and groups of its WhatsApp: by the keys of the
+// instance's contacts.yaml (docs/whatsapp.md, "Contact keys"); numbers when it has none.
+func (c *Core) whatsappNames(id string) whatsapp.Names {
+	if c.contacts == nil {
+		return whatsapp.Names{}
+	}
+	book, on := c.contacts.Book()
+	return whatsapp.Names{Book: book, On: on, Agent: id, Secret: c.contactSecret}
+}
+
 func (c *Core) openWhatsApp(id string) (*whatsapp.Connector, error) {
 	if c.whatsapp.clients == nil {
 		c.whatsapp.clients = map[string]*whatsapp.Connector{}
@@ -77,6 +88,7 @@ func (c *Core) openWhatsApp(id string) (*whatsapp.Connector, error) {
 		return reply, err
 	})
 	if err == nil {
+		conn.UseNames(func() whatsapp.Names { return c.whatsappNames(id) })
 		// Each accepted message is recorded first, so what the agent asks others while answering it
 		// can come back to that person (the return paths, when the agent's channel turns run there).
 		conn.UseOrigins(func(ctx context.Context, e whatsapp.OriginEvent) (string, error) {
@@ -133,7 +145,7 @@ func (c *Core) openWhatsApp(id string) (*whatsapp.Connector, error) {
 				return "Could not reach me right now; try again in a moment."
 			}
 			cc, _ := conversations.(engine.ConversationCommands)
-			return whatsappCommand(ctx, cc, c.whatsappPolicy(id), session, cmd, in)
+			return whatsappCommand(ctx, cc, c.whatsappPolicy(id), c.whatsappNames(id), session, cmd, in)
 		})
 		c.whatsapp.clients[id] = conn
 	}
@@ -143,11 +155,11 @@ func (c *Core) openWhatsApp(id string) (*whatsapp.Connector, error) {
 // whatsappCommand answers a person's /new or /trust in a direct chat (docs/whatsapp.md,
 // "Commands"): /new from anyone the channel lets in, /trust from its owner only (the first of its
 // allowed_users, as Slack approvals default to the first allowed user).
-func whatsappCommand(ctx context.Context, cc engine.ConversationCommands, p whatsapp.Policy, session, cmd string, in whatsapp.Inbound) string {
+func whatsappCommand(ctx context.Context, cc engine.ConversationCommands, p whatsapp.Policy, n whatsapp.Names, session, cmd string, in whatsapp.Inbound) string {
 	if cc == nil {
 		return "Chat commands are not available for this agent."
 	}
-	by := "whatsapp:+" + in.Number
+	by := "whatsapp:" + n.Chat("+"+in.Number)
 	switch cmd {
 	case whatsapp.CommandNew:
 		switch err := cc.Restart(ctx, session, by); {
@@ -332,17 +344,18 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 		Name: "whatsapp_send",
 		Description: "Post a WhatsApp message, an image, a video or a file on your own linked account without being written to first: " +
 			"a result that was not ready when you answered, an alert. Only for an agent with a WhatsApp channel, and only to a " +
-			"chat the channel allows: a group of its allowed_groups (id …@g.us) or a person of its allowed_users (+country " +
-			"code and number). A WhatsApp message you receive names its chat (`chat …`): pass that to write back there. " +
+			"chat the channel allows: a group of its allowed_groups or a person of its allowed_users. A WhatsApp message you " +
+			"receive names its chat (`chat …`: a contact key such as `anna`, a group's id, or a +number): pass that to write back there. " +
+			"Contact keys are for these tools: in what people read, call them by their name. " +
 			"`image` is a PNG or JPEG in the shared space (/shared/group/… or your unit's), up to 16 MB, with `text` as its " +
 			"caption. `file` is any other file there, up to 64 MB, with `text` as its caption: an MP4 every WhatsApp plays " +
 			"(H.264) up to 16 MB goes as a video that plays in the chat, anything else (a larger or HEVC video, a PDF) as a " +
 			"document under its name; the answer's `sent_as` says which. `voice: true` posts `text` as a voice note in your voice instead, when a person asked you for one " +
 			"(not from a scheduled run or another agent's message); `voice_id` speaks that note in another voice the person asked for (an ElevenLabs voice id, this note only; never a personal voice clone). " +
-			"`mentions` tags members of a group in a text message (+country code and number each), so WhatsApp notifies them: write @+number where each tag goes in `text` (a tag the text does not write goes at its end); WhatsApp shows their name there. " +
-			"A number that is not in the group sends nothing. Answers to people who write to you are sent on their own: use this only to start a message.",
+			"`mentions` tags members of a group in a text message (each as you see them there: a contact key, a guest-… name, or a +number), so WhatsApp notifies them: write @ and that same key where each tag goes in `text` (a tag the text does not write goes at its end); WhatsApp shows their name there. " +
+			"Someone who is not in the group sends nothing. Answers to people who write to you are sent on their own: use this only to start a message.",
 		InputSchema: schema([]string{"chat"}, map[string]any{
-			"chat":      str("a group id (…@g.us) of your allowed_groups, or a phone number (+…) of your allowed_users"),
+			"chat":      str("the chat as messages name it: a contact key, a group id (…@g.us) of your allowed_groups, or a phone number (+…) of your allowed_users"),
 			"text":      str("the message, up to 16 KB; with an image or a file, its caption (optional)"),
 			"image":     str("a PNG or JPEG shared-space path (/shared/…), up to 16 MB"),
 			"file":      str("any other shared-space path (/shared/…), up to 64 MB: a video (MP4) or a document"),
@@ -350,7 +363,7 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 			"with_text": map[string]any{"type": "boolean", "description": "voice: post the message's text after the note too"},
 			"say":       str("voice: what to speak, when it should differ from the message"),
 			"voice_id":  str("voice: another voice for this note only, when the person asked for a specific one (an ElevenLabs voice id)"),
-			"mentions":  map[string]any{"type": "array", "items": str("+country code and number"), "maxItems": 20, "description": "group text message only: members to tag (notified), each written @+number in text"},
+			"mentions":  map[string]any{"type": "array", "items": str("a contact key, a guest-… name of that group, or +country code and number"), "maxItems": 20, "description": "group text message only: members to tag (notified), each written @key in text"},
 		}),
 		Run: func(call ToolCall) (any, error) {
 			var req struct {
@@ -400,7 +413,7 @@ func WhatsAppTools(core func() *Core) []MCPTool {
 			"that is not that chat's own (a scheduled run, another agent's message), so what you post fits what was just said " +
 			"there. Reading marks nothing: your next turn in that chat still gets what was said as its context.",
 		InputSchema: schema([]string{"chat"}, map[string]any{
-			"chat":  str("a group id (…@g.us) of your allowed_groups, or a phone number (+…) of your allowed_users"),
+			"chat":  str("the chat as messages name it: a contact key, a group id (…@g.us) of your allowed_groups, or a phone number (+…) of your allowed_users"),
 			"hours": map[string]any{"type": "number", "description": "how far back, 1 to 168 hours (default 3)"},
 			"limit": map[string]any{"type": "integer", "description": "the most lines, 1 to 100 (default 40)"},
 		}),
@@ -437,7 +450,8 @@ func (c *Core) whatsappRead(agent, chat string, hours float64, limit int) (any, 
 	if limit < 1 || limit > 100 {
 		return nil, toolErr("limit must be 1 to 100")
 	}
-	jid, err := whatsapp.AllowedChat(p, chat)
+	names := c.whatsappNames(agent)
+	jid, err := names.Allowed(p, chat)
 	if err != nil {
 		return nil, toolErr("%v", err)
 	}
@@ -451,7 +465,7 @@ func (c *Core) whatsappRead(agent, chat string, hours float64, limit int) (any, 
 	defer cancel()
 	lines, hidden, err := conn.Recent(ctx, jid, time.Duration(hours*float64(time.Hour)), limit)
 	if err != nil {
-		return nil, toolErr("could not read the chat's log: %v", err)
+		return nil, toolErr("could not read the chat's log: %s", names.Plain(err.Error()))
 	}
 	type line struct {
 		At   string `json:"at"`
@@ -466,14 +480,25 @@ func (c *Core) whatsappRead(agent, chat string, hours float64, limit int) (any, 
 			from = "someone"
 		}
 		if l.Number != "" {
-			from += " (+" + l.Number + ")"
+			from += " (" + orElse(l.Ref, "+"+l.Number) + ")"
 		}
 		if l.Mine {
 			from = "you"
 		}
 		out = append(out, line{At: l.At.Local().Format(time.RFC3339), From: from, Mine: l.Mine, Text: l.Text})
 	}
-	return map[string]any{"chat": chat, "lines": out, "left_out_unverified": hidden}, nil
+	return map[string]any{"chat": shownChat(names, jid, chat), "lines": out, "left_out_unverified": hidden}, nil
+}
+
+// shownChat is jid as the agent is shown it; asIs when it is shown numbers.
+func shownChat(n whatsapp.Names, jid types.JID, asIs string) string {
+	switch {
+	case !n.On:
+		return asIs
+	case jid.Server == types.DefaultUserServer:
+		return n.Chat("+" + jid.User)
+	}
+	return n.Chat(jid.ToNonAD().String())
 }
 
 // whatsappMessage is a whatsapp_send: text, an image or a file (a video or a document) with its
@@ -525,7 +550,8 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 	if len(m.Audio) > maxWhatsAppVoice {
 		return nil, toolErr("the voice note is over %d MB: say less", maxWhatsAppVoice>>20)
 	}
-	jid, err := whatsapp.AllowedChat(p, chat)
+	names := c.whatsappNames(agent)
+	jid, err := names.Allowed(p, chat)
 	if err != nil {
 		return nil, toolErr("%v", err)
 	}
@@ -590,15 +616,15 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 	if errors.Is(err, whatsapp.ErrNotConnected) {
 		return nil, toolErr("your WhatsApp account is not connected right now; try again later")
 	} else if errors.Is(err, whatsapp.ErrNotTagged) {
-		return nil, toolErr("nothing was sent (%v): send it without mentions, naming them in the text", err)
+		return nil, toolErr("nothing was sent (%s): send it without mentions, naming them in the text", names.Plain(err.Error()))
 	} else if errors.Is(err, whatsapp.ErrUpload) && errors.Is(err, context.DeadlineExceeded) {
 		return nil, toolErr("the file took over %s to upload, so nothing was sent: send a smaller one, or say where it is", whatsappSendTimeout)
 	} else if errors.Is(err, context.DeadlineExceeded) {
 		return nil, toolErr("sent %d part(s), then WhatsApp did not confirm within %s: the next part may have arrived; don't send it again without checking", len(ids), whatsappSendTimeout)
 	} else if err != nil {
-		return nil, toolErr("sent %d part(s), then failed: %v", len(ids), err)
+		return nil, toolErr("sent %d part(s), then failed: %s", len(ids), names.Plain(err.Error()))
 	}
-	out := map[string]any{"chat": jid.String(), "parts": len(ids)}
+	out := map[string]any{"chat": shownChat(names, jid, jid.String()), "parts": len(ids)}
 	if sentAs != "" {
 		out["sent_as"] = sentAs
 	}

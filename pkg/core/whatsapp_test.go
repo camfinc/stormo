@@ -11,8 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/camfinc/stormo/pkg/contacts"
 	"github.com/camfinc/stormo/pkg/engine"
 	"github.com/camfinc/stormo/pkg/whatsapp"
+	"go.mau.fi/whatsmeow/types"
+	"go.yaml.in/yaml/v3"
 )
 
 // A WhatsApp turn's voice note and photos go to the agent as its chat files, each with its mark.
@@ -203,31 +206,92 @@ func TestWhatsAppCommands(t *testing.T) {
 	p := whatsapp.Policy{Enabled: true, Users: []string{"+393331234567", "+393339999999"}}
 	owner, member := whatsapp.Inbound{Number: "393331234567"}, whatsapp.Inbound{Number: "393339999999"}
 	f := &fakeCommands{}
-	if got := whatsappCommand(ctx, f, p, "whatsapp-0a", whatsapp.CommandNew, member); !strings.HasPrefix(got, "Fresh start") || f.calls[0] != "new whatsapp-0a whatsapp:+393339999999" {
+	if got := whatsappCommand(ctx, f, p, whatsapp.Names{}, "whatsapp-0a", whatsapp.CommandNew, member); !strings.HasPrefix(got, "Fresh start") || f.calls[0] != "new whatsapp-0a whatsapp:+393339999999" {
 		t.Fatalf("/new: %q %v", got, f.calls)
 	}
-	if got := whatsappCommand(ctx, f, p, "whatsapp-0a", whatsapp.CommandTrust, member); got != "Only my owner can use /trust." || len(f.calls) != 1 {
+	if got := whatsappCommand(ctx, f, p, whatsapp.Names{}, "whatsapp-0a", whatsapp.CommandTrust, member); got != "Only my owner can use /trust." || len(f.calls) != 1 {
 		t.Fatalf("/trust by a member: %q %v", got, f.calls)
 	}
-	if got := whatsappCommand(ctx, f, p, "whatsapp-0a", whatsapp.CommandTrust, owner); !strings.HasPrefix(got, "Nothing to endorse: this conversation is not marked") {
+	if got := whatsappCommand(ctx, f, p, whatsapp.Names{}, "whatsapp-0a", whatsapp.CommandTrust, owner); !strings.HasPrefix(got, "Nothing to endorse: this conversation is not marked") {
 		t.Fatalf("/trust unmarked: %q", got)
 	}
 	f.marked = true
-	if got := whatsappCommand(ctx, f, p, "whatsapp-0a", whatsapp.CommandTrust, owner); !strings.HasPrefix(got, "Endorsed") || f.calls[len(f.calls)-1] != "trust whatsapp-0a whatsapp:+393331234567" {
+	if got := whatsappCommand(ctx, f, p, whatsapp.Names{}, "whatsapp-0a", whatsapp.CommandTrust, owner); !strings.HasPrefix(got, "Endorsed") || f.calls[len(f.calls)-1] != "trust whatsapp-0a whatsapp:+393331234567" {
 		t.Fatalf("/trust: %q %v", got, f.calls)
 	}
 	f.err = engine.ErrBusy
-	if got := whatsappCommand(ctx, f, p, "whatsapp-0a", whatsapp.CommandNew, owner); !strings.Contains(got, "answering here right now") {
+	if got := whatsappCommand(ctx, f, p, whatsapp.Names{}, "whatsapp-0a", whatsapp.CommandNew, owner); !strings.Contains(got, "answering here right now") {
 		t.Fatalf("busy: %q", got)
 	}
 	f.err = engine.ErrUnsupported
-	if got := whatsappCommand(ctx, f, p, "whatsapp-0a", whatsapp.CommandNew, owner); !strings.Contains(got, "not available for this agent yet") {
+	if got := whatsappCommand(ctx, f, p, whatsapp.Names{}, "whatsapp-0a", whatsapp.CommandNew, owner); !strings.Contains(got, "not available for this agent yet") {
 		t.Fatalf("an older runtime: %q", got)
 	}
-	if got := whatsappCommand(ctx, nil, p, "whatsapp-0a", whatsapp.CommandNew, owner); !strings.Contains(got, "not available") {
+	if got := whatsappCommand(ctx, nil, p, whatsapp.Names{}, "whatsapp-0a", whatsapp.CommandNew, owner); !strings.Contains(got, "not available") {
 		t.Fatalf("no commands: %q", got)
 	}
-	if got := whatsappCommand(ctx, f, whatsapp.Policy{Enabled: true, All: true}, "whatsapp-0a", whatsapp.CommandTrust, owner); got != "Only my owner can use /trust." {
+	if got := whatsappCommand(ctx, f, whatsapp.Policy{Enabled: true, All: true}, whatsapp.Names{}, "whatsapp-0a", whatsapp.CommandTrust, owner); got != "Only my owner can use /trust." {
 		t.Fatalf("anyone may message, no listed owner: %q", got)
+	}
+}
+
+// With a contacts.yaml the tools take keys, and a refusal never names the number behind one.
+func TestWhatsAppContactKeys(t *testing.T) {
+	_, inst := fixture(t)
+	c, err := StartCore(CoreOptions{Inst: inst, Port: 0, NoFleet: true, DB: testDB(t), Keys: testKeys(t), OwnerToken: "owner-token-0123456789", NoMirror: true,
+		Roster: func() []BusAgent { return []BusAgent{{ID: "atlas", Unit: "sales"}} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	manifestPath := filepath.Join(inst.Root, "agents", "atlas", "agent.yaml")
+	body, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.whatsappNames("atlas"); n.On {
+		t.Fatal("contact keys on without a contacts.yaml")
+	}
+	if err := os.WriteFile(filepath.Join(inst.Root, contacts.File), []byte("anna: \"+393331234567\"\ndave: \"+15550004444\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["channels"] = []any{map[string]any{"kind": "whatsapp", "allowed_users": []string{"+393331234567"}}}
+	if body, err = yaml.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(tool, chat string) string {
+		t.Helper()
+		args := `{"chat":"` + chat + `","text":"hi"}`
+		if tool == "whatsapp_read" {
+			args = `{"chat":"` + chat + `"}`
+		}
+		_, out := rpc(t, c.MCP.Handle, atlasKey, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`)
+		return fmt.Sprint(out["result"])
+	}
+	for _, tool := range []string{"whatsapp_send", "whatsapp_read"} {
+		if got := call(tool, "anna"); !strings.Contains(got, "not linked") {
+			t.Errorf("%s by key: %s", tool, got)
+		}
+		for _, who := range []string{"dave", "nobody"} {
+			if got := call(tool, who); !strings.Contains(got, who+" is not one of your allowed_users or allowed_groups") || strings.Contains(got, "1555") {
+				t.Errorf("%s to %s: %s", tool, who, got)
+			}
+		}
+	}
+	n := c.whatsappNames("atlas")
+	if got := shownChat(n, types.NewJID("393331234567", types.DefaultUserServer), "x"); got != "anna" {
+		t.Errorf("a send's chat = %q", got)
+	}
+	f := &fakeCommands{}
+	whatsappCommand(context.Background(), f, whatsapp.Policy{Enabled: true}, n, "whatsapp-0a", whatsapp.CommandNew, whatsapp.Inbound{Number: "393331234567"})
+	if len(f.calls) != 1 || f.calls[0] != "new whatsapp-0a whatsapp:anna" {
+		t.Errorf("who asked: %v", f.calls)
 	}
 }

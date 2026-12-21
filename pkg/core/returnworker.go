@@ -468,7 +468,10 @@ func (r *Returns) startDelivery(d delivery) {
 			r.closeReturn(d.ret, "the origin is gone")
 			return
 		}
-		_, requester, _ := r.originOf(d.origin)
+		origin, requester, _ := r.originOf(d.origin)
+		if r.o.Requester != nil {
+			requester = r.o.Requester(d.agent, origin.Chat, requester, origin.Number)
+		}
 		input := r.continuation(d, requester)
 		if kind == "recovery" {
 			input = r.recoveryInput(d, requester)

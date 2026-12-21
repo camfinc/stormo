@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/camfinc/stormo/pkg/aws"
+	"github.com/camfinc/stormo/pkg/contacts"
 	"github.com/camfinc/stormo/pkg/link"
 	"github.com/camfinc/stormo/pkg/local"
 	"io"
@@ -221,8 +222,12 @@ type Core struct {
 	// slackDirs caches each agent's Slack directory for the owner's pickers (in memory only).
 	slackDirs slackDirectories
 	whatsapp  whatsappConnections
-	stop      chan struct{}
-	once      sync.Once
+	// contacts is the instance's contacts.yaml as it changes; contactSecret what guest names are
+	// hashed with (docs/whatsapp.md, "Contact keys").
+	contacts      *contacts.Live
+	contactSecret []byte
+	stop          chan struct{}
+	once          sync.Once
 }
 
 // StopOffice stops the office timer (and the fleet's timers if the core started them).
@@ -562,6 +567,13 @@ func StartCore(o CoreOptions) (*Core, error) {
 	learner := NewLearner(LearnerOptions{Inst: inst, DB: db, Roster: bo.Roster, Deps: deps, Gateways: gateway})
 	c = &Core{Gateway: def, Gateways: gateway, Fleet: fleet, Office: office, DB: db, Monitor: monitor, Bus: bus, Workdir: workdir, Learner: learner, MCP: mcp, Links: links, Runners: runners, Broker: broker,
 		Relay: relay, inst: inst, keys: keys, owner: owner, loopbackTrust: inst.CoreLoopbackTrust, ownDB: ownDB, Tables: tables, tablesTmp: tablesTmp, stop: make(chan struct{}), ingress: ingress, conversations: o.Conversations}
+	if c.contactSecret, err = contacts.Secret(filepath.Join(CoreDir(inst.Root), "contacts.secret")); err != nil {
+		log.Printf("contacts: the secret could not be kept (%v): guest names change at the next start", err)
+	}
+	c.contacts = contacts.Watch(inst.Root, func(err error) {
+		log.Printf("contacts: %v; the last good list stays in use", err)
+		_ = db.RaiseFinding("core", "contacts_invalid", "medium", err.Error(), time.Now().UnixMilli())
+	})
 	// the return paths: a request from a person's conversation brings its outcome back there
 	c.Returns = NewReturns(ReturnsOptions{DB: db, Bus: bus,
 		Settings: func(agent string) *manifest.Returns {
@@ -570,6 +582,13 @@ func StartCore(o CoreOptions) (*Core, error) {
 				return nil
 			}
 			return a.Returns
+		},
+		Requester: func(agent, chat, name, number string) string {
+			n := c.whatsappNames(agent)
+			if !n.On || name == "" && number == "" {
+				return name
+			}
+			return n.Requester(chat, name, number)
 		},
 		Mode:    func() string { return inst.CoreReturns },
 		Channel: func(agent string) (engine.ChannelTurns, error) { return local.ChannelTurns(inst, agent) },

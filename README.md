@@ -188,6 +188,7 @@ What other programs can rely on (the core's API, `--json`): [docs/api.md](docs/a
 | `stormo export <agent>` · `import <file.zip>` | move an agent between instances (`--data` adds its naps and secret values) |
 | `stormo connections` · `voice show <agent>` | the ways to reach models and voice; an agent's voice |
 | `stormo capability list` · `device list` | the instance's capabilities; linked devices |
+| `stormo contacts` | the keys agents see instead of WhatsApp numbers, and who may write to each |
 | `stormo tables` · `tables rows <agent>.<table>` | the agents' shared tables and their proposals; browse a table's rows |
 | `stormo inspect <agent>` | everything the engine computes for an agent, as JSON |
 | `stormo bench <agent>` | scenario checks, mocked or against the real engine image |

@@ -43,6 +43,8 @@ type ReturnsOptions struct {
 	Channel func(agent string) (engine.ChannelTurns, error)
 	Poster  func(agent string) (ReturnPoster, error)
 	Now     func() time.Time
+	// Requester is a requester's name as the agent is shown it (nil: the name they go by).
+	Requester func(agent, chat, name, number string) string
 }
 
 // Returns is the core's return paths; safe for concurrent use.

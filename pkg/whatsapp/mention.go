@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/camfinc/stormo/pkg/contacts"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
@@ -21,12 +22,17 @@ const maxTaggedRunes = 3500
 // was sent.
 var ErrNotTagged = errors.New("whatsapp: cannot tag")
 
-// tag is one person tagged in a group message: Number as the agent wrote it (+ and digits), and the
-// JID the group addresses them by (their phone number or their LID).
+// tag is one person tagged in a group message: Number (+ and digits; "" when WhatsApp gives only
+// their LID), As the agent wrote them (a contact key or a guest's name, else ""), and the JID the
+// group addresses them by (their phone number or their LID).
 type tag struct {
 	Number string
+	As     string
 	JID    types.JID
 }
+
+// ref is the tag as the chat's log keeps it, without the @: their number, else their LID.
+func (t tag) ref() string { return orElse(t.Number, t.JID.User) }
 
 // mentionJID is the member of a group (ps) whose phone number is digits, or whose LID is lid (the
 // account's own map of numbers to LIDs, for a member WhatsApp shows only by LID): their JID as the
@@ -50,29 +56,76 @@ func mentionJID(ps []types.GroupParticipant, digits string, lid types.JID) (type
 }
 
 // tagged is text as sent, with each tag written @<their id in the group> where the text writes
-// @+number or @number (after the text when it does not), and as shown in the chat's log (the numbers
-// as the agent wrote them).
+// @+number, @number or @<the name the agent wrote them by> (after the text when it does not), and as
+// kept in the chat's log (the numbers).
 func tagged(text string, tags []tag) (sent, shown string) {
 	sent, shown = text, text
 	for _, t := range tags {
-		digits := strings.TrimPrefix(t.Number, "+")
-		re := regexp.MustCompile(`@\+?` + regexp.QuoteMeta(digits) + `\b`)
-		if !re.MatchString(sent) {
+		forms := []string{}
+		if d := strings.TrimPrefix(t.Number, "+"); d != "" {
+			forms = append(forms, "+"+d, d)
+		}
+		if t.As != "" {
+			forms = append(forms, t.As)
+		}
+		s, ok := replaceTags(sent, forms, t.JID.User)
+		if !ok {
 			sent += " @" + t.JID.User
-			shown += " @+" + digits
+			shown += " @" + t.ref()
 			continue
 		}
-		sent = re.ReplaceAllLiteralString(sent, "@"+t.JID.User)
-		shown = re.ReplaceAllLiteralString(shown, "@+"+digits)
+		sent = s
+		shown, _ = replaceTags(shown, forms, t.ref())
 	}
 	return sent, shown
 }
 
-// SendTagging posts text to a group chat like Send, tagging people: each of numbers (+ and digits)
-// becomes a mention, written where the text has @+number (or after the text when it does not), so
-// they are notified. Every number must be a member of the group: otherwise nothing is sent
-// (ErrNotTagged). One message, up to maxTaggedRunes.
-func (c *Connector) SendTagging(ctx context.Context, chat types.JID, text string, numbers []string) ([]types.MessageID, error) {
+// replaceTags is text with each @form (any of forms, whole: not inside an address, nor the start of
+// a longer word or key) written @with, and whether there was one.
+func replaceTags(text string, forms []string, with string) (string, bool) {
+	var b strings.Builder
+	found := false
+	for i := 0; i < len(text); {
+		if text[i] == '@' && (i == 0 || !wordByte(text[i-1])) {
+			n := 0
+			for _, f := range forms {
+				if strings.HasPrefix(text[i+1:], f) && len(f) > n && endsWord(text[i+1+len(f):]) {
+					n = len(f)
+				}
+			}
+			if n > 0 {
+				b.WriteString("@" + with)
+				i, found = i+1+n, true
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String(), found
+}
+
+// wordByte: c is part of a word (any byte of a letter outside ASCII is).
+func wordByte(c byte) bool {
+	return c >= 0x80 || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// endsWord: a name ends where rest begins: at no letter or digit, nor at a dash or dot one follows.
+func endsWord(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	if rest[0] == '-' || rest[0] == '.' {
+		return len(rest) == 1 || !wordByte(rest[1])
+	}
+	return !wordByte(rest[0])
+}
+
+// SendTagging posts text to a group chat like Send, tagging people: each of who (a contact key, a
+// guest's name in that group, or + and digits) becomes a mention, written where the text has it after
+// an @ (or after the text when it does not), so they are notified. Everyone must be a member of the
+// group: otherwise nothing is sent (ErrNotTagged). One message, up to maxTaggedRunes.
+func (c *Connector) SendTagging(ctx context.Context, chat types.JID, text string, who []string) ([]types.MessageID, error) {
 	if !c.connected() {
 		return nil, ErrNotConnected
 	}
@@ -86,11 +139,25 @@ func (c *Connector) SendTagging(ctx context.Context, chat types.JID, text string
 	if err != nil {
 		return nil, fmt.Errorf("whatsapp: the group's members: %w", err)
 	}
+	names := c.shown()
 	var tags []tag
-	for _, n := range numbers {
-		digits := strings.TrimPrefix(strings.TrimSpace(n), "+")
+	for _, w := range who {
+		w = strings.TrimPrefix(strings.TrimSpace(w), "@")
+		if names.On && strings.HasPrefix(w, contacts.GuestPrefix) {
+			t, ok := c.guestTag(ctx, names, chat.ToNonAD().String(), ps, w)
+			if !ok {
+				return nil, fmt.Errorf("%w: %s is not a member of that group", ErrNotTagged, w)
+			}
+			tags = append(tags, t)
+			continue
+		}
+		as := ""
+		digits := strings.TrimPrefix(w, "+")
+		if a := names.Address(w, nil); a != w {
+			as, digits = w, strings.TrimPrefix(a, "+")
+		}
 		if !phoneDigits.MatchString(digits) {
-			return nil, fmt.Errorf("%w: %q is not a phone number (+country code and number)", ErrNotTagged, n)
+			return nil, fmt.Errorf("%w: %q is not a person's contact key or a phone number (+country code and number)", ErrNotTagged, w)
 		}
 		lid := types.EmptyJID
 		if c.lidFor != nil {
@@ -98,9 +165,9 @@ func (c *Connector) SendTagging(ctx context.Context, chat types.JID, text string
 		}
 		j, ok := mentionJID(ps, digits, lid)
 		if !ok {
-			return nil, fmt.Errorf("%w: +%s is not a member of that group", ErrNotTagged, digits)
+			return nil, fmt.Errorf("%w: %s is not a member of that group", ErrNotTagged, orElse(as, "+"+digits))
 		}
-		tags = append(tags, tag{Number: "+" + digits, JID: j})
+		tags = append(tags, tag{Number: "+" + digits, As: as, JID: j})
 	}
 	sent, shown := tagged(text, tags)
 	if len([]rune(sent)) > maxTaggedRunes {
@@ -125,3 +192,28 @@ func (c *Connector) SendTagging(ctx context.Context, chat types.JID, text string
 
 // phoneDigits is a phone number without its +: country code and number.
 var phoneDigits = regexp.MustCompile(`^[1-9][0-9]{6,14}$`)
+
+// guestTag is the member of a group (ps) the agent was shown there as the guest name w.
+func (c *Connector) guestTag(ctx context.Context, n Names, scope string, ps []types.GroupParticipant, w string) (tag, bool) {
+	for _, p := range ps {
+		number, lid := "", ""
+		for _, j := range []types.JID{p.PhoneNumber, p.JID, p.LID} {
+			switch {
+			case j.Server == types.DefaultUserServer && number == "":
+				number = j.User
+			case j.Server == types.HiddenUserServer && lid == "":
+				lid = j.User
+			}
+		}
+		if number == "" && lid != "" {
+			number = c.pnFor(ctx, lid)
+		}
+		switch {
+		case number != "" && n.guest(scope, "+"+number) == w:
+			return tag{Number: "+" + number, As: w, JID: p.JID.ToNonAD()}, true
+		case lid != "" && n.lid(scope, lid) == w:
+			return tag{As: w, JID: p.JID.ToNonAD()}, true
+		}
+	}
+	return tag{}, false
+}

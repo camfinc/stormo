@@ -74,7 +74,11 @@ func AllowedChat(p Policy, chat string) (types.JID, error) {
 	if n := strings.TrimPrefix(chat, "+"); n != "" && slices.ContainsFunc(p.Users, func(u string) bool { return strings.TrimPrefix(u, "+") == n }) {
 		return types.NewJID(n, types.DefaultUserServer), nil
 	}
-	return types.EmptyJID, fmt.Errorf("%s is not one of your allowed_users or allowed_groups", chat)
+	return types.EmptyJID, notAllowed(chat)
+}
+
+func notAllowed(chat string) error {
+	return fmt.Errorf("%s is not one of your allowed_users or allowed_groups", chat)
 }
 
 // Me is the linked account's own ids: a group addresses it by phone number or by LID.
@@ -242,19 +246,22 @@ type Connector struct {
 	// when it does not): who SendTagging can tag
 	participants func(context.Context, types.JID) ([]types.GroupParticipant, error)
 	lidFor       func(context.Context, types.JID) types.JID
-	names        map[types.JID]string // group names, cached
-	ctx          context.Context
-	mu           sync.Mutex
-	client       *whatsmeow.Client
-	store        *sqlstore.Container
-	db           *sql.DB
-	status       Status
-	cancel       context.CancelFunc
-	policy       func() Policy
-	reply        Reply
-	queue        chan *events.Message
-	done         chan struct{}
-	pruned       time.Time // when the chat log was last pruned
+	// pnFor is a LID's number (digits, "" unknown); shown is how the agent is shown people (UseNames)
+	pnFor  func(context.Context, string) string
+	shown  func() Names
+	names  map[types.JID]string // group names, cached
+	ctx    context.Context
+	mu     sync.Mutex
+	client *whatsmeow.Client
+	store  *sqlstore.Container
+	db     *sql.DB
+	status Status
+	cancel context.CancelFunc
+	policy func() Policy
+	reply  Reply
+	queue  chan *events.Message
+	done   chan struct{}
+	pruned time.Time // when the chat log was last pruned
 }
 
 func Open(path string, policy func() Policy, reply Reply) (*Connector, error) {
@@ -324,6 +331,17 @@ func Open(path string, policy func() Policy, reply Reply) (*Connector, error) {
 			return nil, err
 		}
 		return info.Participants, nil
+	}
+	c.shown = func() Names { return Names{} }
+	c.pnFor = func(ctx context.Context, lid string) string {
+		if c.client.Store.LIDs == nil {
+			return ""
+		}
+		pn, err := c.client.Store.LIDs.GetPNForLID(ctx, types.NewJID(lid, types.HiddenUserServer))
+		if err != nil || pn.Server != types.DefaultUserServer {
+			return ""
+		}
+		return pn.User
 	}
 	c.lidFor = func(ctx context.Context, pn types.JID) types.JID {
 		if c.client.Store.LIDs == nil {
@@ -497,12 +515,17 @@ type Inbound struct {
 	Name     string // the sender's WhatsApp name, when given
 	Number   string // the sender's phone number (no +), when known
 	Verified bool   // the sender is in allowed_users (or anyone may message)
-	Reaction string // a reaction to one of the agent's messages: its emoji
-	Quoted   string // the start of the agent's message reacted or replied to
-	QuotedID string // the id of the message reacted or replied to
+	// ChatRef and Ref are the chat and the sender as the agent is shown them (Names); "": Chat and
+	// the number, as they are
+	ChatRef, Ref string
+	Reaction     string // a reaction to one of the agent's messages: its emoji
+	Quoted       string // the start of the agent's message reacted or replied to
+	QuotedID     string // the id of the message reacted or replied to
 	// Someone else's message the agent was mentioned in a reply to: its author, as Input names
 	// them, whether they are in allowed_users, and its text.
 	QuotedFrom     string
+	QuotedName     string // their WhatsApp name and number (no +), when known: what QuotedFrom is made of
+	QuotedNumber   string
 	QuotedVerified bool
 	QuotedText     string
 	QuotedImage    bool   // that message is a photo (fetched for the agent to see)
@@ -607,7 +630,7 @@ func Accepted(e *events.Message, p Policy, me Me, sent func(types.MessageID) (st
 					in.QuotedFile = md.kind
 				}
 				if author.Server == types.DefaultUserServer {
-					in.QuotedFrom = "+" + author.User
+					in.QuotedFrom, in.QuotedNumber = "+"+author.User, author.User
 					in.QuotedVerified = p.verified(chat, author.User)
 				}
 			}
@@ -644,6 +667,7 @@ type Line struct {
 	At       time.Time
 	Name     string // the sender's WhatsApp name
 	Number   string // the sender's phone number (no +), when known
+	Ref      string // the sender as the agent is shown them (Names); "": the number
 	Verified bool   // the sender is in allowed_users (or anyone may message)
 	Mine     bool   // the agent's own, posted with whatsapp_send
 	Text     string
@@ -854,7 +878,7 @@ func Context(lines []Line, left int, group bool, loc *time.Location) string {
 	for _, l := range lines {
 		who := clean(orElse(l.Name, "someone"), 60)
 		if l.Number != "" {
-			who += " (+" + l.Number + ")"
+			who += " (" + orElse(l.Ref, "+"+l.Number) + ")"
 		}
 		switch {
 		case l.Mine:
@@ -873,20 +897,21 @@ const marker = "[WhatsApp"
 // Input is the agent's turn input: a line saying where it came from (the chat as whatsapp_send
 // takes it, to write there later), who wrote and whether they may instruct the agent, then the text.
 func Input(in Inbound, group string) string {
-	where := "WhatsApp chat " + in.Chat
+	chat := orElse(in.ChatRef, in.Chat)
+	where := "WhatsApp chat " + chat
 	if in.Group {
 		where = "WhatsApp group"
 		if group = clean(group, 80); group != "" {
 			where += ` "` + group + `"`
 		}
-		where += " (chat " + in.Chat + ")"
+		where += " (chat " + chat + ")"
 	}
 	who := in.Name
 	if who == "" {
 		who = "someone"
 	}
 	if in.Number != "" && in.Group {
-		who += " (+" + in.Number + ")"
+		who += " (" + orElse(in.Ref, "+"+in.Number) + ")"
 	}
 	trust := ""
 	if !in.Verified {
@@ -1065,7 +1090,7 @@ func (c *Connector) chatContext(ctx context.Context, chat, id string, group bool
 		lines = append(lines, l)
 	}
 	slices.Reverse(lines)
-	return Context(lines, total-len(lines), group, time.Local), upto
+	return Context(c.linesShown(ctx, chat, lines), total-len(lines), group, time.Local), upto
 }
 
 // seen marks chat's log up to upto as given to a turn.
@@ -1111,7 +1136,61 @@ func (c *Connector) Recent(ctx context.Context, chat types.JID, since time.Durat
 		lines = append(lines, l)
 	}
 	slices.Reverse(lines)
-	return lines, hidden, rows.Err()
+	return c.linesShown(ctx, logKey(chat), lines), hidden, rows.Err()
+}
+
+// UseNames has people and groups shown to the agent as names says, asked each time.
+func (c *Connector) UseNames(names func() Names) { c.shown = names }
+
+// pn is pnFor on ctx.
+func (c *Connector) pn(ctx context.Context) func(string) string {
+	return func(lid string) string { return c.pnFor(ctx, lid) }
+}
+
+// asShown is in as the agent is shown it: who wrote and where by their keys, the tags in the texts
+// too. in itself keeps the numbers: the log, the reply and every check are theirs.
+func (c *Connector) asShown(ctx context.Context, n Names, in Inbound) Inbound {
+	if !n.On {
+		return in
+	}
+	scope := directScope
+	if in.Group {
+		scope = in.Chat
+	}
+	in.ChatRef, in.Name = n.Chat(in.Chat), n.Name(in.Name)
+	if in.Number != "" {
+		in.Ref = n.Person(scope, in.Number)
+	}
+	if in.QuotedNumber != "" || in.QuotedName != "" {
+		in.QuotedFrom = n.Who(scope, in.QuotedName, in.QuotedNumber)
+	}
+	for _, t := range []*string{&in.Text, &in.Quoted, &in.QuotedText} {
+		*t = n.tags(scope, *t, c.pn(ctx))
+	}
+	return in
+}
+
+// linesShown is lines of chat's log (its logKey) as the agent is shown them.
+func (c *Connector) linesShown(ctx context.Context, chat string, lines []Line) []Line {
+	n := c.shown()
+	if !n.On {
+		return lines
+	}
+	scope := directScope
+	if strings.HasSuffix(chat, "@"+types.GroupServer) {
+		scope = chat
+	}
+	for i := range lines {
+		l := &lines[i]
+		l.Name, l.Text = n.Name(l.Name), n.tags(scope, l.Text, c.pn(ctx))
+		if strings.HasPrefix(l.Text, "[document] ") {
+			l.Text = n.file(l.Text) // a document without a caption is logged by its file's name
+		}
+		if l.Number != "" {
+			l.Ref = n.Person(scope, l.Number)
+		}
+	}
+	return lines
 }
 
 // logged is a line of chat's log by its message id.
@@ -1185,6 +1264,7 @@ func (c *Connector) handle(ctx context.Context, e *events.Message) {
 				in.Quoted = l.Text
 			case in.QuotedText != "" && !l.Mine:
 				in.QuotedFrom, in.QuotedVerified = clean(orElse(l.Name, "someone"), 60), l.Verified || c.policy().verified(e.Info.Chat, l.Number)
+				in.QuotedName, in.QuotedNumber = l.Name, l.Number
 				if l.Number != "" {
 					in.QuotedFrom += " (+" + l.Number + ")"
 				}
@@ -1193,7 +1273,8 @@ func (c *Connector) handle(ctx context.Context, e *events.Message) {
 		// a reaction's turn is given no context: it waits for the next message
 		history, upto = c.chatContext(turn, in.Chat, e.Info.ID, in.Group)
 	}
-	input := history + Input(in, group)
+	names := c.shown()
+	input := history + Input(c.asShown(turn, names, in), names.Name(group))
 	c.mu.Lock()
 	exchange := c.exchange
 	c.mu.Unlock()
@@ -1349,7 +1430,7 @@ func (c *Connector) photos(ctx context.Context, e *events.Message, in Inbound) (
 		if p.quoted {
 			prefix = "quoted-photo"
 		}
-		images = append(images, Image{Name: p.fileName(prefix), Data: data, MIME: p.mime, Marked: p.marked})
+		images = append(images, Image{Name: c.shown().file(p.fileName(prefix)), Data: data, MIME: p.mime, Marked: p.marked})
 	}
 	return images, note
 }
@@ -1376,7 +1457,7 @@ func (c *Connector) keepFiles(ctx context.Context, e *events.Message, in Inbound
 			if p.quoted {
 				prefix = "quoted-" + p.kind
 			}
-			k, err = keep(ctx, Kept{Kind: p.kind, Name: p.fileName(prefix), MIME: p.mime, Marked: p.marked, Quoted: p.quoted},
+			k, err = keep(ctx, Kept{Kind: p.kind, Name: c.shown().file(p.fileName(prefix)), MIME: p.mime, Marked: p.marked, Quoted: p.quoted},
 				func(f *os.File) error { return c.downloadTo(ctx, p.msg, capped{f, maxKeptBytes}) })
 		}
 		if err != nil {
