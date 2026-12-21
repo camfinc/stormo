@@ -122,6 +122,17 @@ func (s *Store) private(found []string) []string {
 	return slices.DeleteFunc(slices.Clone(found), func(k string) bool { return slices.Contains(s.Anywhere, k) })
 }
 
+// pii is the kinds of personal data in text, but those that are off here.
+func (s *Store) pii(text string) []string {
+	var out []string
+	for _, h := range hits(text, s.Off) {
+		if !slices.Contains(out, h.kind) {
+			out = append(out, h.kind)
+		}
+	}
+	return out
+}
+
 // personal: r's header flags personal data that is private here, or its text has some (a header a
 // hand edit or an older runtime wrote without the flags). Computed once per text.
 func (s *Store) personal(r *Record) bool {
@@ -129,7 +140,7 @@ func (s *Store) personal(r *Record) bool {
 		return true
 	}
 	if r.piiText != r.Text || !r.piiDone {
-		r.piiText, r.piiDone, r.piiFound = r.Text, true, PII(r.Text)
+		r.piiText, r.piiDone, r.piiFound = r.Text, true, s.pii(r.Text)
 	}
 	return len(s.private(r.piiFound)) > 0
 }
@@ -141,7 +152,7 @@ func (s *Store) whyNotAgentWide(err error, kind, text string) error {
 		return err
 	}
 	var what []string
-	for _, h := range hits(text) {
+	for _, h := range hits(text, s.Off) {
 		if h.kind != "secret" && len(s.private([]string{h.kind})) > 0 && len(what) < 5 {
 			what = append(what, fmt.Sprintf("%s %q", h.kind, h.text))
 		}

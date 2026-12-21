@@ -122,11 +122,21 @@ func TestNoNumberReachesTheAgent(t *testing.T) {
 		}
 	}
 
+	// a mention in a reply to a document named by a number; one of the agent's own, reacted to
+	r := inGroup("@"+me.PN.User+" this", &waE2E.ContextInfo{MentionedJID: []string{me.PN.String()}, StanzaID: proto.String("doc-9"), Participant: proto.String(owner.String()),
+		QuotedMessage: &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{FileName: proto.String("+" + owner.User + " " + member.User + "@s.whatsapp.net " + carlPN + ".pdf")}}})
+	r.Info.ID = "in-25"
+	c.handle(ctx, r)
+	noAddress(t, "reply to a document", last()) // carl's bare number is his key: he is on the list
+	if !strings.Contains(last(), "[document] … … carl.pdf") {
+		t.Errorf("reply to a document = %q", last())
+	}
+
 	// a reaction to a post whose kept excerpt holds a number tag
 	if _, err := c.db.Exec(`INSERT INTO stormo_sent(id,chat,excerpt,at) VALUES ('old-post',?,?,?)`, group.String(), "Hola @+"+owner.User, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
-	r := reaction(inGroup("", nil), "old-post", "👍")
+	r = reaction(inGroup("", nil), "old-post", "👍")
 	r.Info.ID = "in-30"
 	c.handle(ctx, r)
 	noAddress(t, "reaction", last())
@@ -147,7 +157,7 @@ func TestNoNumberReachesTheAgent(t *testing.T) {
 	if got := n.Requester(owner.String(), "Anna P", owner.User); got != "Anna P (anna)" {
 		t.Errorf("requester = %q", got)
 	}
-	noAddress(t, "an error", n.Plain("no session with "+owner.String()+" nor "+carlLID+":12@lid"))
+	noAddress(t, "an error", n.Plain("no session with "+owner.String()+" nor "+carlLID+":12@lid nor "+hiddenLID+"_1:12"))
 
 	if got := n.Name("Cruise 2026-12-24 (B) 393331234567"); got != "Cruise 2026-12-24 B …" {
 		t.Errorf("name = %q", got)
@@ -221,14 +231,59 @@ func TestTagByKeyAndGuest(t *testing.T) {
 		t.Errorf("read back %+v %v", lines, err)
 	}
 	// not a member, a group's key, another group's guest: nothing goes, and no number is named
+	refusal := fmt.Sprintf("%v: %q is not a member of that group (a contact key, or + country code and number)", ErrNotTagged, "WHO")
 	for _, who := range []string{"zoe", "trip", "nobody", n.Person("120363099999999999@g.us", bobPN.User), n.Person(directScope, bobPN.User)} {
 		_, err := c.SendTagging(ctx, group, "hola", []string{who})
-		if !errors.Is(err, ErrNotTagged) || len(sent) != 1 || strings.Contains(err.Error(), "1555000") {
+		if !errors.Is(err, ErrNotTagged) || len(sent) != 1 || strings.Contains(err.Error(), "1555000") || err.Error() != strings.ReplaceAll(refusal, "WHO", who) {
 			t.Errorf("%s: %v (sent %d)", who, err, len(sent))
 		}
 	}
 	// numbers still work
 	if _, err := c.SendTagging(ctx, group, "@+15550001111 hola", []string{"+15550001111"}); err != nil || sent[1].GetExtendedTextMessage().GetText() != "@200000000000001 hola" {
 		t.Errorf("by number: %v", err)
+	}
+}
+
+// A LID the account knows is that person, whoever's number has the same digits; a name's bare number
+// is left out; and one turn or call reads one list, however the file changes meanwhile.
+func TestNamesEdges(t *testing.T) {
+	ctx := context.Background()
+	n := testNames(t, "anna: \"+244000000000002\"\ncarl: \"+393338888888\"\n")
+	c := named(t, Policy{}, n, nil)
+	if got := n.tags("g", "@"+carlLID, c.pn(ctx)); got != "@carl" {
+		t.Errorf("a mapped LID = %q", got)
+	}
+	if got := n.Name("29812345"); got != "…" {
+		t.Errorf("a bare number as a name = %q", got)
+	}
+	later := testNames(t, "carl: \"+15550001111\"\n")
+	during := WithNames(ctx, n)
+	c.UseNames(func() Names { return later })
+	if c.namesOf(during).Book.Key("+393338888888") != "carl" || c.namesOf(ctx).Book.Key("+393338888888") != "" {
+		t.Error("the list changed under a turn")
+	}
+}
+
+// Showing a line may ask the connector's one database connection for a LID's number: the log's rows
+// are closed by then, also when the read stopped before its last one.
+func TestReadWithLIDTagsDoesNotWaitForItself(t *testing.T) {
+	c := named(t, Policy{Enabled: true, Groups: []string{group.String()}, Trusted: []string{group.String()}}, testNames(t, teamList), nil)
+	c.pnFor = func(ctx context.Context, _ string) string {
+		var one int
+		if err := c.db.QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
+			t.Errorf("the database was busy: %v", err)
+		}
+		return ""
+	}
+	for i := range 3 {
+		c.log(context.Background(), group.String(), Line{ID: fmt.Sprint("l", i), At: time.Now(), Number: member.User, Text: "@" + hiddenLID + strings.Repeat(" x", 3000)})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if lines, _, err := c.Recent(ctx, group, time.Hour, 1); err != nil || len(lines) != 1 {
+		t.Errorf("read: %d %v", len(lines), err)
+	}
+	if text, _ := c.chatContext(ctx, group.String(), "other", true); !strings.Contains(text, contacts.GuestPrefix) {
+		t.Errorf("context = %q", text)
 	}
 }

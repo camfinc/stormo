@@ -1089,6 +1089,7 @@ func (c *Connector) chatContext(ctx context.Context, chat, id string, group bool
 		l.At = time.Unix(at, 0)
 		lines = append(lines, l)
 	}
+	rows.Close() // showing the lines may ask this same database for a LID's number
 	slices.Reverse(lines)
 	return Context(c.linesShown(ctx, chat, lines), total-len(lines), group, time.Local), upto
 }
@@ -1135,8 +1136,12 @@ func (c *Connector) Recent(ctx context.Context, chat types.JID, since time.Durat
 		l.Verified, l.At = true, time.Unix(at, 0)
 		lines = append(lines, l)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close() // showing the lines may ask this same database for a LID's number
 	slices.Reverse(lines)
-	return c.linesShown(ctx, logKey(chat), lines), hidden, rows.Err()
+	return c.linesShown(ctx, logKey(chat), lines), hidden, nil
 }
 
 // UseNames has people and groups shown to the agent as names says, asked each time.
@@ -1165,14 +1170,14 @@ func (c *Connector) asShown(ctx context.Context, n Names, in Inbound) Inbound {
 		in.QuotedFrom = n.Who(scope, in.QuotedName, in.QuotedNumber)
 	}
 	for _, t := range []*string{&in.Text, &in.Quoted, &in.QuotedText} {
-		*t = n.tags(scope, *t, c.pn(ctx))
+		*t = n.text(scope, *t, c.pn(ctx))
 	}
 	return in
 }
 
 // linesShown is lines of chat's log (its logKey) as the agent is shown them.
 func (c *Connector) linesShown(ctx context.Context, chat string, lines []Line) []Line {
-	n := c.shown()
+	n := c.namesOf(ctx)
 	if !n.On {
 		return lines
 	}
@@ -1182,10 +1187,7 @@ func (c *Connector) linesShown(ctx context.Context, chat string, lines []Line) [
 	}
 	for i := range lines {
 		l := &lines[i]
-		l.Name, l.Text = n.Name(l.Name), n.tags(scope, l.Text, c.pn(ctx))
-		if strings.HasPrefix(l.Text, "[document] ") {
-			l.Text = n.file(l.Text) // a document without a caption is logged by its file's name
-		}
+		l.Name, l.Text = n.Name(l.Name), n.text(scope, l.Text, c.pn(ctx))
 		if l.Number != "" {
 			l.Ref = n.Person(scope, l.Number)
 		}
@@ -1253,6 +1255,8 @@ func (c *Connector) handle(ctx context.Context, e *events.Message) {
 	if in.Group {
 		group = c.groupName(turn, e.Info.Chat)
 	}
+	names := c.namesOf(turn)
+	turn = WithNames(turn, names) // the whole turn reads one list
 	var history string
 	var upto int64
 	if message {
@@ -1273,7 +1277,6 @@ func (c *Connector) handle(ctx context.Context, e *events.Message) {
 		// a reaction's turn is given no context: it waits for the next message
 		history, upto = c.chatContext(turn, in.Chat, e.Info.ID, in.Group)
 	}
-	names := c.shown()
 	input := history + Input(c.asShown(turn, names, in), names.Name(group))
 	c.mu.Lock()
 	exchange := c.exchange
@@ -1430,7 +1433,7 @@ func (c *Connector) photos(ctx context.Context, e *events.Message, in Inbound) (
 		if p.quoted {
 			prefix = "quoted-photo"
 		}
-		images = append(images, Image{Name: c.shown().file(p.fileName(prefix)), Data: data, MIME: p.mime, Marked: p.marked})
+		images = append(images, Image{Name: c.namesOf(ctx).file(p.fileName(prefix)), Data: data, MIME: p.mime, Marked: p.marked})
 	}
 	return images, note
 }
@@ -1457,7 +1460,7 @@ func (c *Connector) keepFiles(ctx context.Context, e *events.Message, in Inbound
 			if p.quoted {
 				prefix = "quoted-" + p.kind
 			}
-			k, err = keep(ctx, Kept{Kind: p.kind, Name: c.shown().file(p.fileName(prefix)), MIME: p.mime, Marked: p.marked, Quoted: p.quoted},
+			k, err = keep(ctx, Kept{Kind: p.kind, Name: c.namesOf(ctx).file(p.fileName(prefix)), MIME: p.mime, Marked: p.marked, Quoted: p.quoted},
 				func(f *os.File) error { return c.downloadTo(ctx, p.msg, capped{f, maxKeptBytes}) })
 		}
 		if err != nil {

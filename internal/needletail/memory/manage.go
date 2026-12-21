@@ -165,7 +165,7 @@ func (s *Store) Save(o SaveOptions) (SaveResult, error) {
 	if err != nil {
 		return SaveResult{}, err
 	}
-	scope, err := saveScope(o.Scope, o.Audience, kind, len(s.private(PII(c))) > 0, o.Hot)
+	scope, err := saveScope(o.Scope, o.Audience, kind, len(s.private(s.pii(c))) > 0, o.Hot)
 	if err != nil {
 		return SaveResult{}, s.whyNotAgentWide(err, kind, c)
 	}
@@ -406,7 +406,7 @@ func (s *Store) Update(a Audience, id string, ch Change, archiveOnly bool) (View
 	}
 	now := s.now()
 	n.PII, n.Updated = PII(n.Text), stamp(now)
-	if r.Hot == 0 && n.Scope == ScopeAgent && !agentWide(a, n.Kind, len(s.private(n.PII)) > 0) {
+	if r.Hot == 0 && n.Scope == ScopeAgent && !agentWide(a, n.Kind, len(s.private(s.pii(n.Text))) > 0) {
 		if ch.Text == nil {
 			return View{}, ErrAgentWide // what it holds was there before this call
 		}

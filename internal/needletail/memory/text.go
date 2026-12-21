@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -205,10 +206,13 @@ func (r piiRule) hit(text string, start, end int) bool {
 // piiHit is a piece of a text a rule found.
 type piiHit struct{ kind, text string }
 
-// hits are the pieces of text the rules find, in their order.
-func hits(text string) []piiHit {
+// hits are the pieces of text the rules find, in their order, without the kinds in off.
+func hits(text string, off []string) []piiHit {
 	var out []piiHit
 	for _, r := range piiRules {
+		if r.kind != "secret" && slices.Contains(off, r.kind) {
+			continue
+		}
 		for _, loc := range r.re.FindAllStringIndex(text, -1) {
 			if r.hit(text, loc[0], loc[1]) {
 				out = append(out, piiHit{r.kind, text[loc[0]:loc[1]]})

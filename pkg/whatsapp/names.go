@@ -1,6 +1,7 @@
 package whatsapp
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base32"
@@ -102,11 +103,13 @@ var (
 	// tagToken is a tag as WhatsApp (and this package's log) writes one in a text: @ and the person's
 	// number or LID. The log cuts long texts, so a cut one counts too.
 	tagToken = regexp.MustCompile(`@\+?\d{6,20}`)
-	// numberInName is a phone number written as, or in, a name.
-	numberInName = regexp.MustCompile(`\+\d[\d\s().-]{5,}\d|\d[\d\s().-]{6,}\d`)
-	// numberInFile is one in a file's name: only with its +, since dates and ids are digits too.
-	numberInFile = regexp.MustCompile(`\+\d[\d\s().-]{5,}\d`)
-	jidInText    = regexp.MustCompile(`\d{5,}(?:[.:_]\d+)*@(?:s\.whatsapp\.net|c\.us|lid|hosted(?:\.lid)?)`)
+	digitRun = regexp.MustCompile(`\d+`)
+	// numberRun is digits that may be a phone number, written with its separators or not.
+	numberRun = regexp.MustCompile(`\+?\d[\d\s().-]{5,}\d`)
+	// addressRun is a phone number, JID or LID in WhatsApp's own errors (a signal address has no
+	// server: 2440…_1:12).
+	addressRun = regexp.MustCompile(`\+?\d{7,}(?:[._:]\d+)*(?:@[a-z.]+)?`)
+	jidInText  = regexp.MustCompile(`\d{5,}(?:[._:]\d+)*@(?:s\.whatsapp\.net|c\.us|lid|hosted(?:\.lid)?)`)
 )
 
 // tags is text with each tag in it written as the person is shown in scope. pn is a LID's number
@@ -117,17 +120,17 @@ func (n Names) tags(scope, text string, pn func(lid string) string) string {
 	}
 	return tagToken.ReplaceAllStringFunc(text, func(m string) string {
 		id := m[1:]
-		if number := strings.TrimPrefix(id, "+"); number != id || n.Book.Key(number) != "" {
+		if number := strings.TrimPrefix(id, "+"); number != id {
 			return "@" + n.Person(scope, number)
 		}
-		// a bare id is a number or a LID: the account's own map tells, else a number's length does
-		// (a LID has 14 digits or more)
+		// a bare id is a number or a LID: the account's own map tells, then the list, else a number's
+		// length does (a LID has 14 digits or more)
 		if pn != nil {
 			if number := pn(id); number != "" {
 				return "@" + n.Person(scope, number)
 			}
 		}
-		if len(id) >= 14 {
+		if len(id) >= 14 && n.Book.Key(id) == "" {
 			return "@" + n.lid(scope, id)
 		}
 		return "@" + n.Person(scope, id)
@@ -140,8 +143,8 @@ func (n Names) Name(name string) string {
 	if !n.On {
 		return name
 	}
-	name = numberInName.ReplaceAllStringFunc(name, func(m string) string {
-		if m[0] == '+' || digitsIn(m) >= 9 {
+	name = numberRun.ReplaceAllStringFunc(jidInText.ReplaceAllString(name, "…"), func(m string) string {
+		if m[0] == '+' || digitsIn(m) >= 9 || digitsIn(m) == len(m) {
 			return "…"
 		}
 		return m // a date, not a phone number
@@ -159,12 +162,27 @@ func digitsIn(s string) int {
 	return n
 }
 
-// file is a file's name as it may be shown.
+// file is a file's name as it may be shown: a number is left out when it is written as one (+), is
+// an address, or is someone's of the list; other digits are dates and ids.
 func (n Names) file(name string) string {
 	if !n.On {
 		return name
 	}
-	return numberInFile.ReplaceAllString(name, "…")
+	return numberRun.ReplaceAllStringFunc(jidInText.ReplaceAllString(name, "…"), func(m string) string {
+		if m[0] == '+' {
+			return "…"
+		}
+		return digitRun.ReplaceAllStringFunc(m, func(d string) string { return orElse(n.Book.Key(d), d) })
+	})
+}
+
+// text is a message's text as it may be shown (tags): one the connector wrote for a document without
+// a caption is the file's name.
+func (n Names) text(scope, text string, pn func(lid string) string) string {
+	if strings.HasPrefix(text, "[document] ") {
+		text = n.file(text)
+	}
+	return n.tags(scope, text, pn)
 }
 
 // Who is a person as a line shows them: their name, then who they are.
@@ -190,5 +208,21 @@ func (n Names) Plain(s string) string {
 	if !n.On {
 		return s
 	}
-	return jidInText.ReplaceAllString(s, "(their address)")
+	return addressRun.ReplaceAllString(s, "(their address)")
+}
+
+type namesKey struct{}
+
+// WithNames has everything the connector does under ctx show people as n does: one list for a whole
+// turn or call, however the file changes meanwhile.
+func WithNames(ctx context.Context, n Names) context.Context {
+	return context.WithValue(ctx, namesKey{}, n)
+}
+
+// namesOf is ctx's names, else the current ones.
+func (c *Connector) namesOf(ctx context.Context) Names {
+	if n, ok := ctx.Value(namesKey{}).(Names); ok {
+		return n
+	}
+	return c.shown()
 }

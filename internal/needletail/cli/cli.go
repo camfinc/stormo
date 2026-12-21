@@ -207,7 +207,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	// The memory (§4.6): RECORDS.md read and reconciled with the hot files rehydrate wrote, before
 	// the first turn. Secret values are refused in it, as in skills.
 	mem := &memory.Store{Home: cfg.Home, Limits: map[string]int{memory.TargetMemory: cfg.Memory.MemoryCharLimit, memory.TargetUser: cfg.Memory.UserCharLimit},
-		Anywhere: cfg.MemoryAnywhere(), Check: tools.SecretCheck(red.Redact), Log: logf}
+		Anywhere: cfg.MemoryAnywhere(), Off: cfg.ScrubOff(), Check: tools.SecretCheck(red.Redact), Log: logf}
 	dmUser := &atomic.Pointer[func(channel string) string]{}
 	ops := &operators{}
 	knownDM := func(channel string) string {

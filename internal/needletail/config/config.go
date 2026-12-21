@@ -63,10 +63,19 @@ func (c *Config) Scrubber() *learning.Scrubber {
 
 // MemoryAnywhere are the kinds of personal data a memory every conversation recalls may hold here.
 func (c *Config) MemoryAnywhere() []string {
+	return c.scrubKinds(func(k wire.ScrubKind) bool { return k.MemoryAnywhere })
+}
+
+// ScrubOff are the kinds that are no personal data here.
+func (c *Config) ScrubOff() []string {
+	return c.scrubKinds(func(k wire.ScrubKind) bool { return k.Off })
+}
+
+func (c *Config) scrubKinds(is func(wire.ScrubKind) bool) []string {
 	var out []string
 	if c.Scrub != nil {
 		for k, s := range c.Scrub.Kinds {
-			if s.Off || s.MemoryAnywhere {
+			if is(s) {
 				out = append(out, k)
 			}
 		}

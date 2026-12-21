@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/camfinc/stormo/pkg/engine"
+	"github.com/camfinc/stormo/pkg/instance"
 	"github.com/camfinc/stormo/pkg/local"
 	"github.com/camfinc/stormo/pkg/manifest"
 	"github.com/camfinc/stormo/pkg/whatsapp"
@@ -31,8 +32,12 @@ type whatsappConnections struct {
 	clients map[string]*whatsapp.Connector
 }
 
-func (c *Core) whatsappPolicy(id string) whatsapp.Policy {
-	a, err := manifest.Load(c.inst.Root, id, c.inst.Names.Secret)
+func (c *Core) whatsappPolicy(id string) whatsapp.Policy { return WhatsAppPolicy(c.inst, id) }
+
+// WhatsAppPolicy is whom agent id's WhatsApp channel lets in on this machine (its local: settings
+// over the others), as its agent.yaml says now.
+func WhatsAppPolicy(inst *instance.Instance, id string) whatsapp.Policy {
+	a, err := manifest.Load(inst.Root, id, inst.Names.Secret)
 	if err != nil {
 		return whatsapp.Policy{}
 	}
@@ -461,7 +466,7 @@ func (c *Core) whatsappRead(agent, chat string, hours float64, limit int) (any, 
 	if conn == nil {
 		return nil, toolErr("your WhatsApp account is not linked on this core")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(whatsapp.WithNames(context.Background(), names), 10*time.Second)
 	defer cancel()
 	lines, hidden, err := conn.Recent(ctx, jid, time.Duration(hours*float64(time.Hour)), limit)
 	if err != nil {
@@ -588,7 +593,7 @@ func (c *Core) whatsappSend(agent string, m whatsappMessage) (any, error) {
 	if conn == nil {
 		return nil, toolErr("your WhatsApp account is not linked on this core")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), whatsappSendTimeout)
+	ctx, cancel := context.WithTimeout(whatsapp.WithNames(context.Background(), names), whatsappSendTimeout)
 	defer cancel()
 	var ids []types.MessageID
 	sentAs := ""

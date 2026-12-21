@@ -130,7 +130,7 @@ func TestAutoAcceptableOnlyWhatNeedsNoJudgement(t *testing.T) {
 		ids := []string{}
 		after, _ := learning.LoadLedger(root, "atlas")
 		for _, e := range after {
-			if AutoAcceptable(e, minSeen) {
+			if AutoAcceptable(&instance.Instance{}, e, minSeen) {
 				ids = append(ids, e.ID)
 			}
 		}

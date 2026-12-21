@@ -80,30 +80,42 @@ func tagged(text string, tags []tag) (sent, shown string) {
 	return sent, shown
 }
 
-// replaceTags is text with each @form (any of forms, whole: not inside an address, nor the start of
-// a longer word or key) written @with, and whether there was one.
+// replaceTags is text with each @form (the longest of forms that fits) written @with, and whether
+// there was one. A name counts only whole: not inside an address, nor the start of a longer word or
+// key. A number counts wherever its @ is, up to its last digit.
 func replaceTags(text string, forms []string, with string) (string, bool) {
 	var b strings.Builder
 	found := false
 	for i := 0; i < len(text); {
-		if text[i] == '@' && (i == 0 || !wordByte(text[i-1])) {
-			n := 0
+		n := 0
+		if text[i] == '@' {
 			for _, f := range forms {
-				if strings.HasPrefix(text[i+1:], f) && len(f) > n && endsWord(text[i+1+len(f):]) {
+				rest, ok := strings.CutPrefix(text[i+1:], f)
+				if !ok || len(f) <= n {
+					continue
+				}
+				if f[0] == '+' || isDigit(f[0]) {
+					ok = rest == "" || !wordByte(rest[0]) || rest[0] >= 0x80
+				} else {
+					ok = (i == 0 || !wordByte(text[i-1])) && endsWord(rest)
+				}
+				if ok {
 					n = len(f)
 				}
 			}
-			if n > 0 {
-				b.WriteString("@" + with)
-				i, found = i+1+n, true
-				continue
-			}
+		}
+		if n > 0 {
+			b.WriteString("@" + with)
+			i, found = i+1+n, true
+			continue
 		}
 		b.WriteByte(text[i])
 		i++
 	}
 	return b.String(), found
 }
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // wordByte: c is part of a word (any byte of a letter outside ASCII is).
 func wordByte(c byte) bool {
@@ -139,14 +151,18 @@ func (c *Connector) SendTagging(ctx context.Context, chat types.JID, text string
 	if err != nil {
 		return nil, fmt.Errorf("whatsapp: the group's members: %w", err)
 	}
-	names := c.shown()
+	names := c.namesOf(ctx)
+	// one answer for whoever cannot be tagged: a key there is not, or someone who is not there
+	refused := func(w string) error {
+		return fmt.Errorf("%w: %q is not a member of that group (a contact key, or + country code and number)", ErrNotTagged, w)
+	}
 	var tags []tag
 	for _, w := range who {
 		w = strings.TrimPrefix(strings.TrimSpace(w), "@")
 		if names.On && strings.HasPrefix(w, contacts.GuestPrefix) {
 			t, ok := c.guestTag(ctx, names, chat.ToNonAD().String(), ps, w)
 			if !ok {
-				return nil, fmt.Errorf("%w: %s is not a member of that group", ErrNotTagged, w)
+				return nil, refused(w)
 			}
 			tags = append(tags, t)
 			continue
@@ -157,7 +173,7 @@ func (c *Connector) SendTagging(ctx context.Context, chat types.JID, text string
 			as, digits = w, strings.TrimPrefix(a, "+")
 		}
 		if !phoneDigits.MatchString(digits) {
-			return nil, fmt.Errorf("%w: %q is not a person's contact key or a phone number (+country code and number)", ErrNotTagged, w)
+			return nil, refused(w)
 		}
 		lid := types.EmptyJID
 		if c.lidFor != nil {
@@ -165,7 +181,7 @@ func (c *Connector) SendTagging(ctx context.Context, chat types.JID, text string
 		}
 		j, ok := mentionJID(ps, digits, lid)
 		if !ok {
-			return nil, fmt.Errorf("%w: %s is not a member of that group", ErrNotTagged, orElse(as, "+"+digits))
+			return nil, refused(w)
 		}
 		tags = append(tags, tag{Number: "+" + digits, As: as, JID: j})
 	}

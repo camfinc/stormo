@@ -7,7 +7,10 @@
 // is what its rule is after. A hit a check refuses stays as it is, for the next rule to look at.
 package scrubcheck
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // RandomTail: a prefixed token's part after its first "_" looks generated (letters and digits, or
 // both cases), so an identifier spelled with the prefix (acme_daily_report) is not a secret.
@@ -200,12 +203,13 @@ func Drawing(text string, start, end int) bool {
 	if body != "" && isLetter(body[0]) {
 		return pathData(body)
 	}
-	if n, rest := numbers(body); n < 4 || rest != "" {
-		return false
-	}
-	before := strings.ToLower(text[max(0, lo-24):lo])
-	return strings.Contains(before, "viewbox") || strings.HasSuffix(strings.TrimRight(before, "={ \\"), "points")
+	n, rest := numbers(body)
+	return rest == "" && n >= 4 && drawingAttr.MatchString(text[max(0, lo-24):lo])
 }
+
+// drawingAttr is what comes before the value of the two attributes that are bare numbers (a constant
+// may keep a viewBox: AVATAR_VIEWBOX).
+var drawingAttr = regexp.MustCompile(`(?i)(?:viewBox|(?:^|[\s,{"'\\])points)\\?["']?\s*[=:]\s*\{?\s*\\?$`)
 
 // pathArgs is how many numbers each path command takes, or a multiple of it. An arc's flags may be
 // written together with what follows them, so its count is not checked.

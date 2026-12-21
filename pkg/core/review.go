@@ -182,7 +182,7 @@ func (l *Learner) review(roster map[string]BusAgent) (*ReviewView, error) {
 				continue
 			}
 			r := ReviewLesson{ID: e.ID, Kind: string(e.Kind), Scope: string(e.Scope), Text: e.Text, PII: e.PII, Status: string(e.Status),
-				Evidence: e.Evidence, SeenCount: e.SeenCount, FirstSeen: e.FirstSeen, LastSeen: e.LastSeen, AutoAcceptable: loop.AutoAcceptable(e, 1)}
+				Evidence: e.Evidence, SeenCount: e.SeenCount, FirstSeen: e.FirstSeen, LastSeen: e.LastSeen, AutoAcceptable: loop.AutoAcceptable(l.o.Inst, e, 1)}
 			if r.PII == nil {
 				r.PII = []string{}
 			}

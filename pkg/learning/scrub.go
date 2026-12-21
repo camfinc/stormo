@@ -64,7 +64,18 @@ func NewScrubber(inst *instance.Instance) *Scrubber {
 	}
 	// a kind the instance says is no personal data of its (scrub.kinds: off); never a secret
 	rules = slices.DeleteFunc(rules, func(r scrubRule) bool { return r.kind != "secret" && inst.ScrubKinds[r.kind].Off })
+	if len(inst.ScrubKinds) > 0 {
+		// where some kinds are let through masked, what is a secret is found as one first
+		slices.SortStableFunc(rules, func(a, b scrubRule) int { return rank(a) - rank(b) })
+	}
 	return &Scrubber{rules: rules}
+}
+
+func rank(r scrubRule) int {
+	if r.kind == "secret" {
+		return 0
+	}
+	return 1
 }
 
 // Scrub returns the redacted text and the sorted finding kinds.

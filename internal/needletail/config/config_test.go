@@ -238,7 +238,7 @@ func TestScrubKindsFromTheInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(c.MemoryAnywhere(), ","); got != "email,phone" {
+	if got := strings.Join(c.MemoryAnywhere(), ",") + " " + strings.Join(c.ScrubOff(), ","); got != "phone email" {
 		t.Errorf("anywhere = %q", got)
 	}
 	if _, found := c.Scrubber().Scrub("ana@acme-mail.co +1 415 555 0123"); strings.Join(found, ",") != "phone" {

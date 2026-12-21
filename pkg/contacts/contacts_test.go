@@ -41,6 +41,8 @@ func TestParse(t *testing.T) {
 		"a list":         "- anna",
 		"nested":         "anna: {number: 1}",
 		"group id short": "sales: 12@s.whatsapp.net",
+		"double dash":    "ann--ops: \"+15550001111\"",
+		"trailing dash":  "ann-: \"+15550001111\"",
 		"broken":         "anna: \"+1555",
 	} {
 		if _, err := Parse([]byte(bad)); err == nil {
@@ -104,8 +106,42 @@ func TestLive(t *testing.T) {
 			t.Errorf("%s was taken", moved)
 		}
 	}
-	if !strings.Contains(bad[len(bad)-1], "names another group now") {
+	if !strings.Contains(bad[len(bad)-1], "named another group") {
 		t.Errorf("told %q", bad[len(bad)-1])
+	}
+	// nor after the key was gone for a while, or the file was
+	write("anna: \"+15550003333\"")
+	if b, _ := l.Book(); b.Address("sales") != "" {
+		t.Error("a removed key stayed")
+	}
+	write("sales: \"120363099999999999@g.us\"")
+	if b, _ := l.Book(); b.Address("sales") != "" {
+		t.Error("a removed group's key came back as another group")
+	}
+	write("sales: \"" + salesID + "\"")
+	if b, _ := l.Book(); b.Address("sales") != salesID {
+		t.Error("the same group was refused")
+	}
+	// the same size and time, other bytes
+	write("anna: \"+15550003333\"")
+	l.Book()
+	at = at.Add(-time.Second)
+	write("anna: \"+15550004444\"")
+	if b, _ := l.Book(); b.Address("anna") != "+15550004444" {
+		t.Error("a change that kept the file's size and time was missed")
+	}
+	// a file that cannot be read for a moment
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if b, on := l.Book(); !on || b.Address("anna") != "+15550004444" {
+		t.Error("the last good list was dropped")
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := l.Book(); b.Address("anna") != "+15550004444" {
+		t.Error("not read again")
 	}
 	// taken away: no contact keys
 	if err := os.Remove(path); err != nil {

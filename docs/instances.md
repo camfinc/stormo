@@ -192,7 +192,8 @@ of its own `scrub.rules`. Without an entry, a kind has the first value of each s
 
 A secret is always masked and held. With `mask`, the entry still records what was found, so promoting
 it to a unit or the group is refused as before, and skills, scripts, schedules and settings that hold
-something masked still wait for a person. A memory about a person (kind `user`) is never agent-wide.
+something masked still wait for a person. A memory about a person (kind `user`) is never agent-wide, and a learning
+the owner exports by hand may hold none of the three engine kinds, whatever is set.
 The runtime is given `memory` and `off`: an image older than the setting refuses a `needletail.yaml`
 that has it, so roll every agent's image before setting one.
 

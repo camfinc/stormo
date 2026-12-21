@@ -28,7 +28,7 @@ const File = "contacts.yaml"
 const GuestPrefix = "guest-"
 
 var (
-	keyRe    = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
+	keyRe    = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 	numberRe = regexp.MustCompile(`^\+?[1-9][0-9]{6,14}$`)
 	groupRe  = regexp.MustCompile(`^[0-9]+(-[0-9]+)?@g\.us$`)
 	// reserved are words the core's own lines use for someone else.
@@ -78,8 +78,8 @@ func Parse(b []byte) (*Book, error) {
 	for i := 0; i+1 < len(pairs); i += 2 {
 		k, v := pairs[i], pairs[i+1]
 		switch {
-		case !keyRe.MatchString(k.Value):
-			return nil, fmt.Errorf("%s:%d: a key must be a lowercase word of 2 to 31 letters, digits or dashes", File, k.Line)
+		case len(k.Value) < 2 || len(k.Value) > 31 || !keyRe.MatchString(k.Value):
+			return nil, fmt.Errorf("%s:%d: a key must be lowercase words of letters and digits joined by single dashes, 2 to 31 characters", File, k.Line)
 		case strings.HasPrefix(k.Value, GuestPrefix) || reserved[k.Value]:
 			return nil, fmt.Errorf("%s:%d: key %q is reserved", File, k.Line, k.Value)
 		case book.byKey[k.Value] != "":
@@ -151,35 +151,37 @@ func (b *Book) All() []Contact {
 	return out
 }
 
-// moved is the first key that names another group in next (or a group instead of a person, or the
-// other way round). A person's key may get their new number: it still means the person. A group's
-// may not: what a person approved for one group's members would go to another's.
-func (b *Book) moved(next *Book) string {
-	for _, c := range b.All() {
-		if to := next.Address(c.Key); to != "" && to != c.Address && (c.Group || groupRe.MatchString(to)) {
-			return c.Key
-		}
-	}
-	return ""
-}
-
-// Live is root's list kept as the file changes: read again when it does, and the last good one kept
-// while the file cannot be read as one. Safe for concurrent use.
+// Live is root's list kept as the file changes: read again each time it is asked for (it is a small
+// file), and the last good one kept while the file cannot be read as one. Safe for concurrent use.
 type Live struct {
 	root string
 	// bad is told each distinct reason the file was not taken.
 	bad func(error)
 
-	mu    sync.Mutex
-	stamp string
-	book  *Book
-	on    bool
-	told  string
+	mu   sync.Mutex
+	raw  []byte
+	book *Book
+	on   bool
+	told string
+	// was is what each key has named since the core started, kept when a key or the file goes away:
+	// a group's address, or person. What a person approved for one group must not go to another's
+	// members, so a group's key never names another. A person's may get their new number.
+	was map[string]string
 }
+
+const person = "person"
 
 // Watch opens root's list; bad is told why a version of the file was not taken (nil: nobody).
 func Watch(root string, bad func(error)) *Live {
-	return &Live{root: root, bad: bad}
+	return &Live{root: root, bad: bad, was: map[string]string{}}
+}
+
+// names is what a contact's key names, as Live.was keeps it.
+func (c Contact) names() string {
+	if c.Group {
+		return c.Address
+	}
+	return person
 }
 
 // Book is the list now; on is whether the instance has one at all. A file that never read well is
@@ -187,35 +189,40 @@ func Watch(root string, bad func(error)) *Live {
 func (l *Live) Book() (book *Book, on bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	path := filepath.Join(l.root, File)
-	st, err := os.Stat(path)
+	raw, err := os.ReadFile(filepath.Join(l.root, File))
 	if errors.Is(err, fs.ErrNotExist) {
-		l.stamp, l.book, l.on = "", nil, false // taken away: no contact keys
+		l.raw, l.book, l.on = nil, nil, false // taken away: no contact keys
 		return nil, false
 	}
-	stamp := "unreadable"
+	if err == nil && l.on && l.raw != nil && bytes.Equal(raw, l.raw) {
+		return l.book, true
+	}
+	l.on = true
+	var next *Book
+	if err != nil {
+		l.raw = nil // read again next time
+		err = fmt.Errorf("%s could not be read: %w", File, err)
+	} else {
+		l.raw = raw
+		next, err = Parse(raw)
+	}
 	if err == nil {
-		stamp = fmt.Sprint(st.ModTime().UnixNano(), ":", st.Size())
-	}
-	if stamp == l.stamp {
-		return l.book, l.on
-	}
-	l.stamp, l.on = stamp, true
-	next, err := Load(l.root)
-	if err == nil && next == nil {
-		err = errors.New(File + " went away while it was read")
-	}
-	if err == nil {
-		if k := l.book.moved(next); k != "" {
-			err = fmt.Errorf("%s: %s names another group now: give the other group a key of its own (or restart the core to take it as it is)", File, k)
+		for _, c := range next.All() {
+			if w := l.was[c.Key]; w != "" && w != c.names() {
+				err = fmt.Errorf("%s: %s named another group, or a person, since the core started: give this one a key of its own (or restart the core to take it as it is)", File, c.Key)
+				break
+			}
 		}
 	}
 	if err != nil {
 		if l.bad != nil && err.Error() != l.told {
-			l.told = err.Error()
 			l.bad(err)
 		}
+		l.told = err.Error()
 		return l.book, true
+	}
+	for _, c := range next.All() {
+		l.was[c.Key] = c.names()
 	}
 	l.book, l.told = next, ""
 	return l.book, true

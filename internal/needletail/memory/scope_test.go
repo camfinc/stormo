@@ -215,6 +215,18 @@ func TestScopeAnywhere(t *testing.T) {
 	}
 }
 
+// Off: a kind that is no personal data here is not looked for, so it hides none of another kind.
+func TestScopeOff(t *testing.T) {
+	s, _ := scopedStore(t, "")
+	s.Off = []string{"email"}
+	if r, err := s.Save(SaveOptions{Text: "Orders go to orders@acme-mail.co.", Audience: job}); err != nil || r.Scope != ScopeAgent {
+		t.Errorf("email = %+v %v", r, err)
+	}
+	if _, err := s.Save(SaveOptions{Text: "The chat is 15551234567@s.whatsapp.net.", Audience: job}); !errors.Is(err, ErrAgentWide) {
+		t.Errorf("a phone in an address: %v", err)
+	}
+}
+
 // Records saved before scopes existed: in their source conversation when src names a Slack one
 // (a DM's records in that DM, a thread's in its channel), else agent-wide when they hold no
 // personal data and are not about a person, else only in an owner's search of every scope.

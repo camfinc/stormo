@@ -53,6 +53,8 @@ type Store struct {
 	// Anywhere are the kinds of personal data an agent-wide record may hold (the instance's
 	// scrub.kinds: memory: anywhere, or off); empty: none.
 	Anywhere []string
+	// Off are the kinds that are no personal data here: not looked for.
+	Off []string
 	// Check refuses text holding a secret value the runtime knows (tools.SecretCheck); nil: none.
 	Check func(string) error
 	// MaxRecords bounds the records (0: DefaultMaxRecords).
@@ -582,7 +584,7 @@ func (s *Store) AddAs(a Audience, src, target, content string) (Usage, error) {
 			kind = KindUser
 		}
 		r = st.create(kind, c, src, now)
-		r.Scope, _ = saveScope("", a, kind, len(s.private(PII(c))) > 0, true)
+		r.Scope, _ = saveScope("", a, kind, len(s.private(s.pii(c))) > 0, true)
 	}
 	r.Text, r.PII, r.Updated, r.Hot = c, PII(c), stamp(now), len(before)+1
 	st.idx.add(r)

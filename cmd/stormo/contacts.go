@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/camfinc/stormo/pkg/contacts"
+	"github.com/camfinc/stormo/pkg/core"
 	"github.com/camfinc/stormo/pkg/instance"
 	"github.com/camfinc/stormo/pkg/manifest"
 )
@@ -39,18 +40,10 @@ func contactsCmd(inst *instance.Instance, sub string) error {
 	}
 	may := map[string][]string{}
 	for _, id := range manifest.AgentIDs(inst.Root) {
-		a, err := manifest.Load(inst.Root, id, inst.Names.Secret)
-		if err != nil {
-			return err
-		}
-		for _, ch := range a.Channels {
-			if ch.Kind != "whatsapp" {
-				continue
-			}
-			for _, addr := range slices.Concat(ch.AllowedUsers, ch.AllowedGroups) {
-				if c := contacts.Canonical(addr); c != "" {
-					may[c] = append(may[c], id)
-				}
+		p := core.WhatsAppPolicy(inst, id)
+		for _, addr := range slices.Concat(p.Users, p.Groups) {
+			if c := contacts.Canonical(addr); c != "" {
+				may[c] = append(may[c], id)
 			}
 		}
 	}

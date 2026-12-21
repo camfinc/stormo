@@ -19,6 +19,13 @@ func TestDrawing(t *testing.T) {
 		{`d="m-4.5 210 300 1200z"`, "210 300 1200", true},
 		{`<svg viewBox="-760 415 555 0123">`, "415 555 0123", true},
 		{`<polygon points="10,20 415 555 0123">`, "415 555 0123", true},
+		{`<svg viewBox={"-760 415 555 0123"}>`, "415 555 0123", true},
+		{`"<svg viewBox=\"-760 415 555 0123\">"`, "415 555 0123", true},
+		{`const AVATAR_VIEWBOX = "-760 415 555 0123";`, "415 555 0123", true},
+		// another attribute near one
+		{`<svg viewBox="0 0 1 1" cc="4111 1111 1111 1111">`, "4111 1111 1111 1111", false},
+		{`rewardPoints="415 555 0123 40"`, "415 555 0123", false},
+		{`the points "10 415 555 0123"`, "415 555 0123", false},
 		// one command, none, or a letter that opens no path
 		{`d="M415 555 0123"`, "415 555 0123", false},
 		{`tel="415 555 0123"`, "415 555 0123", false},
