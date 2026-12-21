@@ -712,8 +712,8 @@ HTTP relay, `link`.)
     - the posting log's lines carry no mark.
 - *Loop guards* (each breach is refused, and recorded as a finding): 20 messages an hour from one
   agent to another (`bus_rate`), 30 messages per thread (`bus_hops`; 12 until 2026-12-21: on one deployment all nine threads that
-  reached it in two weeks were real work, and the refusal, which called them a loop, sent the agents to
-  a person with finished files; it now says to go on in a new thread), no new message in a thread
+  reached it in two weeks carried real work, and the refusal, which called them a loop, sent an agent to
+  a person with a finished file; it now says to go on in a new thread), no new message in a thread
   older than 24 h (`bus_thread_ttl`), 30 wake runs an hour across the fleet, follow-ups included
   (`bus_wake_cap`).
 - *Urgent* messages are also posted to each recipient's Slack home channel with its own bot token

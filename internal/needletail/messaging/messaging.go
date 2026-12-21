@@ -242,6 +242,19 @@ type Posted struct {
 	Screened bool
 }
 
+// SaidAloud is the words of a voice note as a Posted keeps them: what was spoken (say, else the
+// message), and the message too when it went with the audio (withText) and differs.
+func SaidAloud(say, text string, withText bool) string {
+	if strings.TrimSpace(say) == "" {
+		say = text
+	}
+	out := "[as a voice note] " + say
+	if withText && text != say {
+		out += "\n" + text
+	}
+	return out
+}
+
 // Messenger sends a message under the policy: the platform's gateway.
 type Messenger interface {
 	Send(ctx context.Context, r Request) (Sent, error)

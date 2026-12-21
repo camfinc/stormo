@@ -469,7 +469,7 @@ func (b *Bus) send(sender string, req SendRequest) (*SendResult, error) {
 		}
 		if hop > b.o.Limits.MaxHops {
 			return nil, b.refuse(sender, "bus_hops", fmt.Sprintf("thread %d", root),
-				"thread %d already has %d messages, the most one thread takes. If this message moves the work on (a file to hand over, an answer, a new request), send it now in a new thread (msg_send without thread) and name message %d in it: nothing is blocked and no person is needed. Only if you two keep repeating yourselves, stop and tell a person what is unresolved", root, b.o.Limits.MaxHops, req.Thread)
+				"thread %d already has %d messages, the most one thread takes. If this message moves the work on (a file to hand over, an answer, a new request), send it now in a new thread (msg_send without thread, answers=[%d] when it answers that message) and name the old thread in it: nothing is blocked and no person is needed. Only if you two keep repeating yourselves, stop and tell a person what is unresolved", root, b.o.Limits.MaxHops, req.Thread)
 		}
 		thread = root
 	}

@@ -261,7 +261,10 @@ func TestSendRefusals(t *testing.T) {
 		t.Errorf("hop limit: %v", err)
 	}
 	// and what the refusal says works: the same message goes in a thread of its own
-	mustSend(t, f, "nova", SendRequest{To: "atlas", Subject: "pong, from the full thread", Body: "4"})
+	mustSend(t, f, "nova", SendRequest{To: "atlas", Subject: "pong, from the full thread", Body: "4", Answers: []int64{q.ID}})
+	if in, _ := f.bus.Inbox("nova", true, 0); len(in) > 0 && in[0].ID == q.ID {
+		t.Error("the message answered in a new thread is still open")
+	}
 	// Only parties to a thread reply in it or read it.
 	if _, err := f.bus.Send("scout", SendRequest{To: "atlas", Subject: "me too", Body: "x", Thread: q.ID}); err == nil || !strings.Contains(err.Error(), "not one you are part of") {
 		t.Errorf("outsider reply: %v", err)

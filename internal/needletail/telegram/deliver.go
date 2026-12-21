@@ -302,6 +302,7 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 				return messaging.Sent{}, err
 			}
 		}
+		text = messaging.SaidAloud(r.Voice.Say, text, withText)
 	} else if id, err = g.post(ctx, chat, topic, 0, text); err != nil {
 		return messaging.Sent{}, err
 	}

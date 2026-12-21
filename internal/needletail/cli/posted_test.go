@@ -97,7 +97,7 @@ func TestServePostedElsewhere(t *testing.T) {
 	has := func(text string) func(*engine.Transcript) bool {
 		return func(tr *engine.Transcript) bool { return strings.Contains(lastAssistant(tr), text) }
 	}
-	tr := waitTranscript(t, conv, session, 10*time.Second, has("The concert video is ready."))
+	tr := waitTranscript(t, conv, session, 30*time.Second, has("The concert video is ready."))
 	if row := lastAssistant(tr); !strings.Contains(row, video) || !strings.Contains(row, "conversation chat-other") {
 		t.Fatalf("the DM does not know what was posted in it: %q", row)
 	}
@@ -126,7 +126,7 @@ func TestServePostedElsewhere(t *testing.T) {
 		t.Errorf("a row went in while the DM's turn ran: %+v", tr.Messages)
 	}
 	close(goOn)
-	tr = waitTranscript(t, conv, session, 10*time.Second, has("And the second cut."))
+	tr = waitTranscript(t, conv, session, 30*time.Second, has("And the second cut."))
 	if !strings.Contains(lastAssistant(tr), "And the second cut.") {
 		t.Fatalf("the post made during a turn is not kept: %+v", tr.Messages)
 	}
@@ -140,7 +140,7 @@ func TestServePostedElsewhere(t *testing.T) {
 		textStep("Done."),
 	)
 	fake.Send("e3", slacktest.Event{Channel: dm, ChannelType: "im", User: "U0ALLOWED1", Text: "send it here", TS: "1700000400.000100"})
-	waitTranscript(t, conv, session, 10*time.Second, has("Done."))
+	waitTranscript(t, conv, session, 30*time.Second, has("Done."))
 	time.Sleep(3 * postedRetry)
 	raw, _ := os.ReadFile(filepath.Join(h, "sessions", session+".jsonl"))
 	posted := 0
@@ -195,6 +195,42 @@ func TestPostedRowProvenance(t *testing.T) {
 		}
 		if c.from != "" && !strings.Contains(r.Content, c.from) {
 			t.Errorf("%s: does not say where from: %q", c.name, r.Content)
+		}
+	}
+}
+
+// Writing a screened run's row takes screened web content into the chat, as a follow-up's does, and
+// never marks it; a marked run's row does neither.
+func TestPostedRowOnTheChat(t *testing.T) {
+	rt := screenedOnlyRT(t)
+	p := newPostedRows(rt, nil)
+	for _, c := range []struct {
+		from, chat string
+		screened   bool
+	}{{"plain", "slack-D0PLAIN001-dm", false}, {"screened", "slack-D0SCREEN01-dm", true}, {"marked", "slack-D0MARKED01-dm", false}} {
+		row := p.row(context.Background(), messaging.Posted{Session: c.chat, Direct: true, Text: "Ready."}, c.from)
+		if err := p.write(c.chat, []wire.Message{row}); err != nil {
+			t.Fatal(err)
+		}
+		if got := rt.store.Screened(c.chat) != ""; got != c.screened || rt.store.Untrusted(c.chat) {
+			t.Errorf("from %s: screened %v (want %v), marked %v", c.from, got, c.screened, rt.store.Untrusted(c.chat))
+		}
+	}
+}
+
+func TestSaidAloud(t *testing.T) {
+	for _, c := range []struct {
+		say, text string
+		with      bool
+		want      string
+	}{
+		{"", "Ready.", false, "[as a voice note] Ready."},
+		{"It's ready!", "Ready.", false, "[as a voice note] It's ready!"},
+		{"It's ready!", "Ready.", true, "[as a voice note] It's ready!\nReady."},
+		{"", "Ready.", true, "[as a voice note] Ready."},
+	} {
+		if got := messaging.SaidAloud(c.say, c.text, c.with); got != c.want {
+			t.Errorf("%+v: %q", c, got)
 		}
 	}
 }

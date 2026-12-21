@@ -332,6 +332,10 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 	case channel == "":
 		channel = g.o.HomeChannel
 	}
+	said := messaging.Posted{From: messaging.SessionOf(ctx), Text: text}
+	for _, f := range r.Files {
+		said.Files = append(said.Files, orDefault(f.Path, f.Name))
+	}
 	if r.Voice != nil {
 		if g.o.Speaker == nil {
 			return messaging.Sent{}, fmt.Errorf("%w: you have no voice", messaging.ErrRefused)
@@ -345,14 +349,11 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 		if err != nil {
 			return messaging.Sent{}, err
 		}
+		said.Text = messaging.SaidAloud(q.Say, text, withText)
 		if !withText {
 			text = ""
 		}
 		r.Files = append([]messaging.File{{Name: audio.Name, Data: audio.Data}}, r.Files...)
-	}
-	said := messaging.Posted{From: messaging.SessionOf(ctx), Text: text}
-	for _, f := range r.Files {
-		said.Files = append(said.Files, orDefault(f.Path, f.Name))
 	}
 	if len(r.Files) > 0 {
 		ts, err := g.postFiles(ctx, channel, thread, text, broadcast, r.Files)
