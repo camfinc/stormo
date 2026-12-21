@@ -8,7 +8,6 @@
 package scrubcheck
 
 import (
-	"regexp"
 	"strings"
 )
 
@@ -204,16 +203,28 @@ func Drawing(text string, start, end int) bool {
 		return pathData(body)
 	}
 	n, rest := numbers(body)
-	return rest == "" && n >= 4 && drawingAttr.MatchString(text[max(0, lo-24):lo])
+	return rest == "" && n >= 4 && drawingValue(text, lo)
 }
 
-// drawingAttr is what comes before the value of the two attributes that are bare numbers (a constant
-// may keep a viewBox: AVATAR_VIEWBOX).
-var drawingAttr = regexp.MustCompile(`(?i)(?:viewBox|(?:^|[\s,{"'\\])points)\\?["']?\s*[=:]\s*\{?\s*\\?$`)
+// drawingValue: the quote at text[at] opens the value of an attribute that is bare numbers: viewBox
+// (a constant may keep one: AVATAR_VIEWBOX) or points.
+func drawingValue(text string, at int) bool {
+	s := strings.TrimRight(text[:at], "\\")
+	s = strings.TrimRight(strings.TrimSuffix(strings.TrimRight(s, " "), "{"), " ")
+	if s == "" || s[len(s)-1] != '=' && s[len(s)-1] != ':' {
+		return false
+	}
+	s = strings.TrimRight(strings.TrimRight(s[:len(s)-1], " "), "\\\"'")
+	i := len(s)
+	for i > 0 && (isLetter(s[i-1]) || isDigit(s[i-1]) || s[i-1] == '_') {
+		i--
+	}
+	name := strings.ToLower(s[i:])
+	return name == "viewbox" || strings.HasSuffix(name, "_viewbox") || name == "points"
+}
 
-// pathArgs is how many numbers each path command takes, or a multiple of it. An arc's flags may be
-// written together with what follows them, so its count is not checked.
-var pathArgs = map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'T': 2, 'A': 1, 'Z': 0}
+// pathArgs is how many numbers each path command takes, or a multiple of it (an arc's: arcs).
+var pathArgs = map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'T': 2, 'A': 7, 'Z': 0}
 
 // pathData: s is SVG path data: a move, then at least one more command, each with its numbers.
 func pathData(s string) bool {
@@ -227,6 +238,9 @@ func pathData(s string) bool {
 			return false
 		}
 		n, rest := numbers(s[1:])
+		if per == 7 {
+			n, rest = arcs(s[1:])
+		}
 		if per == 0 && n != 0 || per > 0 && (n == 0 || n%per != 0) {
 			return false
 		}
@@ -236,28 +250,67 @@ func pathData(s string) bool {
 	return commands > 1
 }
 
-// numbers counts the numbers s starts with, spaces and commas between them, and is what follows.
-func numbers(s string) (int, string) {
-	n := 0
-	for {
-		s = strings.TrimLeft(s, " ,\t\r\n")
-		i, digits, point := 0, 0, false
-		if i < len(s) && s[i] == '-' {
-			i++
-		}
-		for ; i < len(s) && (isDigit(s[i]) || s[i] == '.' && !point); i++ {
-			if s[i] == '.' {
-				point = true
-			} else {
-				digits++
+// arcs is numbers for an arc: two radii and a turn, two flags (0 or 1, which may be written together
+// with what follows them), and a point.
+func arcs(s string) (int, string) {
+	for n := 0; ; n += 7 {
+		rest, ok := upTo(s, 3)
+		for range 2 {
+			rest = strings.TrimLeft(rest, " ,\t\r\n")
+			if ok = ok && rest != "" && (rest[0] == '0' || rest[0] == '1'); ok {
+				rest = rest[1:]
 			}
 		}
-		if digits == 0 {
-			return n, s
+		if ok {
+			rest, ok = upTo(rest, 2)
 		}
-		s = s[i:]
-		n++
+		if !ok {
+			return n, strings.TrimLeft(s, " ,\t\r\n")
+		}
+		s = rest
 	}
+}
+
+// upTo is s past its first n numbers; false when it has not as many.
+func upTo(s string, n int) (string, bool) {
+	for range n {
+		var ok bool
+		if s, ok = number(s); !ok {
+			return s, false
+		}
+	}
+	return s, true
+}
+
+// numbers counts the numbers s starts with, spaces and commas between them, and is what follows.
+func numbers(s string) (int, string) {
+	for n := 0; ; n++ {
+		rest, ok := number(s)
+		if !ok {
+			return n, rest
+		}
+		s = rest
+	}
+}
+
+// number is s past the number it starts with, and whether it does; spaces and commas before it go.
+func number(s string) (string, bool) {
+	s = strings.TrimLeft(s, " ,\t\r\n")
+	i, digits, point := 0, 0, false
+	if i < len(s) && s[i] == '-' {
+		i++
+	}
+	for ; i < len(s) && (isDigit(s[i]) || s[i] == '.' && !point); i++ {
+		if s[i] == '.' {
+			point = true
+		} else {
+			digits++
+		}
+	}
+	if digits == 0 {
+		return s, false
+	}
+	return s[i:], true
 }
 
 func isQuote(c byte) bool { return c == '"' || c == '\'' || c == '`' }

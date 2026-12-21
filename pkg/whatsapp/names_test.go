@@ -128,7 +128,7 @@ func TestNoNumberReachesTheAgent(t *testing.T) {
 	r.Info.ID = "in-25"
 	c.handle(ctx, r)
 	noAddress(t, "reply to a document", last()) // carl's bare number is his key: he is on the list
-	if !strings.Contains(last(), "[document] … … carl.pdf") {
+	if !strings.Contains(last(), "[document] anna … carl.pdf") {
 		t.Errorf("reply to a document = %q", last())
 	}
 
@@ -256,6 +256,17 @@ func TestNamesEdges(t *testing.T) {
 	if got := n.Name("29812345"); got != "…" {
 		t.Errorf("a bare number as a name = %q", got)
 	}
+	for in, want := range map[string]string{
+		"393338888888.pdf": "carl.pdf", "39 333 888 8888.pdf": "carl.pdf", "15550002222.pdf": "….pdf", "+1 555 000 2222.pdf": "….pdf",
+		"244000000000001@lid.jpg": "….jpg", "plan 20261221.pdf": "plan 20261221.pdf", "IMG_202612211430.jpg": "IMG_202612211430.jpg", "1790000000000.png": "1790000000000.png",
+	} {
+		if got := n.file(in); got != want {
+			t.Errorf("file(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := n.text("g", "[document] call +393338888888 today", nil); got != "[document] call +393338888888 today" {
+		t.Errorf("a caption = %q", got)
+	}
 	later := testNames(t, "carl: \"+15550001111\"\n")
 	during := WithNames(ctx, n)
 	c.UseNames(func() Names { return later })
@@ -275,7 +286,7 @@ func TestReadWithLIDTagsDoesNotWaitForItself(t *testing.T) {
 		}
 		return ""
 	}
-	for i := range 3 {
+	for i := range 12 {
 		c.log(context.Background(), group.String(), Line{ID: fmt.Sprint("l", i), At: time.Now(), Number: member.User, Text: "@" + hiddenLID + strings.Repeat(" x", 3000)})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -285,5 +296,15 @@ func TestReadWithLIDTagsDoesNotWaitForItself(t *testing.T) {
 	}
 	if text, _ := c.chatContext(ctx, group.String(), "other", true); !strings.Contains(text, contacts.GuestPrefix) {
 		t.Errorf("context = %q", text)
+	}
+}
+
+// What one tag became is never read as another's number.
+func TestTaggedOnce(t *testing.T) {
+	ann := tag{Number: "+15550001111", As: "ann", JID: types.NewJID("244000000000002", types.HiddenUserServer)}
+	bob := tag{Number: "+244000000000002", As: "bob", JID: types.NewJID("244000000000003", types.HiddenUserServer)}
+	sent, shown := tagged("@ann please confirm", []tag{ann, bob})
+	if sent != "@244000000000002 please confirm @244000000000003" || shown != "@+15550001111 please confirm @+244000000000002" {
+		t.Errorf("sent %q, shown %q", sent, shown)
 	}
 }

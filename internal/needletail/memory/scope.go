@@ -116,16 +116,20 @@ func (s *Store) scopeOf(r *Record) (scope, conv string) {
 	return "", ""
 }
 
-// private is the kinds of found that keep a record out of the agent-wide ones: all but those the
-// instance lets be anywhere.
+// open are the kinds an agent-wide record may hold here: those the instance lets be anywhere, and those
+// that are no personal data.
+func (s *Store) open() []string { return slices.Concat(s.Anywhere, s.Off) }
+
+// private is the kinds of found that keep a record out of the agent-wide ones: all but the open.
 func (s *Store) private(found []string) []string {
-	return slices.DeleteFunc(slices.Clone(found), func(k string) bool { return slices.Contains(s.Anywhere, k) })
+	return slices.DeleteFunc(slices.Clone(found), func(k string) bool { return slices.Contains(s.open(), k) })
 }
 
-// pii is the kinds of personal data in text, but those that are off here.
+// pii is the kinds of private data in text. The open ones are not looked for, so none hides another
+// it overlaps (a phone number that is part of an address).
 func (s *Store) pii(text string) []string {
 	var out []string
-	for _, h := range hits(text, s.Off) {
+	for _, h := range hits(text, s.open()) {
 		if !slices.Contains(out, h.kind) {
 			out = append(out, h.kind)
 		}
@@ -152,7 +156,7 @@ func (s *Store) whyNotAgentWide(err error, kind, text string) error {
 		return err
 	}
 	var what []string
-	for _, h := range hits(text, s.Off) {
+	for _, h := range hits(text, s.open()) {
 		if h.kind != "secret" && len(s.private([]string{h.kind})) > 0 && len(what) < 5 {
 			what = append(what, fmt.Sprintf("%s %q", h.kind, h.text))
 		}

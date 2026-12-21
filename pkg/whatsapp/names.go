@@ -103,6 +103,10 @@ var (
 	// tagToken is a tag as WhatsApp (and this package's log) writes one in a text: @ and the person's
 	// number or LID. The log cuts long texts, so a cut one counts too.
 	tagToken = regexp.MustCompile(`@\+?\d{6,20}`)
+	// namedDocument is the line of a document without a caption (its file's name).
+	namedDocument = regexp.MustCompile(`^\[document\] [^\n]*\.[A-Za-z0-9]{1,5}$`)
+	// dateRun opens a file name's date (20261221…), which is digits as a phone number is.
+	dateRun  = regexp.MustCompile(`^20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])`)
 	digitRun = regexp.MustCompile(`\d+`)
 	// numberRun is digits that may be a phone number, written with its separators or not.
 	numberRun = regexp.MustCompile(`\+?\d[\d\s().-]{5,}\d`)
@@ -144,7 +148,7 @@ func (n Names) Name(name string) string {
 		return name
 	}
 	name = numberRun.ReplaceAllStringFunc(jidInText.ReplaceAllString(name, "…"), func(m string) string {
-		if m[0] == '+' || digitsIn(m) >= 9 || digitsIn(m) == len(m) {
+		if m[0] == '+' || digitsIn(m) >= 9 || digitsIn(m) == len(m) || n.Book.Key(digits(m)) != "" {
 			return "…"
 		}
 		return m // a date, not a phone number
@@ -152,34 +156,48 @@ func (n Names) Name(name string) string {
 	return strings.Join(strings.Fields(strings.NewReplacer("(", " ", ")", " ", "[", " ", "]", " ").Replace(name)), " ")
 }
 
-func digitsIn(s string) int {
-	n := 0
-	for _, c := range s {
-		if c >= '0' && c <= '9' {
-			n++
+func digitsIn(s string) int { return len(digits(s)) }
+
+// digits is s's digits alone.
+func digits(s string) string {
+	return strings.Map(func(c rune) rune {
+		if c < '0' || c > '9' {
+			return -1
 		}
-	}
-	return n
+		return c
+	}, s)
 }
 
-// file is a file's name as it may be shown: a number is left out when it is written as one (+), is
-// an address, or is someone's of the list; other digits are dates and ids.
+// file is a file's name as it may be shown: someone of the list goes by their key, and a number is
+// left out when it is written as one (+), is an address, or has the 11 or 12 digits of a number with
+// its country code; other digits are dates and ids.
 func (n Names) file(name string) string {
 	if !n.On {
 		return name
 	}
 	return numberRun.ReplaceAllStringFunc(jidInText.ReplaceAllString(name, "…"), func(m string) string {
+		if k := n.Book.Key(digits(m)); k != "" {
+			return k
+		}
 		if m[0] == '+' {
 			return "…"
 		}
-		return digitRun.ReplaceAllStringFunc(m, func(d string) string { return orElse(n.Book.Key(d), d) })
+		return digitRun.ReplaceAllStringFunc(m, func(d string) string {
+			if k := n.Book.Key(d); k != "" {
+				return k
+			}
+			if len(d) >= 11 && len(d) <= 12 && !dateRun.MatchString(d) {
+				return "…"
+			}
+			return d
+		})
 	})
 }
 
 // text is a message's text as it may be shown (tags): one the connector wrote for a document without
 // a caption is the file's name.
 func (n Names) text(scope, text string, pn func(lid string) string) string {
-	if strings.HasPrefix(text, "[document] ") {
+	if namedDocument.MatchString(text) {
 		text = n.file(text)
 	}
 	return n.tags(scope, text, pn)
@@ -208,7 +226,7 @@ func (n Names) Plain(s string) string {
 	if !n.On {
 		return s
 	}
-	return addressRun.ReplaceAllString(s, "(their address)")
+	return addressRun.ReplaceAllString(jidInText.ReplaceAllString(s, "(their address)"), "(their address)")
 }
 
 type namesKey struct{}

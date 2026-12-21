@@ -40,6 +40,9 @@ func contactsCmd(inst *instance.Instance, sub string) error {
 	}
 	may := map[string][]string{}
 	for _, id := range manifest.AgentIDs(inst.Root) {
+		if _, err := manifest.Load(inst.Root, id, inst.Names.Secret); err != nil {
+			return err
+		}
 		p := core.WhatsAppPolicy(inst, id)
 		for _, addr := range slices.Concat(p.Users, p.Groups) {
 			if c := contacts.Canonical(addr); c != "" {

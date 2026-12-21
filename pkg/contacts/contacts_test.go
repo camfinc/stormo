@@ -131,6 +131,7 @@ func TestLive(t *testing.T) {
 		t.Error("a change that kept the file's size and time was missed")
 	}
 	// a file that cannot be read for a moment
+	write("anna: \"+15550005555\"")
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -140,8 +141,14 @@ func TestLive(t *testing.T) {
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := l.Book(); b.Address("anna") != "+15550004444" {
+	if b, _ := l.Book(); b.Address("anna") != "+15550005555" {
 		t.Error("not read again")
+	}
+	// the first list counts from the start, asked for or not
+	early := Watch(root, nil)
+	write("anna: \"" + salesID + "\"")
+	if b, _ := early.Book(); b.Address("anna") != "+15550005555" {
+		t.Error("a key changed what it names before the first question")
 	}
 	// taken away: no contact keys
 	if err := os.Remove(path); err != nil {

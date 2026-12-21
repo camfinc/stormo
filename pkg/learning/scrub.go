@@ -25,7 +25,11 @@ type scrubRule struct {
 }
 
 // Scrubber redacts with the engine's generic rules plus the instance's token prefixes and rules.
-type Scrubber struct{ rules []scrubRule }
+type Scrubber struct {
+	rules []scrubRule
+	// chosen: the instance has choices per kind (scrub.kinds), so a secret must be told apart.
+	chosen bool
+}
 
 var nonAlnum = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
@@ -64,30 +68,38 @@ func NewScrubber(inst *instance.Instance) *Scrubber {
 	}
 	// a kind the instance says is no personal data of its (scrub.kinds: off); never a secret
 	rules = slices.DeleteFunc(rules, func(r scrubRule) bool { return r.kind != "secret" && inst.ScrubKinds[r.kind].Off })
-	if len(inst.ScrubKinds) > 0 {
-		// where some kinds are let through masked, what is a secret is found as one first
-		slices.SortStableFunc(rules, func(a, b scrubRule) int { return rank(a) - rank(b) })
-	}
-	return &Scrubber{rules: rules}
-}
-
-func rank(r scrubRule) int {
-	if r.kind == "secret" {
-		return 0
-	}
-	return 1
+	return &Scrubber{rules: rules, chosen: len(inst.ScrubKinds) > 0}
 }
 
 // Scrub returns the redacted text and the sorted finding kinds.
 func (s *Scrubber) Scrub(input string) (string, []string) {
 	found := map[string]bool{}
 	text := s.scrub(input, func(kind, _ string) { found[kind] = true })
+	if s.chosen && !found["secret"] && s.secret(input) {
+		// part of it was masked as a lighter kind, one the instance may let through: it is still a secret
+		found["secret"] = true
+	}
 	kinds := make([]string, 0, len(found))
 	for k := range found {
 		kinds = append(kinds, k)
 	}
 	sort.Strings(kinds)
 	return text, kinds
+}
+
+// secret: one of the secret rules finds something in input as it was written.
+func (s *Scrubber) secret(input string) bool {
+	for _, r := range s.rules {
+		if r.kind != "secret" {
+			continue
+		}
+		for _, loc := range r.re.FindAllStringIndex(input, -1) {
+			if r.hit(input, loc[0], loc[1]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Hidden is a text Scrub replaces, and the kind it was found as.

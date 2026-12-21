@@ -173,7 +173,9 @@ const person = "person"
 
 // Watch opens root's list; bad is told why a version of the file was not taken (nil: nobody).
 func Watch(root string, bad func(error)) *Live {
-	return &Live{root: root, bad: bad, was: map[string]string{}}
+	l := &Live{root: root, bad: bad, was: map[string]string{}}
+	l.Book() // what each key names from the start, before anyone asks
+	return l
 }
 
 // names is what a contact's key names, as Live.was keeps it.

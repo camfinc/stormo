@@ -26,6 +26,10 @@ func TestDrawing(t *testing.T) {
 		{`<svg viewBox="0 0 1 1" cc="4111 1111 1111 1111">`, "4111 1111 1111 1111", false},
 		{`rewardPoints="415 555 0123 40"`, "415 555 0123", false},
 		{`the points "10 415 555 0123"`, "415 555 0123", false},
+		{`<input paymentReviewBox="4111 1111 1111 1111">`, "4111 1111 1111 1111", false},
+		{`rewardPoints=                 "4111 1111 1111 1111"`, "4111 1111 1111 1111", false},
+		{`note="M 10 20 A 4111 1111 1111 1111"`, "4111 1111 1111 1111", false}, // no arc takes four
+		{`d="M10 20A300 1200 0 0130 415"`, "300 1200", true},                   // an arc's flags glued to its point
 		// one command, none, or a letter that opens no path
 		{`d="M415 555 0123"`, "415 555 0123", false},
 		{`tel="415 555 0123"`, "415 555 0123", false},

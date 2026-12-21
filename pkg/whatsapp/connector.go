@@ -1417,6 +1417,7 @@ func parts(e *events.Message, in Inbound) []part {
 // that could not be fetched (media WhatsApp no longer serves).
 func (c *Connector) photos(ctx context.Context, e *events.Message, in Inbound) (images []Image, note string) {
 	for _, p := range parts(e, in) {
+		p.name = c.namesOf(ctx).file(p.name) // before it is cut: half an address does not look like one
 		if p.kind != "photo" {
 			continue
 		}
@@ -1433,7 +1434,7 @@ func (c *Connector) photos(ctx context.Context, e *events.Message, in Inbound) (
 		if p.quoted {
 			prefix = "quoted-photo"
 		}
-		images = append(images, Image{Name: c.namesOf(ctx).file(p.fileName(prefix)), Data: data, MIME: p.mime, Marked: p.marked})
+		images = append(images, Image{Name: p.fileName(prefix), Data: data, MIME: p.mime, Marked: p.marked})
 	}
 	return images, note
 }
@@ -1446,6 +1447,7 @@ func (c *Connector) keepFiles(ctx context.Context, e *events.Message, in Inbound
 	keep := c.keep
 	c.mu.Unlock()
 	for _, p := range parts(e, in) {
+		p.name = c.namesOf(ctx).file(p.name) // before it is cut: half an address does not look like one
 		if p.kind == "photo" {
 			continue
 		}
@@ -1460,7 +1462,7 @@ func (c *Connector) keepFiles(ctx context.Context, e *events.Message, in Inbound
 			if p.quoted {
 				prefix = "quoted-" + p.kind
 			}
-			k, err = keep(ctx, Kept{Kind: p.kind, Name: c.namesOf(ctx).file(p.fileName(prefix)), MIME: p.mime, Marked: p.marked, Quoted: p.quoted},
+			k, err = keep(ctx, Kept{Kind: p.kind, Name: p.fileName(prefix), MIME: p.mime, Marked: p.marked, Quoted: p.quoted},
 				func(f *os.File) error { return c.downloadTo(ctx, p.msg, capped{f, maxKeptBytes}) })
 		}
 		if err != nil {

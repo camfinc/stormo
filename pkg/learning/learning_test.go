@@ -247,12 +247,14 @@ func TestScrubSlackKeepsEarlierIDs(t *testing.T) {
 	}
 }
 
-// Where a kind is let through masked, an instance's own secret is found first: masked as part of
-// something lighter, it would not hold what carries it.
-func TestSecretsBeforeMaskedKinds(t *testing.T) {
-	inst := &instance.Instance{ScrubRules: []instance.ScrubRule{{Kind: "secret", Pattern: `PIN-[0-9]{11}`}},
-		ScrubKinds: map[string]instance.ScrubKind{"phone": {MaskLessons: true}}}
-	if text, kinds := NewScrubber(inst).Scrub("PIN-15551234567"); text != "[SECRET]" || len(inst.Holds(kinds)) != 1 {
-		t.Errorf("%q %v", text, kinds)
+// Where kinds are let through masked, a secret that a lighter kind masked part of is still reported
+// as one, so it holds what carries it; the text is masked as it always was.
+func TestSecretsUnderMaskedKinds(t *testing.T) {
+	inst := &instance.Instance{ScrubRules: []instance.ScrubRule{{Kind: "secret", Pattern: `PIN-[0-9]{4,11}`}},
+		ScrubKinds: map[string]instance.ScrubKind{"phone": {MaskLessons: true}, "email": {MaskLessons: true}}}
+	for in, want := range map[string]string{"PIN-15551234567": "PIN-[PHONE]", "alice.smith+PIN-1234@company.co": "[EMAIL]", "PIN-1234": "[SECRET]"} {
+		if text, kinds := NewScrubber(inst).Scrub(in); text != want || !slices.Equal(inst.Holds(kinds), []string{"secret"}) {
+			t.Errorf("%q: %q %v", in, text, kinds)
+		}
 	}
 }

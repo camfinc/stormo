@@ -57,62 +57,65 @@ func mentionJID(ps []types.GroupParticipant, digits string, lid types.JID) (type
 
 // tagged is text as sent, with each tag written @<their id in the group> where the text writes
 // @+number, @number or @<the name the agent wrote them by> (after the text when it does not), and as
-// kept in the chat's log (the numbers).
+// kept in the chat's log (the numbers). One pass over the text as written, the longest name that
+// fits first, so what a tag became is never read as another.
 func tagged(text string, tags []tag) (sent, shown string) {
-	sent, shown = text, text
-	for _, t := range tags {
-		forms := []string{}
+	type form struct {
+		as  string
+		tag int
+	}
+	var forms []form
+	for i, t := range tags {
 		if d := strings.TrimPrefix(t.Number, "+"); d != "" {
-			forms = append(forms, "+"+d, d)
+			forms = append(forms, form{"+" + d, i}, form{d, i})
 		}
 		if t.As != "" {
-			forms = append(forms, t.As)
+			forms = append(forms, form{t.As, i})
 		}
-		s, ok := replaceTags(sent, forms, t.JID.User)
-		if !ok {
-			sent += " @" + t.JID.User
-			shown += " @" + t.ref()
-			continue
-		}
-		sent = s
-		shown, _ = replaceTags(shown, forms, t.ref())
 	}
-	return sent, shown
-}
-
-// replaceTags is text with each @form (the longest of forms that fits) written @with, and whether
-// there was one. A name counts only whole: not inside an address, nor the start of a longer word or
-// key. A number counts wherever its @ is, up to its last digit.
-func replaceTags(text string, forms []string, with string) (string, bool) {
-	var b strings.Builder
-	found := false
+	var out, log strings.Builder
+	written := make([]bool, len(tags))
 	for i := 0; i < len(text); {
-		n := 0
+		best := form{tag: -1}
 		if text[i] == '@' {
 			for _, f := range forms {
-				rest, ok := strings.CutPrefix(text[i+1:], f)
-				if !ok || len(f) <= n {
-					continue
-				}
-				if f[0] == '+' || isDigit(f[0]) {
-					ok = rest == "" || !wordByte(rest[0]) || rest[0] >= 0x80
-				} else {
-					ok = (i == 0 || !wordByte(text[i-1])) && endsWord(rest)
-				}
-				if ok {
-					n = len(f)
+				if len(f.as) > len(best.as) && tagAt(text, i, f.as) {
+					best = f
 				}
 			}
 		}
-		if n > 0 {
-			b.WriteString("@" + with)
-			i, found = i+1+n, true
+		if best.tag < 0 {
+			out.WriteByte(text[i])
+			log.WriteByte(text[i])
+			i++
 			continue
 		}
-		b.WriteByte(text[i])
-		i++
+		t := tags[best.tag]
+		out.WriteString("@" + t.JID.User)
+		log.WriteString("@" + t.ref())
+		written[best.tag] = true
+		i += 1 + len(best.as)
 	}
-	return b.String(), found
+	for i, t := range tags {
+		if !written[i] {
+			out.WriteString(" @" + t.JID.User)
+			log.WriteString(" @" + t.ref())
+		}
+	}
+	return out.String(), log.String()
+}
+
+// tagAt: the @ at text[i] tags name. A name counts only whole: not inside an address, nor the start
+// of a longer word or key. A number counts wherever its @ is, up to its last digit.
+func tagAt(text string, i int, name string) bool {
+	rest, ok := strings.CutPrefix(text[i+1:], name)
+	if !ok {
+		return false
+	}
+	if name[0] == '+' || isDigit(name[0]) {
+		return rest == "" || !wordByte(rest[0]) || rest[0] >= 0x80
+	}
+	return (i == 0 || !wordByte(text[i-1])) && endsWord(rest)
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }

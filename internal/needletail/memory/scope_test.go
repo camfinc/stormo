@@ -222,8 +222,21 @@ func TestScopeOff(t *testing.T) {
 	if r, err := s.Save(SaveOptions{Text: "Orders go to orders@acme-mail.co.", Audience: job}); err != nil || r.Scope != ScopeAgent {
 		t.Errorf("email = %+v %v", r, err)
 	}
-	if _, err := s.Save(SaveOptions{Text: "The chat is 15551234567@s.whatsapp.net.", Audience: job}); !errors.Is(err, ErrAgentWide) {
-		t.Errorf("a phone in an address: %v", err)
+	r, err := s.Save(SaveOptions{Text: "Invoices go to billing@acme-mail.co.", Audience: job, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Pin(job, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err := s.Unpin(job, r.ID); err != nil || v.Scope != ScopeAgent {
+		t.Errorf("unpinned = %+v %v", v, err)
+	}
+	for range 2 {
+		if _, err := s.Save(SaveOptions{Text: "The chat is 15551234567@s.whatsapp.net.", Audience: job}); !errors.Is(err, ErrAgentWide) {
+			t.Errorf("a phone in an address: %v", err)
+		}
+		s.Off, s.Anywhere = nil, []string{"email"}
 	}
 }
 
