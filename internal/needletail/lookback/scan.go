@@ -39,6 +39,7 @@ type header struct {
 	Parent    string `json:"parent"`
 	Source    string `json:"source"`
 	Untrusted bool   `json:"untrusted"`
+	Screened  string `json:"screened"`
 }
 
 type row struct {
@@ -58,14 +59,18 @@ type row struct {
 var cronID = regexp.MustCompile(`^cron-([0-9a-f]{12})-`)
 
 // Scan reads the session files in dir (read only: a serving runtime may be appending) and
-// reports the programs written since since.
+// reports the programs written since since. A conversation is a lineage (a compacted session
+// and the ones that continue it, by their parents): it counts once, its job is its first
+// session's, a call compaction carried into the next session counts once, and a mark or screened
+// content anywhere in it classes all of it.
 func Scan(dir string, since time.Time) (*Report, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	heads := map[string]header{}
-	var recent []string
+	files := map[string]string{}
+	recent := map[string]bool{}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
 			continue
@@ -74,22 +79,44 @@ func Scan(dir string, since time.Time) (*Report, error) {
 		if err != nil || h.ID == "" {
 			continue
 		}
-		heads[h.ID] = h
+		heads[h.ID], files[h.ID] = h, e.Name()
 		if info, err := e.Info(); err == nil && !info.ModTime().Before(since) {
-			recent = append(recent, e.Name())
+			recent[h.ID] = true
 		}
+	}
+	lineages := map[string][]string{}
+	for id := range heads {
+		root := rootOf(heads, id)
+		lineages[root] = append(lineages[root], id)
 	}
 	rep := &Report{Since: since.UTC().Format(time.RFC3339), Themes: []Theme{}, Jobs: []Job{}}
 	var uses []Use
 	type run struct{ programs, calls int }
 	runs := map[string][]run{}
-	for _, name := range recent {
-		h, rows, err := readSession(filepath.Join(dir, name))
-		if err != nil {
+	roots := make([]string, 0, len(lineages))
+	for root := range lineages {
+		roots = append(roots, root)
+	}
+	slices.Sort(roots)
+	for _, root := range roots {
+		ids := lineages[root]
+		if !slices.ContainsFunc(ids, func(id string) bool { return recent[id] }) {
 			continue
 		}
-		marked, screened, active := h.Untrusted, false, false
+		slices.SortFunc(ids, func(a, b string) int { return depth(heads, a) - depth(heads, b) })
+		var rows []row
+		marked, screened := false, false
+		for _, id := range ids {
+			h, rs, err := readSession(filepath.Join(dir, files[id]))
+			if err != nil {
+				continue
+			}
+			marked = marked || h.Untrusted
+			screened = screened || h.Screened != ""
+			rows = append(rows, rs...)
+		}
 		results := map[string]string{}
+		active := false
 		for _, r := range rows {
 			marked = marked || r.Untrusted
 			screened = screened || r.Screened
@@ -109,31 +136,34 @@ func Scan(dir string, since time.Time) (*Report, error) {
 			continue
 		}
 		job := ""
-		if m := cronID.FindStringSubmatch(h.ID); m != nil {
+		if m := cronID.FindStringSubmatch(root); m != nil {
 			job = m[1]
 		}
-		root := rootOf(heads, h.ID)
 		n := run{}
+		seen := map[string]bool{}
 		for _, r := range rows {
 			at, err := time.Parse(time.RFC3339Nano, r.At)
 			if err != nil || at.Before(since) {
 				continue
 			}
 			for _, c := range r.ToolCalls {
+				if c.ID != "" && seen[c.ID] {
+					continue // carried into the next session by compaction
+				}
+				seen[c.ID] = true
 				n.calls++
 				if c.Name != "terminal" {
 					continue
 				}
 				var a struct {
-					Command    string `json:"command"`
-					Background bool   `json:"background"`
+					Command string `json:"command"`
 				}
 				if json.Unmarshal([]byte(c.Arguments), &a) != nil {
 					continue
 				}
 				for _, p := range Programs(a.Command) {
 					n.programs++
-					uses = append(uses, Use{Program: p, Session: h.ID, Root: root, Job: job, At: at, Failed: failed(results[c.ID]), Screened: screened})
+					uses = append(uses, Use{Program: p, Session: root, Root: root, Job: job, At: at, Failed: failed(results[c.ID]), Screened: screened})
 				}
 			}
 		}
@@ -157,8 +187,24 @@ func Scan(dir string, since time.Time) (*Report, error) {
 		j.MedianCalls = median(calls)
 		rep.Jobs = append(rep.Jobs, j)
 	}
-	slices.SortFunc(rep.Jobs, func(a, b Job) int { return b.Programs - a.Programs })
+	slices.SortFunc(rep.Jobs, func(a, b Job) int {
+		if a.Programs != b.Programs {
+			return b.Programs - a.Programs
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	return rep, nil
+}
+
+// depth is how many parents id has (its place in its lineage).
+func depth(heads map[string]header, id string) int {
+	n, seen := 0, map[string]bool{}
+	for h, ok := heads[id]; ok && h.Parent != "" && !seen[id]; h, ok = heads[id] {
+		seen[id] = true
+		id = h.Parent
+		n++
+	}
+	return n
 }
 
 // failed reads a terminal result: a non-zero exit, a timeout or a cancel (and no result at all

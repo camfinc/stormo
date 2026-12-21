@@ -494,9 +494,12 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 			callID := c.ID
 			env.Show = func(name, mime string, data []byte) error {
 				if len(inputImages)+len(shown) >= MaxTurnImages {
-					// a scheduled run has no later turn: say how to see more in this one
-					return fmt.Errorf("not shown: this turn already shows %d images, the most one turn may (those it was sent included). "+
-						"To compare more now, combine them into one image (a contact sheet) and view that; else answer with what you have", MaxTurnImages)
+					// a scheduled run has no later turn: say what it can still do in this one (a
+					// contact sheet viewed now would be refused too: it is for before the limit)
+					return fmt.Errorf("not shown: this turn already shows %d images, the most one turn may (those it was sent included), "+
+						"and no more can be shown in it. Answer with what you have seen, or use what a tool can tell without seeing "+
+						"(sizes, names, metadata). Next time, combine images into one (a contact sheet) before showing them: each shown "+
+						"image says how many the turn has left", MaxTurnImages)
 				}
 				shown = append(shown, shownImage{after: callID, img: llm.Image{Name: name, MIME: mime, Data: data}})
 				return nil

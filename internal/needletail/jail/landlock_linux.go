@@ -40,7 +40,7 @@ func ABI() (int, error) {
 // abstract unix sockets and signals to the domain (no signal to a process outside it). Landlock
 // and no_new_privs are per thread: the caller locks its goroutine to the thread and execs from it.
 func Restrict(rules []Rule, abi int, noNet bool) error {
-	fd, err := ruleset(rules, abi, noNet)
+	fd, err := ruleset(rules, abi, noNet, true)
 	if err != nil {
 		return err
 	}
@@ -56,9 +56,11 @@ func Restrict(rules []Rule, abi int, noNet bool) error {
 
 // RestrictProcess is Restrict for every thread of the calling process at once (and those it
 // starts later, which inherit it), for a process that confines itself and execs nothing: the
-// binary is built without cgo, so syscall.AllThreadsSyscall can.
+// binary is built without cgo, so syscall.AllThreadsSyscall can. Signals are not scoped: on a
+// kernel without Landlock's erratum 2 a thread restricted first could not signal the others
+// still to be (AllThreadsSyscall signals each), and such a process signals no one.
 func RestrictProcess(rules []Rule, abi int, noNet bool) error {
-	fd, err := ruleset(rules, abi, noNet)
+	fd, err := ruleset(rules, abi, noNet, false)
 	if err != nil {
 		return err
 	}
@@ -72,8 +74,9 @@ func RestrictProcess(rules []Rule, abi int, noNet bool) error {
 	return nil
 }
 
-// ruleset is a Landlock ruleset with rules (a file descriptor the caller closes).
-func ruleset(rules []Rule, abi int, noNet bool) (int, error) {
+// ruleset is a Landlock ruleset with rules (a file descriptor the caller closes); noNet with
+// signals scopes signals too (ABI 6).
+func ruleset(rules []Rule, abi int, noNet, signals bool) (int, error) {
 	attr := unix.LandlockRulesetAttr{Handled_access_fs: Handled(abi)}
 	if noNet {
 		if abi < TaintedABI {
@@ -81,7 +84,10 @@ func ruleset(rules []Rule, abi int, noNet bool) (int, error) {
 		}
 		attr.Handled_access_net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 		if abi >= 6 {
-			attr.Scoped = unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | unix.LANDLOCK_SCOPE_SIGNAL
+			attr.Scoped = unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+			if signals {
+				attr.Scoped |= unix.LANDLOCK_SCOPE_SIGNAL
+			}
 		}
 	}
 	fd, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)

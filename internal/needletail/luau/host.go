@@ -89,7 +89,9 @@ type Runtime struct {
 	// SQLite makes the command of sqlite_query's helper (`needletail sqlite`, sqlite.go), set up
 	// to run (user, environment) and not started; nil: sqlite_query is unavailable.
 	SQLite func() *osexec.Cmd
-	Log    func(string)
+	// NoAudit: no audit lines (needletail luau run, trying a tool on a home it must not write).
+	NoAudit bool
+	Log     func(string)
 	// LuauTimeout bounds a tool's run, as the model calls it or luau_test does
 	// (limits.luau_timeout); ScriptTimeout a schedule's .luau script (limits.script_timeout). A
 	// header's timeout may only lower either; unset, each is DefaultTimeout.
@@ -318,7 +320,7 @@ func (c *Call) Call(ctx context.Context, name string, in []byte) []byte {
 
 // audit appends the call to logs/audit/<session>.jsonl (Raw: its arguments are hashed, not kept).
 func (c *Call) audit(binding, capability string, in []byte, out int, status string) {
-	if c.rt.Home == "" {
+	if c.rt.Home == "" || c.rt.NoAudit {
 		return
 	}
 	sum := sha256.Sum256(in)

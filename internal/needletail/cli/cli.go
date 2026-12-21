@@ -707,7 +707,7 @@ func luauRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "needletail luau run: %v\n", err)
 		return 1
 	}
-	lr := &luau.Runtime{Runner: eng, Home: dir, Grants: h.Caps, SQLite: sqliteHelper(nil)}
+	lr := &luau.Runtime{Runner: eng, Home: dir, Grants: h.Caps, SQLite: sqliteHelper(nil), NoAudit: true}
 	res, _, err := lr.Exec(ctx, luau.Exec{Name: h.Name, Session: "luau-run", Source: body, Header: h, Args: json.RawMessage(*in), DryRun: true})
 	if err != nil {
 		fmt.Fprintf(stderr, "needletail luau run: %v\n", err)
@@ -754,18 +754,16 @@ func lookbackCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "needletail lookback: %v\n", err)
 		return 1
 	}
+	if !*all {
+		rep.Themes = slices.DeleteFunc(rep.Themes, func(t lookback.Theme) bool { return !t.Repeated() })
+	}
 	if *asJSON {
 		b, _ := json.MarshalIndent(rep, "", "  ")
 		fmt.Fprintln(stdout, string(b))
 		return 0
 	}
 	fmt.Fprintf(stdout, "since %s: %d conversations read (%d marked, left out), %d inline programs\n", rep.Since, rep.Sessions, rep.Marked, rep.Programs)
-	shown := 0
 	for _, t := range rep.Themes {
-		if !*all && !t.Repeated() {
-			continue
-		}
-		shown++
 		fmt.Fprintf(stdout, "\n%s: %d programs (%d different) in %d conversations, %d jobs, %d days; %d failed",
 			t.Key, t.Programs, t.Distinct, t.Roots, t.Jobs, t.Days, t.Failed)
 		if t.Screened > 0 {
@@ -773,13 +771,13 @@ func lookbackCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "\n  ops: %s\n  first %s, last %s\n", strings.Join(t.Ops, ", "), t.First, t.Last)
 	}
-	if shown == 0 {
+	if len(rep.Themes) == 0 {
 		fmt.Fprintln(stdout, "\nno theme repeated (three conversations, two jobs or three days)")
 	}
 	if len(rep.Jobs) > 0 {
 		fmt.Fprintln(stdout, "\njobs: runs, runs with a program, programs a run, median tool calls a run")
 		for _, j := range rep.Jobs {
-			fmt.Fprintf(stdout, "  %s: %d runs, %d with a program, %.2f a run, %.0f calls\n", j.ID, j.Runs, j.RunsWithPrograms, j.ProgramsPerRun, j.MedianCalls)
+			fmt.Fprintf(stdout, "  %s: %d runs, %d with a program, %.2f a run, %.1f calls\n", j.ID, j.Runs, j.RunsWithPrograms, j.ProgramsPerRun, j.MedianCalls)
 		}
 	}
 	return 0

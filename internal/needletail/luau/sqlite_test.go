@@ -345,6 +345,31 @@ func TestSQLiteLimits(t *testing.T) {
 	if r.Err == nil {
 		t.Error("an endless query was not stopped")
 	}
+	// the answers enter the script: they count against the run's read quota
+	caps, err := NewCaps(readCaps, readCaps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := rt.NewCall("t", "s1", caps, false)
+	c.read = ReadQuota - 1500
+	if _, err := sqliteQuery(context.Background(), c, json.RawMessage(`{"path": "a.db", "sql": "SELECT 1 AS x"}`)); err != nil {
+		t.Fatalf("a small answer: %v", err)
+	}
+	if _, err := sqliteQuery(context.Background(), c, json.RawMessage(`{"path": "a.db", "sql": "SELECT printf('%.2000c', 'x') AS pad"}`)); err == nil || !strings.Contains(err.Error(), "quota") {
+		t.Errorf("an answer past the read quota: %v", err)
+	}
+	c.closeSQLite() // the run's end
+	// column names past their bound are refused, not a helper killed
+	long := strings.Repeat("c", 20<<10)
+	res, _ = exec(t, rt, readCaps, `return sqlite_query("a.db", "SELECT 1 AS `+long+`1, 2 AS `+long+`2")`)
+	if res.Err == nil || !strings.Contains(res.Err.Msg, "names") {
+		t.Errorf("long column names: %v", res.Err)
+	}
+	res, _ = exec(t, rt, readCaps, `return #sqlite_query("a.db", "SELECT 1 AS x").rows`)
+	if res.Err != nil {
+		t.Errorf("after the refusal: %v", res.Err)
+	}
+	waitHelpers(t)
 }
 
 // luau_test's dry run reads databases: a tool built on one can be tried.

@@ -86,6 +86,9 @@ func guard(f func()) (failed bool) {
 }
 
 func childErr(code, msg string) map[string]any {
+	if len(msg) > 4<<10 {
+		msg = msg[:4<<10] + "…"
+	}
 	return map[string]any{"error": map[string]string{"code": code, "msg": msg}}
 }
 
@@ -183,6 +186,10 @@ func sqliteRows(rows *sql.Rows) any {
 		}
 		seen[name] = true
 	}
+	head, _ := json.Marshal(cols)
+	if len(head) > maxSQLiteColumns {
+		return childErr("bad_args", fmt.Sprintf("the columns' names are over %d KB: name them shorter (AS)", maxSQLiteColumns>>10))
+	}
 	out, size, truncated := []json.RawMessage{}, 0, false
 	vals, ptrs := make([]any, len(cols)), make([]any, len(cols))
 	for i := range vals {
@@ -219,7 +226,7 @@ func sqliteRows(rows *sql.Rows) any {
 		if err != nil {
 			return childErr("bad_value", "a row holds a number JSON cannot carry (infinity)")
 		}
-		if size += len(b); size > maxSQLiteBytes {
+		if size += len(b) + 1; size > maxSQLiteBytes { // its comma
 			truncated = true
 			break
 		}

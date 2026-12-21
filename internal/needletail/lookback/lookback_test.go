@@ -33,6 +33,11 @@ print(s.totals(rows), s.median(rows))`)
 		{"an unquoted heredoc, tabs stripped", "python3 <<-EOF\n" + py + "\tEOF", []string{"python"}, nil, nil},
 		{"-c", `python3 -c "` + strings.ReplaceAll(py, `"`, `\"`) + `"`, []string{"python"}, []string{"module:shop_lib", "shop.db"}, nil},
 		{"a file written and run", "cat > /tmp/x.py <<'EOF'\n" + py + "EOF\npython3 /tmp/x.py", []string{"python"}, nil, nil},
+		{"a file written, the redirect after the marker", "cat <<'EOF' > x.py\n" + py + "EOF\ncd . && python3 x.py --all", []string{"python"}, nil, nil},
+		{"a file written and not run (a draft)", "cat > draft.py <<'EOF'\n" + py + "EOF\nls", nil, nil, nil},
+		{"a -c example inside a heredoc's body", "cat > notes.md <<'EOF'\n" + `Run: python3 -c "` + strings.ReplaceAll(py, `"`, `'`) + `"` + "\nEOF", nil, nil, nil},
+		{"-c with its database outside the script", `sqlite_tool=1 python3 -c "` + strings.ReplaceAll(pad(`import sqlite3, sys
+print(sqlite3.connect(sys.argv[1]).execute('SELECT 1 FROM orders').fetchall())`), `"`, `'`) + `" data/shop.db`, []string{"python"}, []string{"shop.db"}, []string{"table:orders"}},
 		{"sqlite3's heredoc", "sqlite3 shop.db <<'SQL'\n" + pad("SELECT id FROM orders;") + "SQL", []string{"sqlite"}, []string{"shop.db"}, []string{"table:orders"}},
 		{"node -e", `node -e '` + pad(`const lib = require("./lib/render.js"); lib.frame(1); fetch("https://api.example.com/v1")`) + `'`, []string{"node"},
 			[]string{"host:api.example.com", "module:render"}, []string{"render.frame"}},
@@ -132,9 +137,18 @@ func TestScan(t *testing.T) {
 		terminal("c1", at(0), script), result("c1", at(0), 0))
 	session(t, dir, "cron-aaaaaaaaaaaa-20261211T120000", map[string]any{"source": "cron"},
 		terminal("c1", at(1), script), result("c1", at(1), 1), map[string]any{"role": "assistant", "at": at(1), "content": "done"})
-	// a conversation continued after compaction: one root
+	// a conversation continued after compaction: one conversation, and the call compaction
+	// carried into the next session (c1, as it was) counts once
 	session(t, dir, "dm-1", map[string]any{"source": "slack"}, terminal("c1", at(2), script), result("c1", at(2), 0))
-	session(t, dir, "dm-1-b", map[string]any{"source": "slack", "parent": "dm-1"}, terminal("c2", at(3), script), result("c2", at(3), 0))
+	session(t, dir, "dm-1-b", map[string]any{"source": "slack", "parent": "dm-1"}, map[string]any{"role": "system", "at": at(3), "content": "summary"},
+		terminal("c1", at(2), script), result("c1", at(2), 0), terminal("c2", at(3), script), result("c2", at(3), 0))
+	// a scheduled run compacted: its child (a new name) is still the job's run
+	session(t, dir, "cron-bbbbbbbbbbbb-20261212T120000", map[string]any{"source": "cron"}, map[string]any{"role": "user", "at": at(2), "content": "go"})
+	session(t, dir, "20261212_130000_abcdef", map[string]any{"source": "cron", "parent": "cron-bbbbbbbbbbbb-20261212T120000"},
+		map[string]any{"role": "assistant", "at": at(2), "content": "done"})
+	// marked in its continuation: the whole conversation is left out, its first session too
+	session(t, dir, "dm-3", map[string]any{"source": "slack"}, terminal("c1", at(2), script), result("c1", at(2), 0))
+	session(t, dir, "dm-3-b", map[string]any{"source": "slack", "parent": "dm-3", "untrusted": true}, map[string]any{"role": "system", "at": at(3), "content": "summary"})
 	// marked: left out, whatever it ran
 	session(t, dir, "dm-2", map[string]any{"source": "slack"}, map[string]any{"role": "user", "at": at(2), "content": "x", "untrusted": true},
 		terminal("c1", at(2), script))
@@ -152,8 +166,8 @@ func TestScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Sessions != 5 || rep.Marked != 1 || rep.Programs != 4 {
-		t.Errorf("sessions %d (want 5), marked %d (1), programs %d (4)", rep.Sessions, rep.Marked, rep.Programs)
+	if rep.Sessions != 6 || rep.Marked != 2 || rep.Programs != 4 {
+		t.Errorf("conversations %d (want 6), marked %d (2), programs %d (4)", rep.Sessions, rep.Marked, rep.Programs)
 	}
 	if len(rep.Themes) != 1 {
 		t.Fatalf("themes %+v", rep.Themes)
@@ -162,7 +176,8 @@ func TestScan(t *testing.T) {
 	if th.Roots != 3 || th.Jobs != 1 || th.Days != 4 || th.Failed != 1 || th.Distinct != 1 {
 		t.Errorf("theme %+v (want 3 conversations, 1 job, 4 days, 1 failed, 1 text)", th)
 	}
-	if len(rep.Jobs) != 1 || rep.Jobs[0].ID != "aaaaaaaaaaaa" || rep.Jobs[0].Runs != 2 || rep.Jobs[0].ProgramsPerRun != 1 || rep.Jobs[0].MedianCalls != 1 {
+	if len(rep.Jobs) != 2 || rep.Jobs[0].ID != "aaaaaaaaaaaa" || rep.Jobs[0].Runs != 2 || rep.Jobs[0].ProgramsPerRun != 1 || rep.Jobs[0].MedianCalls != 1 ||
+		rep.Jobs[1].ID != "bbbbbbbbbbbb" || rep.Jobs[1].Runs != 1 {
 		t.Errorf("jobs %+v", rep.Jobs)
 	}
 }

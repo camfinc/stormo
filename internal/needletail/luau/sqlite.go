@@ -27,17 +27,19 @@ import (
 const (
 	maxSQLiteDB       = 64 << 20 // one database
 	maxSQLiteOpen     = 2        // databases a run may query
-	maxSQLiteHelpers  = 4        // helpers live in the whole runtime
+	maxSQLiteHelpers  = 2        // helpers live in the whole runtime: 2 × sqliteMemory at most
 	maxSQLiteRows     = 5000
-	maxSQLiteBytes    = 1 << 20 // one answer's rows
-	maxSQLiteAnswer   = maxSQLiteBytes + 64<<10
+	maxSQLiteBytes    = 1 << 20                                    // one answer's rows
+	maxSQLiteAnswer   = maxSQLiteBytes + maxSQLiteColumns + 16<<10 // rows, columns, the envelope
 	maxSQL            = 64 << 10
 	maxSQLiteParams   = 100
 	maxSQLiteValue    = 4 << 20
 	maxSQLiteParamLen = 64 << 10
 	// sqliteMemory caps the helper's memory (RLIMIT_DATA): its copy of the database and what a
-	// query sorts.
-	sqliteMemory = 512 << 20
+	// query sorts. Two helpers' worth stays a quarter of a 2 GB agent.
+	sqliteMemory = 256 << 20
+	// maxSQLiteColumns bounds an answer's column names (as JSON), beside its rows.
+	maxSQLiteColumns = 32 << 10
 	// maxExactInt is the largest integer a Luau number holds exactly.
 	maxExactInt = 1 << 53
 )
@@ -62,6 +64,9 @@ type sqliteDB struct {
 	log  func(string)
 	once sync.Once
 	dead atomic.Bool
+	// placed: the helper holds a place in sqliteLive, given back when it stops (set once it is
+	// running and ready; until then sqliteDB holds the place)
+	placed bool
 }
 
 // stop kills the helper and waits for it (once).
@@ -73,7 +78,9 @@ func (d *sqliteDB) stop() {
 			_ = d.cmd.Process.Kill()
 		}
 		_ = d.cmd.Wait()
-		sqliteLive.Add(-1)
+		if d.placed {
+			sqliteLive.Add(-1)
+		}
 	})
 }
 
@@ -102,6 +109,7 @@ type sqliteAnswer struct {
 	Columns   []string         `json:"columns"`
 	Rows      []map[string]any `json:"rows"`
 	Truncated bool             `json:"truncated"`
+	size      int              // the answer line's bytes
 }
 
 func sqliteQuery(ctx context.Context, c *Call, in json.RawMessage) (any, error) {
@@ -135,6 +143,10 @@ func sqliteQuery(ctx context.Context, c *Call, in json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	// what enters the script is the answer (the database's bytes went to the helper: moves)
+	if err := c.quota(int64(ans.size), 0); err != nil {
+		return nil, err
+	}
 	return map[string]any{"columns": ans.Columns, "rows": ans.Rows, "truncated": ans.Truncated}, nil
 }
 
@@ -156,6 +168,17 @@ func (c *Call) sqliteDB(ctx context.Context, p place) (*sqliteDB, error) {
 	if c.rt.SQLite == nil {
 		return nil, errf("unavailable", "sqlite.query is not available in this runtime")
 	}
+	// a helper's place first, before the database is read into the runtime
+	if sqliteLive.Add(1) > maxSQLiteHelpers {
+		sqliteLive.Add(-1)
+		return nil, errf("busy", "%d databases are being queried in this runtime: try again shortly", maxSQLiteHelpers)
+	}
+	started := false
+	defer func() {
+		if !started {
+			sqliteLive.Add(-1)
+		}
+	}()
 	var body []byte
 	for try := 1; ; try++ {
 		b, busy, err := c.readDatabase(p)
@@ -175,10 +198,14 @@ func (c *Call) sqliteDB(ctx context.Context, p place) (*sqliteDB, error) {
 		case <-time.After(sqliteWait):
 		}
 	}
+	if err := c.moves(int64(len(body))); err != nil {
+		return nil, err
+	}
 	d, err := c.startSQLite(ctx, key, body)
 	if err != nil {
 		return nil, err
 	}
+	d.placed, started = true, true
 	c.mu.Lock()
 	if c.sqlite == nil {
 		c.sqlite = map[string]*sqliteDB{}
@@ -188,12 +215,9 @@ func (c *Call) sqliteDB(ctx context.Context, p place) (*sqliteDB, error) {
 	return d, nil
 }
 
-// startSQLite starts a helper and hands it the database's bytes.
+// startSQLite starts a helper and hands it the database's bytes, in the place sqliteDB took for
+// it (sqliteLive, which sqliteDB gives back unless the helper is ready: then stop does).
 func (c *Call) startSQLite(ctx context.Context, key string, body []byte) (*sqliteDB, error) {
-	if sqliteLive.Add(1) > maxSQLiteHelpers {
-		sqliteLive.Add(-1)
-		return nil, errf("busy", "%d databases are being queried in this runtime: try again shortly", maxSQLiteHelpers)
-	}
 	cmd := c.rt.SQLite()
 	d := &sqliteDB{cmd: cmd, errs: &tailBuffer{max: 2048}, log: c.rt.Log}
 	cmd.Stderr = d.errs
@@ -206,7 +230,6 @@ func (c *Call) startSQLite(ctx context.Context, key string, body []byte) (*sqlit
 		}
 	}
 	if err != nil {
-		sqliteLive.Add(-1)
 		return nil, errf("unavailable", "sqlite.query's helper did not start: %v", err)
 	}
 	var ready sqliteAnswer
@@ -282,6 +305,9 @@ func (d *sqliteDB) exchange(ctx context.Context, send func() error, v any) error
 	if err != nil {
 		return err
 	}
+	if a, ok := v.(*sqliteAnswer); ok {
+		a.size = len(line)
+	}
 	dec := json.NewDecoder(bytes.NewReader(line))
 	return dec.Decode(v)
 }
@@ -351,9 +377,6 @@ func (c *Call) readDatabase(p place) (body []byte, busy string, err error) {
 	}
 	if why := pendingWrite(p); why != "" {
 		return nil, why, nil
-	}
-	if err := c.moves(before.Size()); err != nil {
-		return nil, "", err
 	}
 	body, err = io.ReadAll(io.LimitReader(f, maxSQLiteDB+1))
 	if err != nil {
