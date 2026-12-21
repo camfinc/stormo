@@ -570,8 +570,9 @@ HTTP relay, `link`.)
   (a stopped recipient, one never woken), with the recipient quiet and nothing holding it, the
   sender gets one core notice in the thread ("Not answered: …", where it stands, the follow-ups and
   the last wake error; no hop of the thread used; the original subject left out when the message is
-  marked), asking it to update any person it promised an answer and to ask someone else or a person
-  if it still matters, and the recipient a `bus_unanswered` finding. Work still held when the window
+  marked), asking it to update any person it promised an answer and, if it still matters, to ask someone
+  else or a person (or, when the thread was full or too old to be answered in, to send it again in a new
+  one), and the recipient a `bus_unanswered` finding. Work still held when the window
   closes (a turn open, an approval waiting) is never closed so: its sender hears once where it
   stands ("Still open: …"), and it stays followed until it is closed, however old. Closing checks the
   recipient's quiet in the notice's own transaction, so a read landing during a round keeps it open. `due_minutes` (1 to
@@ -710,7 +711,9 @@ HTTP relay, `link`.)
       as on the chat path;
     - the posting log's lines carry no mark.
 - *Loop guards* (each breach is refused, and recorded as a finding): 20 messages an hour from one
-  agent to another (`bus_rate`), 12 messages per thread (`bus_hops`), no new message in a thread
+  agent to another (`bus_rate`), 30 messages per thread (`bus_hops`; 12 until 2026-12-21: on one deployment all nine threads that
+  reached it in two weeks were real work, and the refusal, which called them a loop, sent the agents to
+  a person with finished files; it now says to go on in a new thread), no new message in a thread
   older than 24 h (`bus_thread_ttl`), 30 wake runs an hour across the fleet, follow-ups included
   (`bus_wake_cap`).
 - *Urgent* messages are also posted to each recipient's Slack home channel with its own bot token

@@ -257,9 +257,11 @@ func TestSendRefusals(t *testing.T) {
 	q := mustSend(t, f, "atlas", SendRequest{To: "nova", Subject: "ping", Body: "1"})
 	mustSend(t, f, "nova", SendRequest{To: "atlas", Subject: "pong", Body: "2", Thread: q.ID})
 	mustSend(t, f, "atlas", SendRequest{To: "nova", Subject: "ping", Body: "3", Thread: q.ID})
-	if _, err := f.bus.Send("nova", SendRequest{To: "atlas", Subject: "pong", Body: "4", Thread: q.ID}); err == nil || !strings.Contains(err.Error(), "looping") {
+	if _, err := f.bus.Send("nova", SendRequest{To: "atlas", Subject: "pong", Body: "4", Thread: q.ID}); err == nil || !strings.Contains(err.Error(), "in a new thread") || strings.Contains(err.Error(), "looping") {
 		t.Errorf("hop limit: %v", err)
 	}
+	// and what the refusal says works: the same message goes in a thread of its own
+	mustSend(t, f, "nova", SendRequest{To: "atlas", Subject: "pong, from the full thread", Body: "4"})
 	// Only parties to a thread reply in it or read it.
 	if _, err := f.bus.Send("scout", SendRequest{To: "atlas", Subject: "me too", Body: "x", Thread: q.ID}); err == nil || !strings.Contains(err.Error(), "not one you are part of") {
 		t.Errorf("outsider reply: %v", err)
@@ -916,8 +918,8 @@ func TestFollowUpWindowClosesIntoANotice(t *testing.T) {
 	}
 }
 
-// A thread that takes no more messages is not followed up (its end is a loop guard's, not a reason
-// for a new conversation): the sender is told at once, and pointed to a person.
+// A thread that takes no more messages is not followed up (its answer could not go there): the
+// sender is told at once, and to send it again in a new thread before anyone turns to a person.
 func TestFollowUpNotIntoAFullThread(t *testing.T) {
 	f := newBusFixture(t, BusLimits{MaxHops: 2})
 	q := mustSend(t, f, "atlas", SendRequest{To: "nova", Subject: "Sizes?", Body: "x"})
@@ -935,7 +937,7 @@ func TestFollowUpNotIntoAFullThread(t *testing.T) {
 		t.Fatalf("the sender's notice %+v", in)
 	}
 	n, _ := f.bus.Read("nova", in[0].ID)
-	if !strings.Contains(n.Body, "takes no more messages") || !strings.Contains(n.Body, "tell a person in Slack") || strings.Contains(n.Body, "new message") {
+	if !strings.Contains(n.Body, "takes no more messages") || !strings.Contains(n.Body, "again in a new thread") {
 		t.Errorf("notice %q", n.Body)
 	}
 }

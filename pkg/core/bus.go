@@ -49,7 +49,7 @@ type MirrorFn func(agent, text string) error
 // BusLimits are the loop guards; zero values take the defaults.
 type BusLimits struct {
 	PairPerHour  int           // messages one agent may send another in an hour (20)
-	MaxHops      int           // messages in one thread (12)
+	MaxHops      int           // messages in one thread (30)
 	ThreadTTL    time.Duration // a thread takes no new message after this (24 h)
 	WakesPerHour int           // wake runs across the fleet in an hour (30)
 	WakeTries    int           // failed wake attempts before a delivery waits for msg_inbox (3)
@@ -113,7 +113,7 @@ func NewBus(o BusOptions) *Bus {
 		l.PairPerHour = 20
 	}
 	if l.MaxHops == 0 {
-		l.MaxHops = 12
+		l.MaxHops = 30
 	}
 	if l.ThreadTTL == 0 {
 		l.ThreadTTL = 24 * time.Hour
@@ -469,7 +469,7 @@ func (b *Bus) send(sender string, req SendRequest) (*SendResult, error) {
 		}
 		if hop > b.o.Limits.MaxHops {
 			return nil, b.refuse(sender, "bus_hops", fmt.Sprintf("thread %d", root),
-				"thread %d already has %d messages: the conversation is looping. Stop and tell a person in Slack what is unresolved", root, b.o.Limits.MaxHops)
+				"thread %d already has %d messages, the most one thread takes. If this message moves the work on (a file to hand over, an answer, a new request), send it now in a new thread (msg_send without thread) and name message %d in it: nothing is blocked and no person is needed. Only if you two keep repeating yourselves, stop and tell a person what is unresolved", root, b.o.Limits.MaxHops, req.Thread)
 		}
 		thread = root
 	}
@@ -936,12 +936,14 @@ func (b *Bus) followUp(r *round) {
 				}
 				why += "."
 			}
+			next := "ask someone else, or tell a person in Slack what is unresolved."
 			if !replyable && last > 0 {
-				why += " Its conversation takes no more messages (its hops or its lifetime), so it was not followed up further."
+				why += " Its thread takes no more messages (its hops or its lifetime), so it could not be answered there."
+				next = "send it again in a new thread, naming this one; tell a person only if that goes unanswered too."
 			}
 			if b.tell(o, toldDone, nowMs-l.FollowUpAfter.Milliseconds(), "Not answered: "+b.about(o),
 				fmt.Sprintf("Your message %d to %s is not answered. %s%s If you told a person you would get back to them, tell them where it stands now. "+
-					"If it still matters, ask someone else, or tell a person in Slack what is unresolved.", o.id, o.agent, standing(o, hold, running), why)) {
+					"If it still matters, %s", o.id, o.agent, standing(o, hold, running), why, next)) {
 				_ = b.o.DB.RaiseFinding(o.agent, "bus_unanswered", "medium", fmt.Sprintf("message %d", o.id), nowMs)
 			}
 		case last == 0:
