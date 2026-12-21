@@ -596,7 +596,8 @@ func CheckBoundFiles(ctx context.Context, name string, args json.RawMessage) err
 // a run holding screened web content: its arguments are judged whole (the text, what a voice note
 // speaks), and an image or file the screen cannot read always goes to a person.
 // internal is the agent's approvals.marked internal: the core sends only to the channel's allowed
-// people and groups, so an image or file goes as a marked run's would, its caption screened.
+// people and groups, so an image or file goes as a marked run's would, its caption screened. Its
+// destination is then settled, and only what it says is judged (withoutChat).
 func ScreenCoreSend(ctx context.Context, name string, args json.RawMessage, internal bool) error {
 	if !messaging.OutboundCoreTool(name) || messaging.ScreenedWhy(ctx) == "" {
 		return nil
@@ -606,8 +607,31 @@ func ScreenCoreSend(ctx context.Context, name string, args json.RawMessage, inte
 		File  string `json:"file"`
 	}
 	_ = json.Unmarshal(args, &a)
-	return messaging.ScreenOutboundWith(ctx, "core tool "+name+" (a message to people outside the swarm)", string(args),
+	what, judged := "core tool "+name+" (a message to people outside the swarm)", string(args)
+	if internal {
+		what, judged = "what core tool "+name+" says in a chat of the owner's allowed people (already settled: the core refuses any other)", withoutChat(args)
+	}
+	return messaging.ScreenOutboundWith(ctx, what, judged,
 		!internal && (strings.TrimSpace(a.Image) != "" || strings.TrimSpace(a.File) != ""))
+}
+
+// withoutChat is a send's arguments but its destination, which the core holds to the channel's
+// allowed people and groups: judged as words, an allowed person's bare number read as someone new to
+// contact, and the same delivery passed or waited for a person by chance. Arguments that are not an
+// object are judged as they are.
+func withoutChat(args json.RawMessage) string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(args, &m) != nil || m == nil {
+		return string(args)
+	}
+	delete(m, "chat")
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(m) != nil {
+		return string(args)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // ReadProvenance records, before a core tool's answer reaches the model or a script, what reading

@@ -212,8 +212,8 @@ func TestWebResultSealedOnlyFromTheWorker(t *testing.T) {
 }
 
 // ScreenCoreSend: in a run holding screened web content, an internal agent's (approvals.marked
-// internal) image or file send is judged on its arguments by the outbound screen (a pass goes, a
-// hold waits for a person); without internal it always waits for a person, the screen not asked.
+// internal) image or file send is judged by the outbound screen on what it says, not on its chat,
+// which the core holds to the allowed ones (a pass goes, a hold waits for a person); without internal it always waits for a person, the screen not asked.
 // A text-only send is judged either way; an unscreened run, or another tool, is not asked.
 func TestScreenCoreSendInternalFiles(t *testing.T) {
 	verdict, asked := messaging.ScreenPass, []string{}
@@ -236,8 +236,8 @@ func TestScreenCoreSendInternalFiles(t *testing.T) {
 		if err := ScreenCoreSend(run(), "whatsapp_send", args, true); err != nil {
 			t.Errorf("internal, screen passes: %s: %v", args, err)
 		}
-		if len(asked) != 1 || asked[0] != string(args) {
-			t.Errorf("internal: the screen judged %q, want the arguments whole", asked)
+		if len(asked) != 1 || strings.Contains(asked[0], "+15550100") || !strings.Contains(asked[0], "Acme") || !strings.Contains(asked[0], "/shared/group/") {
+			t.Errorf("internal: the screen judged %q, want the words and the file without the allowed chat", asked)
 		}
 	}
 	verdict = messaging.ScreenHeld
@@ -256,8 +256,12 @@ func TestScreenCoreSendInternalFiles(t *testing.T) {
 		}
 	}
 	for _, internal := range []bool{true, false} {
+		asked = nil
 		if err := ScreenCoreSend(run(), "whatsapp_send", text, internal); err != nil {
 			t.Errorf("text only, internal %v: %v", internal, err)
+		}
+		if len(asked) != 1 || strings.Contains(asked[0], "+15550100") == internal {
+			t.Errorf("text only, internal %v: the screen judged %q", internal, asked)
 		}
 	}
 	asked = nil
@@ -273,5 +277,19 @@ func TestScreenCoreSendInternalFiles(t *testing.T) {
 	}
 	if len(asked) != 0 {
 		t.Errorf("asked %q", asked)
+	}
+}
+
+// withoutChat keeps every other argument, and arguments it cannot read whole.
+func TestWithoutChat(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"chat":"+15550100","text":"Fares < $99 & up","voice":true}`: `{"text":"Fares < $99 & up","voice":true}`,
+		`{"chat":"+15550100"}`: `{}`,
+		`["+15550100"]`:        `["+15550100"]`,
+		`null`:                 `null`,
+	} {
+		if got := withoutChat(json.RawMessage(in)); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
 	}
 }
