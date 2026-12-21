@@ -133,6 +133,17 @@ The SHA-256 of a file of any size, its size, and its type by its name.
 - needs `fs.read:home | fs.read:shared`
 - e.g. `if hash_file(a).sha256 == hash_file(b).sha256 then … end`
 
+### nt.sqlite.query(path, sql, params?) · `sqlite_query(path, sql, params?)`
+
+Queries a SQLite database file in the home, reading only: one SELECT (or WITH … SELECT). The run queries a copy taken at its first query of that file, so all its queries see the same data and nothing is locked; a database being written is busy (try again). At most 5,000 rows and 1 MiB an answer (truncated says it was cut), a 64 MB database, 512 MB for a query's work. An integer over 2^53 comes as text, a BLOB as its size.
+
+- `path` (string): a home path (relative, ~/…, or absolute under the home): not the shared layers
+- `sql` (string): one SELECT (or WITH … SELECT), ? for each param
+- `params` (table, optional): a list of values for the ?s
+- returns {rows = { {column = value} }, columns, truncated}: a NULL is nil
+- needs `fs.read:home`
+- e.g. `for _, r in sqlite_query("shop.db", "SELECT id, total FROM orders WHERE day >= ?", {"2026-01-01"}).rows do … end`
+
 ### nt.fs.scratch() · `scratch_dir()`
 
 Makes a directory for temporary files that this conversation's commands can read and write too, in every run (a marked one's included). It needs no grant and is removed after a day.

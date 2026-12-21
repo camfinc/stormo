@@ -79,7 +79,7 @@ func newRuntime(t *testing.T) (*Runtime, *fakeCore) {
 	rep := strings.NewReplacer(secret, "[REDACTED]")
 	rt := &Runtime{Runner: engine(t), Home: home, SharedDir: shared, Layers: []string{"group", "sales"},
 		Grants: []string{"fs.read:home", "fs.write:home", "core:msg_*"}, Core: core, Redact: rep.Replace,
-		Memory: &memory.Store{Home: home}, ScriptTimeout: 30 * time.Second,
+		Memory: &memory.Store{Home: home}, ScriptTimeout: 30 * time.Second, SQLite: testSQLite,
 		Secret: func(env string) string {
 			if env == "API_TOKEN" {
 				return secret

@@ -13,12 +13,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/camfinc/stormo/internal/needletail/api"
@@ -64,6 +66,8 @@ const usage = `usage: needletail <command>
   healthcheck                             exit 0 when the local API answers /health
   luau check <file>                       validate a .luau tool's, handler's or script's header and compile it
   luau reference                          print the Luau functions tools may call (markdown)
+  luau run <tool.luau> --home <dir> [--args <json>]
+                                          run a tool as luau_test does (reads only) in a home; print its answer
   version                                 print the version
 `
 
@@ -86,6 +90,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "jail":
 		// not in the usage: how the runtime starts the agent's commands (jail.Launcher)
 		return jail.Main(args[1:], stderr)
+	case "sqlite":
+		// not in the usage: sqlite_query's helper, which the runtime starts (luau/sqlite.go)
+		return luau.SQLiteChild(os.Stdin, stdout)
 	case "serve":
 		return serve(ctx, args[1:], stderr)
 	case "oneshot":
@@ -639,6 +646,7 @@ func startLuau(cfg *config.Config, sec *secrets.Secrets, red *secrets.Redactor, 
 		Agent: cfg.Agent, Untrusted: agent.Env.Untrusted, Screened: agent.Env.Screened, Conversation: agent.Env.Conversation,
 		LuauTimeout: time.Duration(cfg.Limits.LuauTimeout) * time.Second, ScriptTimeout: time.Duration(cfg.Limits.ScriptTimeout) * time.Second}
 	lr.CoreURLs = coreURLs(cfg)
+	lr.SQLite = sqliteHelper(agent.Env.Agent)
 	// handler runs are hooked like tool calls, to whatever observes the turns (the core's hooks
 	// connect after boot)
 	lr.Observer = func() luau.HookObserver { return agent.Observer }
@@ -652,11 +660,92 @@ func startLuau(cfg *config.Config, sec *secrets.Secrets, red *secrets.Redactor, 
 	return lr
 }
 
-// luauCommand is `needletail luau check <file>` and `needletail luau reference`.
+// luauRun is `needletail luau run <tool.luau> --home <dir> [--args <json>]`: the tool run as
+// luau_test runs it (its own caps granted; writes, http, core calls and sends refused: reads and
+// sqlite_query work) against the home given, printing its answer as JSON (exit 0) or its error
+// (exit 1). For a developer trying a tool on a fixture home, and the instance's tests.
+func luauRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("needletail luau run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	home := fs.String("home", "", "the home the tool runs in (required)")
+	in := fs.String("args", "{}", "the tool's arguments, a JSON object")
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: needletail luau run <tool.luau> --home <dir> [--args <json>]")
+		return 2
+	}
+	file := args[0]
+	if err := fs.Parse(args[1:]); err != nil || *home == "" || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: needletail luau run <tool.luau> --home <dir> [--args <json>]")
+		return 2
+	}
+	if !json.Valid([]byte(*in)) || !strings.HasPrefix(strings.TrimSpace(*in), "{") {
+		fmt.Fprintln(stderr, "needletail luau run: --args must be a JSON object")
+		return 2
+	}
+	body, err := os.ReadFile(file)
+	if err != nil {
+		fmt.Fprintf(stderr, "needletail luau run: %v\n", err)
+		return 1
+	}
+	h, err := luau.ParseHeader(body, true)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", file, err)
+		return 1
+	}
+	dir, err := filepath.Abs(*home)
+	if err != nil {
+		fmt.Fprintf(stderr, "needletail luau run: %v\n", err)
+		return 1
+	}
+	eng, err := luau.Shared()
+	if err != nil {
+		fmt.Fprintf(stderr, "needletail luau run: %v\n", err)
+		return 1
+	}
+	lr := &luau.Runtime{Runner: eng, Home: dir, Grants: h.Caps, SQLite: sqliteHelper(nil)}
+	res, _, err := lr.Exec(ctx, luau.Exec{Name: h.Name, Session: "luau-run", Source: body, Header: h, Args: json.RawMessage(*in), DryRun: true})
+	if err != nil {
+		fmt.Fprintf(stderr, "needletail luau run: %v\n", err)
+		return 1
+	}
+	if res.Stdout != "" {
+		fmt.Fprint(stderr, res.Stdout)
+	}
+	if res.Err != nil {
+		fmt.Fprintf(stderr, "%s: %s: %s\n", file, res.Err.Code, res.Err.Msg)
+		return 1
+	}
+	fmt.Fprintln(stdout, string(res.Value))
+	return 0
+}
+
+// sqliteHelper makes the command of sqlite_query's helper: the runtime's own binary as
+// `needletail sqlite`, with no environment, from /, as the agent's commands' user when the uid
+// split is on (the helper confines itself further: luau/sqlite_child.go). nil when the binary is
+// not found.
+func sqliteHelper(user *tools.User) func() *exec.Cmd {
+	path, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	return func() *exec.Cmd {
+		cmd := exec.Command(path, "sqlite")
+		cmd.Env, cmd.Dir = []string{}, "/"
+		if user != nil {
+			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: user.UID, Gid: user.GID, Groups: []uint32{}}}
+		}
+		return cmd
+	}
+}
+
+// luauCommand is `needletail luau check <file>`, `needletail luau run …` and `needletail luau reference`.
 func luauCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 1 && args[0] == "reference" {
 		fmt.Fprint(stdout, luau.Reference())
 		return 0
+	}
+	if len(args) > 0 && args[0] == "run" {
+		return luauRun(ctx, args[1:], stdout, stderr)
 	}
 	if len(args) != 2 || args[0] != "check" {
 		fmt.Fprint(stderr, usage)

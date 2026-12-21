@@ -40,10 +40,44 @@ func ABI() (int, error) {
 // abstract unix sockets and signals to the domain (no signal to a process outside it). Landlock
 // and no_new_privs are per thread: the caller locks its goroutine to the thread and execs from it.
 func Restrict(rules []Rule, abi int, noNet bool) error {
+	fd, err := ruleset(rules, abi, noNet)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", err)
+	}
+	if _, _, e := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(fd), 0, 0); e != 0 {
+		return fmt.Errorf("landlock_restrict_self: %w", e)
+	}
+	return nil
+}
+
+// RestrictProcess is Restrict for every thread of the calling process at once (and those it
+// starts later, which inherit it), for a process that confines itself and execs nothing: the
+// binary is built without cgo, so syscall.AllThreadsSyscall can.
+func RestrictProcess(rules []Rule, abi int, noNet bool) error {
+	fd, err := ruleset(rules, abi, noNet)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if _, _, e := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); e != 0 {
+		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", e)
+	}
+	if _, _, e := syscall.AllThreadsSyscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(fd), 0, 0); e != 0 {
+		return fmt.Errorf("landlock_restrict_self: %w", e)
+	}
+	return nil
+}
+
+// ruleset is a Landlock ruleset with rules (a file descriptor the caller closes).
+func ruleset(rules []Rule, abi int, noNet bool) (int, error) {
 	attr := unix.LandlockRulesetAttr{Handled_access_fs: Handled(abi)}
 	if noNet {
 		if abi < TaintedABI {
-			return fmt.Errorf("landlock ABI %d cannot deny the network (ABI %d)", abi, TaintedABI)
+			return 0, fmt.Errorf("landlock ABI %d cannot deny the network (ABI %d)", abi, TaintedABI)
 		}
 		attr.Handled_access_net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 		if abi >= 6 {
@@ -53,21 +87,15 @@ func Restrict(rules []Rule, abi int, noNet bool) error {
 	fd, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
 	runtime.KeepAlive(&attr)
 	if e != 0 {
-		return fmt.Errorf("landlock_create_ruleset: %w", e)
+		return 0, fmt.Errorf("landlock_create_ruleset: %w", e)
 	}
-	defer unix.Close(int(fd))
 	for _, r := range rules {
 		if err := addRule(int(fd), r, abi); err != nil {
-			return err
+			unix.Close(int(fd))
+			return 0, err
 		}
 	}
-	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
-		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", err)
-	}
-	if _, _, e := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, fd, 0, 0); e != 0 {
-		return fmt.Errorf("landlock_restrict_self: %w", e)
-	}
-	return nil
+	return int(fd), nil
 }
 
 // addRule adds r beneath its path, opened O_PATH (system paths may be symlinks: /lib64,

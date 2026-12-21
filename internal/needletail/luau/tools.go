@@ -53,6 +53,7 @@ func (rt *Runtime) Exec(ctx context.Context, x Exec) (*Result, *Call, error) {
 		return nil, nil, err
 	}
 	call := rt.NewCall(x.Name, x.Session, caps, x.DryRun)
+	defer call.closeSQLite()
 	ctx = call.runContext(ctx)
 	if why := call.quarantined(ctx); why != "" {
 		if err := messaging.MarkUntrusted(ctx, why); err != nil {

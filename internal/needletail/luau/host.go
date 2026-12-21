@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"os"
+	osexec "os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -85,6 +86,9 @@ type Runtime struct {
 	// Redact masks secret values in every answer a script gets, its logs and results (the
 	// http_secrets values are masked besides, in any JSON spelling: redact.go).
 	Redact func(string) string
+	// SQLite makes the command of sqlite_query's helper (`needletail sqlite`, sqlite.go), set up
+	// to run (user, environment) and not started; nil: sqlite_query is unavailable.
+	SQLite func() *osexec.Cmd
 	Log    func(string)
 	// LuauTimeout bounds a tool's run, as the model calls it or luau_test does
 	// (limits.luau_timeout); ScriptTimeout a schedule's .luau script (limits.script_timeout). A
@@ -170,8 +174,9 @@ type Call struct {
 	read    int64
 	wrote   int64
 	moved   int64
-	scratch []scratchDir // the run's own scratch directories (files.go)
-	touched []string     // /shared paths written (the hooks attribute them)
+	scratch []scratchDir         // the run's own scratch directories (files.go)
+	sqlite  map[string]*sqliteDB // the run's helpers for the databases it queried (sqlite.go)
+	touched []string             // /shared paths written (the hooks attribute them)
 	logs    []string
 	logSize int
 	logCut  bool

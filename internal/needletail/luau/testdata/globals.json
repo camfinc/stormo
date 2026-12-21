@@ -195,6 +195,35 @@
       }
     },
     {
+      "name": "sqlite.query",
+      "global": "sqlite_query",
+      "params": [
+        {
+          "name": "path",
+          "type": "string"
+        },
+        {
+          "name": "sql",
+          "type": "string"
+        },
+        {
+          "name": "params",
+          "type": "table",
+          "optional": true
+        }
+      ],
+      "grant": "fs.read:home",
+      "wire": {
+        "name": "sqlite.query",
+        "global": "sqlite_query",
+        "params": [
+          "path",
+          "sql",
+          "params"
+        ]
+      }
+    },
+    {
       "name": "fs.scratch",
       "global": "scratch_dir",
       "params": [],
@@ -708,6 +737,7 @@
     "send_message",
     "setmetatable",
     "sha256",
+    "sqlite_query",
     "stat_file",
     "string",
     "table",
@@ -766,6 +796,8 @@
     "memory.update",
     "message",
     "message.send",
+    "sqlite",
+    "sqlite.query",
     "time",
     "time.now"
   ]

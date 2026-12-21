@@ -85,6 +85,11 @@ func Bindings() []Binding {
 			Grant: "fs.write:home[/glob]", Example: `make_dir("reports/2026")`, Write: true, run: fsMkdir},
 		{Name: "fs.hash", Global: "hash_file", Params: []Param{path}, Returns: "{sha256, size, type}", Doc: "The SHA-256 of a file of any size, its size, and its type by its name.",
 			Grant: "fs.read:home | fs.read:shared", Example: `if hash_file(a).sha256 == hash_file(b).sha256 then … end`, run: fsHash},
+		{Name: "sqlite.query", Global: "sqlite_query", Params: []Param{{Name: "path", Type: "string", Doc: "a home path (relative, ~/…, or absolute under the home): not the shared layers"}, {Name: "sql", Type: "string", Doc: "one SELECT (or WITH … SELECT), ? for each param"}, {Name: "params", Type: "table", Optional: true, Doc: "a list of values for the ?s"}},
+			Returns: "{rows = { {column = value} }, columns, truncated}: a NULL is nil",
+			Doc: "Queries a SQLite database file in the home, reading only: one SELECT (or WITH … SELECT). The run queries a copy taken at its first query of that file, so all its queries see the same data and nothing is locked; a database being written is busy (try again). " +
+				"At most 5,000 rows and 1 MiB an answer (truncated says it was cut), a 64 MB database, 512 MB for a query's work. An integer over 2^53 comes as text, a BLOB as its size.",
+			Grant: "fs.read:home", Example: `for _, r in sqlite_query("shop.db", "SELECT id, total FROM orders WHERE day >= ?", {"2026-01-01"}).rows do … end`, run: sqliteQuery},
 		{Name: "fs.scratch", Global: "scratch_dir", Returns: "string: the path of a new empty directory of this run's",
 			Doc:     "Makes a directory for temporary files that this conversation's commands can read and write too, in every run (a marked one's included). It needs no grant and is removed after a day.",
 			Example: `local clip = scratch_dir() .. "/clip.mp4"`, Write: true, run: fsScratch},
