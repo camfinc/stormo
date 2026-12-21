@@ -217,20 +217,3 @@ func TestPostedRowOnTheChat(t *testing.T) {
 		}
 	}
 }
-
-func TestSaidAloud(t *testing.T) {
-	for _, c := range []struct {
-		say, text string
-		with      bool
-		want      string
-	}{
-		{"", "Ready.", false, "[as a voice note] Ready."},
-		{"It's ready!", "Ready.", false, "[as a voice note] It's ready!"},
-		{"It's ready!", "Ready.", true, "[as a voice note] It's ready!\nReady."},
-		{"", "Ready.", true, "[as a voice note] Ready."},
-	} {
-		if got := messaging.SaidAloud(c.say, c.text, c.with); got != c.want {
-			t.Errorf("%+v: %q", c, got)
-		}
-	}
-}

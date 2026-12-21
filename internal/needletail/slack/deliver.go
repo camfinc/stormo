@@ -349,7 +349,7 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 		if err != nil {
 			return messaging.Sent{}, err
 		}
-		said.Text = messaging.SaidAloud(q.Say, text, withText)
+		said.Text = messaging.SaidAloud(spoken, text, withText)
 		if !withText {
 			text = ""
 		}

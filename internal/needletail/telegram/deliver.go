@@ -293,8 +293,9 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 		if g.o.Speaker == nil {
 			return messaging.Sent{}, fmt.Errorf("%w: you have no voice", messaging.ErrRefused)
 		}
+		var spoken string
 		var withText bool
-		if id, withText, err = g.sendVoice(ctx, chat, topic, 0, text, voice.Request{Say: r.Voice.Say, WithText: r.Voice.WithText, Voice: r.Voice.VoiceID}); err != nil {
+		if id, spoken, withText, err = g.sendVoice(ctx, chat, topic, 0, text, voice.Request{Say: r.Voice.Say, WithText: r.Voice.WithText, Voice: r.Voice.VoiceID}); err != nil {
 			return messaging.Sent{}, err
 		}
 		if withText {
@@ -302,7 +303,7 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 				return messaging.Sent{}, err
 			}
 		}
-		text = messaging.SaidAloud(r.Voice.Say, text, withText)
+		text = messaging.SaidAloud(spoken, text, withText)
 	} else if id, err = g.post(ctx, chat, topic, 0, text); err != nil {
 		return messaging.Sent{}, err
 	}

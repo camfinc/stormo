@@ -1034,7 +1034,7 @@ func (g *Gateway) sayVoice(ctx context.Context, session string, chat int64, topi
 		return g.post(ctx, chat, topic, replyTo, loop.HeldReply)
 	}
 	text = final
-	id, withText, err := g.sendVoice(ctx, chat, topic, replyTo, text, q)
+	id, _, withText, err := g.sendVoice(ctx, chat, topic, replyTo, text, q)
 	if err != nil {
 		g.logf("telegram: %s: the voice note was not sent, the text goes instead: %v", session, err)
 		return g.post(ctx, chat, topic, replyTo, text)
@@ -1047,19 +1047,19 @@ func (g *Gateway) sayVoice(ctx context.Context, session string, chat int64, topi
 	return id, nil
 }
 
-// sendVoice speaks text (already through the handlers) and sends it as a voice note; it says
-// whether the text should go too.
-func (g *Gateway) sendVoice(ctx context.Context, chat int64, topic, replyTo int, text string, q voice.Request) (int, bool, error) {
-	spoken, withText, err := g.o.Speaker.Prepare(g.o.Redact(text), q)
+// sendVoice speaks text (already through the handlers) and sends it as a voice note; it says what
+// was spoken and whether the text should go too.
+func (g *Gateway) sendVoice(ctx context.Context, chat int64, topic, replyTo int, text string, q voice.Request) (id int, spoken string, withText bool, err error) {
+	spoken, withText, err = g.o.Speaker.Prepare(g.o.Redact(text), q)
 	if err != nil {
-		return 0, false, err
+		return 0, "", false, err
 	}
 	audio, err := g.o.Speaker.Speak(ctx, q, spoken, elevenlabs.FormatOpus)
 	if err != nil {
-		return 0, false, err
+		return 0, "", false, err
 	}
-	id, err := g.o.Bot.SendVoice(ctx, Voice{Chat: chat, Thread: topic, ReplyTo: replyTo, Audio: audio.Data})
-	return id, withText, err
+	id, err = g.o.Bot.SendVoice(ctx, Voice{Chat: chat, Thread: topic, ReplyTo: replyTo, Audio: audio.Data})
+	return id, spoken, withText, err
 }
 
 // silentEdge: a reply whose first or last line is the silence token.

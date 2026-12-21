@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"github.com/camfinc/stormo/internal/needletail/slack/slacktest"
 	"github.com/camfinc/stormo/internal/needletail/voice"
 	"github.com/camfinc/stormo/pkg/elevenlabs"
@@ -95,5 +97,32 @@ func TestSlackVoiceReplyInAnotherVoice(t *testing.T) {
 	defer mu.Unlock()
 	if len(r.fake.Shares()) != 1 || strings.Join(spoke, ",") != "LibVoice1" {
 		t.Fatalf("shares %d, spoken in %q", len(r.fake.Shares()), spoke)
+	}
+}
+
+// What a voice note sent on its own leaves in the chat's history is what was spoken: a link the
+// speaker drops was never said; the message is there only when it went too.
+func TestSlackPostedVoice(t *testing.T) {
+	var got messaging.Posted
+	r := newRig(t, func(o *Options) {
+		o.Speaker, o.Posted = fakeSpeech(t, false), func(_ context.Context, p messaging.Posted) { got = p }
+	})
+	g := r.g
+	send := func(v messaging.Voice) string {
+		t.Helper()
+		if _, err := g.Send(context.Background(), messaging.Request{Target: "slack:" + alice, Text: "The written one.", Voice: &v}); err != nil {
+			t.Fatal(err)
+		}
+		return got.Text
+	}
+	say := "Your trip is ready. https://example.com/trip"
+	if s := send(messaging.Voice{Say: say}); !strings.Contains(s, "Your trip is ready.") || strings.Contains(s, "example.com") || strings.Contains(s, "The written one.") {
+		t.Errorf("spoken only: %q", s)
+	}
+	if s := send(messaging.Voice{Say: say, WithText: true}); strings.Contains(s, "example.com") || !strings.Contains(s, "The written one.") {
+		t.Errorf("with the text: %q", s)
+	}
+	if s := send(messaging.Voice{}); !strings.Contains(s, "The written one.") {
+		t.Errorf("no say: %q", s)
 	}
 }

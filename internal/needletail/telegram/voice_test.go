@@ -1,12 +1,14 @@
 package telegram
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/camfinc/stormo/internal/needletail/messaging"
 	"github.com/camfinc/stormo/internal/needletail/telegram/telegramtest"
 	"github.com/camfinc/stormo/internal/needletail/voice"
 	"github.com/camfinc/stormo/pkg/elevenlabs"
@@ -64,5 +66,30 @@ func TestVoiceReplyFallsBackToText(t *testing.T) {
 	fake.Push(telegramtest.Message(1, alice, "private", alice, "Alice", "hola", nil))
 	if sent := fake.WaitSent(1, 5*time.Second); sent[0].Text != "re: hola" || len(fake.Voices()) != 0 {
 		t.Errorf("fallback: sent %+v, voices %d", sent, len(fake.Voices()))
+	}
+}
+
+// What a voice note sent on its own leaves in the chat's history is what was spoken: a link the
+// speaker drops was never said; the message is there only when it went too.
+func TestTelegramPostedVoice(t *testing.T) {
+	var got messaging.Posted
+	sp, _ := speaker(t, false)
+	_, _, g := rig(t, func(o *Options) { o.Speaker, o.Posted = sp, func(_ context.Context, p messaging.Posted) { got = p } })
+	send := func(v messaging.Voice) string {
+		t.Helper()
+		if _, err := g.Send(context.Background(), messaging.Request{Target: "telegram:1001", Text: "The written one.", Voice: &v}); err != nil {
+			t.Fatal(err)
+		}
+		return got.Text
+	}
+	say := "Your trip is ready. https://example.com/trip"
+	if s := send(messaging.Voice{Say: say}); !strings.Contains(s, "Your trip is ready.") || strings.Contains(s, "example.com") || strings.Contains(s, "The written one.") {
+		t.Errorf("spoken only: %q", s)
+	}
+	if s := send(messaging.Voice{Say: say, WithText: true}); strings.Contains(s, "example.com") || !strings.Contains(s, "The written one.") {
+		t.Errorf("with the text: %q", s)
+	}
+	if s := send(messaging.Voice{}); !strings.Contains(s, "The written one.") {
+		t.Errorf("no say: %q", s)
 	}
 }

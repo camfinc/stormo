@@ -242,14 +242,12 @@ type Posted struct {
 	Screened bool
 }
 
-// SaidAloud is the words of a voice note as a Posted keeps them: what was spoken (say, else the
-// message), and the message too when it went with the audio (withText) and differs.
-func SaidAloud(say, text string, withText bool) string {
-	if strings.TrimSpace(say) == "" {
-		say = text
-	}
-	out := "[as a voice note] " + say
-	if withText && text != say {
+// SaidAloud is the words of a voice note as a Posted keeps them: spoken, as the speaker prepared them
+// (a link or a table it left out was not said, and the agent must not think it was), and the message
+// too when it went with the audio (withText) and differs.
+func SaidAloud(spoken, text string, withText bool) string {
+	out := "[as a voice note] " + spoken
+	if withText && text != spoken {
 		out += "\n" + text
 	}
 	return out
