@@ -207,7 +207,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	// The memory (§4.6): RECORDS.md read and reconciled with the hot files rehydrate wrote, before
 	// the first turn. Secret values are refused in it, as in skills.
 	mem := &memory.Store{Home: cfg.Home, Limits: map[string]int{memory.TargetMemory: cfg.Memory.MemoryCharLimit, memory.TargetUser: cfg.Memory.UserCharLimit},
-		Check: tools.SecretCheck(red.Redact), Log: logf}
+		Anywhere: cfg.MemoryAnywhere(), Check: tools.SecretCheck(red.Redact), Log: logf}
 	dmUser := &atomic.Pointer[func(channel string) string]{}
 	ops := &operators{}
 	knownDM := func(channel string) string {
@@ -800,6 +800,7 @@ func startSlack(rt *runtime, srv *api.Server) *slack.Gateway {
 			// what the gateway marks it for (a marked post, a handler's result) is not among its rows
 			return store.MarkOutside(session)
 		},
+		Posted:       newPostedRows(rt, srv).record,
 		Channels:     func() []string { return slackChannels(store) },
 		AllowedUsers: users,
 		AllowAll:     strings.EqualFold(os.Getenv("SLACK_ALLOW_ALL_USERS"), "true"),

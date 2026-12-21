@@ -225,6 +225,23 @@ type Sent struct {
 	Home     bool   `json:"home,omitempty"`
 }
 
+// Posted is a message a gateway posted into a conversation from outside its own turns
+// (send_message, a scheduled report, a follow-up sent elsewhere): what that conversation's next turn
+// must know was said there, or the person's answer to it reads as an answer to something older.
+type Posted struct {
+	// Session is the conversation it was posted in; Direct whether that is a private chat, whose one
+	// conversation is made when there is none yet (a thread's reads its earlier messages instead).
+	Session string
+	Direct  bool
+	// From is the conversation that sent it ("": none).
+	From string
+	Text string
+	// Files are the paths of what went with it, as the agent named them.
+	Files []string
+	// Screened: its text was made from screened web content (From's own state is read besides).
+	Screened bool
+}
+
 // Messenger sends a message under the policy: the platform's gateway.
 type Messenger interface {
 	Send(ctx context.Context, r Request) (Sent, error)

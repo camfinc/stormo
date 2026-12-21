@@ -85,8 +85,8 @@ func ReviewCandidates(inst *instance.Instance, agentID string, minSeen int) ([]C
 		switch {
 		case e.Kind == learning.KindUser:
 			held = append(held, Held{KindLesson, e.ID, "about a person (user profile)"})
-		case len(e.PII) > 0:
-			held = append(held, Held{KindLesson, e.ID, "the scrubber flagged " + strings.Join(e.PII, ", ")})
+		case len(inst.Holds(e.PII)) > 0:
+			held = append(held, Held{KindLesson, e.ID, "the scrubber flagged " + strings.Join(inst.Holds(e.PII), ", ")})
 		case e.Scope != manifest.ScopeAgent:
 			held = append(held, Held{KindLesson, e.ID, "shared beyond the agent (" + string(e.Scope) + ")"})
 		case e.SeenCount < minSeen:

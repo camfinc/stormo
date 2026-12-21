@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/camfinc/stormo/pkg/instance"
 	"github.com/camfinc/stormo/pkg/learning"
 	"github.com/camfinc/stormo/pkg/loop"
 	"github.com/camfinc/stormo/pkg/manifest"
@@ -96,5 +97,23 @@ func TestReviewerJudge(t *testing.T) {
 	}
 	if _, err := rv.Judge(context.Background(), agent, c); err == nil {
 		t.Error("a missing review_prompt must stop the review")
+	}
+}
+
+// Only an instance that has lessons reviewed masked gets the word about placeholders: the others keep
+// their rules (and the hash decisions are kept under).
+func TestReviewRulesOfMaskedKinds(t *testing.T) {
+	root := t.TempDir()
+	plain, plainHash, err := (&Reviewer{Inst: &instance.Instance{Root: root}}).Rules()
+	if err != nil || strings.Contains(plain, "[PHONE]") {
+		t.Fatalf("plain rules: %v", err)
+	}
+	same := &instance.Instance{Root: root, ScrubKinds: map[string]instance.ScrubKind{"phone": {MemoryAnywhere: true}}}
+	if _, hash, _ := (&Reviewer{Inst: same}).Rules(); hash != plainHash {
+		t.Error("a memory setting changed the review's rules")
+	}
+	masked := &instance.Instance{Root: root, ScrubKinds: map[string]instance.ScrubKind{"phone": {MaskLessons: true}, "order-id": {MaskLessons: true}}}
+	if rules, hash, _ := (&Reviewer{Inst: masked}).Rules(); hash == plainHash || !strings.Contains(rules, "[ORDER-ID], [PHONE]") {
+		t.Errorf("masked rules: %q", rules)
 	}
 }

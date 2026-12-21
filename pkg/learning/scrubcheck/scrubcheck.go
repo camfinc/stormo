@@ -170,6 +170,100 @@ func Encoded(text string, start, end int) bool {
 		strings.ContainsAny(rest, "0123456789")
 }
 
+// maxDrawing bounds how far Drawing looks for the string a hit is in.
+const maxDrawing = 16 << 10
+
+// Drawing: the hit is among a drawing's coordinates, which are digits, signs and single letters as
+// phones and codes are: it lies in a quoted string that is SVG path data and nothing else (it opens
+// with a move, and every command has the numbers it takes), or the numbers
+// of a viewBox or points attribute. For personal data rules, as Encoded.
+func Drawing(text string, start, end int) bool {
+	lo := start - 1
+	for ; lo >= 0 && start-lo <= maxDrawing && !isQuote(text[lo]); lo-- {
+		if !isDrawing(text[lo]) {
+			return false
+		}
+	}
+	if lo < 0 || !isQuote(text[lo]) {
+		return false
+	}
+	hi := start
+	for ; hi < len(text) && hi-lo <= maxDrawing && text[hi] != text[lo]; hi++ {
+		if !isDrawing(text[hi]) && !(text[hi] == '\\' && hi+1 < len(text) && text[hi+1] == text[lo]) {
+			return false
+		}
+	}
+	if hi >= len(text) || text[hi] != text[lo] || hi < end {
+		return false
+	}
+	body := strings.TrimSpace(strings.TrimSuffix(text[lo+1:hi], "\\"))
+	if body != "" && isLetter(body[0]) {
+		return pathData(body)
+	}
+	if n, rest := numbers(body); n < 4 || rest != "" {
+		return false
+	}
+	before := strings.ToLower(text[max(0, lo-24):lo])
+	return strings.Contains(before, "viewbox") || strings.HasSuffix(strings.TrimRight(before, "={ \\"), "points")
+}
+
+// pathArgs is how many numbers each path command takes, or a multiple of it. An arc's flags may be
+// written together with what follows them, so its count is not checked.
+var pathArgs = map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'T': 2, 'A': 1, 'Z': 0}
+
+// pathData: s is SVG path data: a move, then at least one more command, each with its numbers.
+func pathData(s string) bool {
+	if s[0] != 'M' && s[0] != 'm' {
+		return false
+	}
+	commands := 0
+	for s != "" {
+		per, ok := pathArgs[s[0]&^0x20]
+		if !ok || !isLetter(s[0]) {
+			return false
+		}
+		n, rest := numbers(s[1:])
+		if per == 0 && n != 0 || per > 0 && (n == 0 || n%per != 0) {
+			return false
+		}
+		s = rest
+		commands++
+	}
+	return commands > 1
+}
+
+// numbers counts the numbers s starts with, spaces and commas between them, and is what follows.
+func numbers(s string) (int, string) {
+	n := 0
+	for {
+		s = strings.TrimLeft(s, " ,\t\r\n")
+		i, digits, point := 0, 0, false
+		if i < len(s) && s[i] == '-' {
+			i++
+		}
+		for ; i < len(s) && (isDigit(s[i]) || s[i] == '.' && !point); i++ {
+			if s[i] == '.' {
+				point = true
+			} else {
+				digits++
+			}
+		}
+		if digits == 0 {
+			return n, s
+		}
+		s = s[i:]
+		n++
+	}
+}
+
+func isQuote(c byte) bool { return c == '"' || c == '\'' || c == '`' }
+
+// isDrawing: c may be in path data: a command, a number, what separates them. Not a "+": a phone has
+// one, a coordinate need not.
+func isDrawing(c byte) bool {
+	return isDigit(c) || strings.IndexByte("MLHVCSQTAZmlhvcsqtaz ,.-\t\r\n", c) >= 0
+}
+
 func isBase64(c byte) bool { return isDigit(c) || isLetter(c) || c == '+' || c == '/' || c == '=' }
 
 func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

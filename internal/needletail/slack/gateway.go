@@ -85,6 +85,9 @@ type Options struct {
 	Quarantine func(session string) error
 	// Untrusted reads durable provenance when the bot's earlier posts enter thread context.
 	Untrusted func(session string) bool
+	// Posted hears what was posted in a conversation from another one, once Slack took it (nil: no
+	// one does). It never fails the post and does not hold it up.
+	Posted func(ctx context.Context, p messaging.Posted)
 	// Channels are the channels the agent has conversations in (send_message's targets).
 	Channels func() []string
 	// AllowedUsers may talk to the agent (SLACK_ALLOWED_USERS); AllowAll lets anyone

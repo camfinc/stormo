@@ -97,7 +97,9 @@ func (g *Gateway) FollowUp(ctx context.Context, p FollowUpPost) error {
 	if err := g.followUpGate(ctx, p, t.String(), text, func() error { return g.quarantineDestination(channel, t.Thread) }); err != nil {
 		return err
 	}
-	_, err = g.postAs(ctx, channel, t.Thread, text, false)
+	if _, err = g.postAs(ctx, channel, t.Thread, text, false); err == nil {
+		g.posted(ctx, channel, t.Thread, messaging.Posted{From: p.Origin, Text: text, Screened: p.Screened})
+	}
 	return err
 }
 

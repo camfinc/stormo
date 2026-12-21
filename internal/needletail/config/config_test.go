@@ -226,3 +226,22 @@ func TestLoadWebSearch(t *testing.T) {
 		}
 	}
 }
+
+// scrub.kinds reaches the runtime: what is off is not looked for, and what memory may hold.
+func TestScrubKindsFromTheInstance(t *testing.T) {
+	dir := t.TempDir()
+	body := "version: 1\nmodel: {primary: {base_url: http://x, model: m}}\nscrub: {kinds: {phone: {memory_anywhere: true}, email: {off: true}}}\n"
+	if err := os.WriteFile(filepath.Join(dir, File), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(dir, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.MemoryAnywhere(), ","); got != "email,phone" {
+		t.Errorf("anywhere = %q", got)
+	}
+	if _, found := c.Scrubber().Scrub("ana@acme-mail.co +1 415 555 0123"); strings.Join(found, ",") != "phone" {
+		t.Errorf("found %v", found)
+	}
+}

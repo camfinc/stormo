@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -52,8 +53,26 @@ func (c *Config) Scrubber() *learning.Scrubber {
 		for _, r := range c.Scrub.Rules {
 			inst.ScrubRules = append(inst.ScrubRules, instance.ScrubRule{Kind: r.Kind, Pattern: r.Pattern, Require: r.Require})
 		}
+		inst.ScrubKinds = map[string]instance.ScrubKind{}
+		for k, s := range c.Scrub.Kinds {
+			inst.ScrubKinds[k] = instance.ScrubKind{Off: s.Off, MemoryAnywhere: s.MemoryAnywhere}
+		}
 	}
 	return learning.NewScrubber(inst)
+}
+
+// MemoryAnywhere are the kinds of personal data a memory every conversation recalls may hold here.
+func (c *Config) MemoryAnywhere() []string {
+	var out []string
+	if c.Scrub != nil {
+		for k, s := range c.Scrub.Kinds {
+			if s.Off || s.MemoryAnywhere {
+				out = append(out, k)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Config is needletail.yaml plus what the environment says about this container.

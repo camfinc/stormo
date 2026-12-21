@@ -71,8 +71,29 @@ func (g *Gateway) Deliver(ctx context.Context, d sched.Delivery) error {
 	if err != nil {
 		return err
 	}
-	_, err = g.post(ctx, channel, thread, text)
+	if _, err = g.post(ctx, channel, thread, text); err == nil && !d.Failure {
+		g.posted(ctx, channel, thread, messaging.Posted{From: d.Session, Text: text, Screened: d.Screened})
+	}
 	return err
+}
+
+// posted tells the conversation a message landed in about it (Options.Posted): a DM's, or a
+// thread's. A new top-level post in a channel has none yet: whoever answers it starts a thread
+// that reads it.
+func (g *Gateway) posted(ctx context.Context, channel, thread string, p messaging.Posted) {
+	if g.o.Posted == nil {
+		return
+	}
+	switch {
+	case strings.HasPrefix(channel, "D"):
+		p.Session, p.Direct = DMSessionID(channel), true
+	case thread != "":
+		p.Session = SessionID(channel, thread)
+	default:
+		return
+	}
+	p.Text = g.o.Redact(p.Text)
+	g.o.Posted(ctx, p)
 }
 
 // deliveryAlertText is the home notice about the kept reports waiting for review: a count and the
@@ -329,17 +350,23 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 		}
 		r.Files = append([]messaging.File{{Name: audio.Name, Data: audio.Data}}, r.Files...)
 	}
+	said := messaging.Posted{From: messaging.SessionOf(ctx), Text: text}
+	for _, f := range r.Files {
+		said.Files = append(said.Files, orDefault(f.Path, f.Name))
+	}
 	if len(r.Files) > 0 {
 		ts, err := g.postFiles(ctx, channel, thread, text, broadcast, r.Files)
 		if err != nil {
 			return messaging.Sent{}, err
 		}
+		g.posted(ctx, channel, thread, said)
 		return messaging.Sent{Platform: "slack", Channel: channel, TS: ts, Home: channel == g.o.HomeChannel && thread == ""}, nil
 	}
 	ts, err := g.postAs(ctx, channel, thread, text, broadcast)
 	if err != nil {
 		return messaging.Sent{}, err
 	}
+	g.posted(ctx, channel, thread, said)
 	return messaging.Sent{Platform: "slack", Channel: channel, TS: ts, Home: channel == g.o.HomeChannel && thread == ""}, nil
 }
 

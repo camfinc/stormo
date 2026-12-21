@@ -165,9 +165,9 @@ func (s *Store) Save(o SaveOptions) (SaveResult, error) {
 	if err != nil {
 		return SaveResult{}, err
 	}
-	scope, err := saveScope(o.Scope, o.Audience, kind, len(PII(c)) > 0, o.Hot)
+	scope, err := saveScope(o.Scope, o.Audience, kind, len(s.private(PII(c))) > 0, o.Hot)
 	if err != nil {
-		return SaveResult{}, err
+		return SaveResult{}, s.whyNotAgentWide(err, kind, c)
 	}
 	defer s.lock()()
 	st, err := s.writable()
@@ -406,8 +406,11 @@ func (s *Store) Update(a Audience, id string, ch Change, archiveOnly bool) (View
 	}
 	now := s.now()
 	n.PII, n.Updated = PII(n.Text), stamp(now)
-	if r.Hot == 0 && n.Scope == ScopeAgent && !agentWide(a, n.Kind, len(n.PII) > 0) {
-		return View{}, ErrAgentWide
+	if r.Hot == 0 && n.Scope == ScopeAgent && !agentWide(a, n.Kind, len(s.private(n.PII)) > 0) {
+		if ch.Text == nil {
+			return View{}, ErrAgentWide // what it holds was there before this call
+		}
+		return View{}, s.whyNotAgentWide(ErrAgentWide, n.Kind, n.Text)
 	}
 	wasTarget, wasKey := r.Target(), r.key()
 	*r = *n
@@ -659,7 +662,7 @@ func (s *Store) Unpin(a Audience, id string) (View, Usage, error) {
 		return st.view(r, now, 0, false), s.usage(t, texts(st.hot(t))), nil
 	}
 	r.Hot = 0
-	if r.Scope == ScopeAgent && !agentWide(a, r.Kind, r.personal()) {
+	if r.Scope == ScopeAgent && !agentWide(a, r.Kind, s.personal(r)) {
 		r.Scope = "" // back in the archive, personal text is not everyone's: its src's rule decides
 	}
 	st.renumber(t)

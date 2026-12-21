@@ -72,6 +72,8 @@ type Options struct {
 	Root       func(session string) (string, bool)
 	Quarantine func(session string) error
 	Untrusted  func(session string) bool
+	// Posted hears what was posted in a chat from another conversation (as Slack's).
+	Posted func(ctx context.Context, p messaging.Posted)
 	// Taint adds an ordinary mark with its reason to a conversation the store holds
 	// (sessions.Store.AddTaint): what a before_send handler reads in a conversation that was
 	// already flagged. nil: nothing is added (the conversation is flagged already).

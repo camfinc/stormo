@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +61,10 @@ type Reviewer struct {
 // Rules are the system prompt: the built-in rules, then the instance's, and their hash.
 func (rv *Reviewer) Rules() (string, string, error) {
 	rules := strings.TrimSpace(builtinReviewRules)
+	if masked := maskedKinds(rv.Inst); len(masked) > 0 {
+		rules += "\n\nThe owner of this instance has lessons with some kinds of data masked and reviewed like any other. A placeholder (" +
+			strings.Join(masked, ", ") + ") is data already hidden: it is not personal data, and no reason by itself to pass the lesson to a person."
+	}
 	if p := rv.Inst.CoreLearning.ReviewPrompt; p != "" {
 		extra, err := os.ReadFile(filepath.Join(rv.Inst.Root, filepath.FromSlash(p)))
 		if err != nil {
@@ -70,6 +75,18 @@ func (rv *Reviewer) Rules() (string, string, error) {
 		}
 	}
 	return rules, build.Sha256([]byte(rules))[:16], nil
+}
+
+// maskedKinds are the placeholders of the kinds the instance lets through review masked.
+func maskedKinds(inst *instance.Instance) []string {
+	var out []string
+	for k, s := range inst.ScrubKinds {
+		if s.MaskLessons {
+			out = append(out, "["+strings.ToUpper(k)+"]")
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Model is the model the review asks: the configured one, else the first the plan lists.

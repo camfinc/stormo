@@ -260,6 +260,10 @@ const KindFollowUp = "follow_up"
 // channel turns). No one wrote it.
 const KindReturn = "return"
 
+// KindPosted is an assistant row's Kind for what the agent posted in this conversation from another
+// one (send_message, a report, a follow-up sent here): its words, under a line saying where from.
+const KindPosted = "posted"
+
 // KindApproval is a Message's Kind for the runtime's note of an approval's outcome (a user row no
 // one wrote, docs/needletail.md §7).
 const KindApproval = "approval"
@@ -708,6 +712,16 @@ type CommandRule struct {
 type ScrubConfig struct {
 	TokenPrefixes []string    `json:"token_prefixes,omitempty" yaml:"token_prefixes,omitempty"`
 	Rules         []ScrubRule `json:"rules,omitempty" yaml:"rules,omitempty"`
+	// Kinds are the instance's choices for a kind of data that concern the runtime (scrub.kinds),
+	// rendered only when it has any: an image older than it refuses a needletail.yaml that has it.
+	Kinds map[string]ScrubKind `json:"kinds,omitempty" yaml:"kinds,omitempty"`
+}
+
+// ScrubKind is what the runtime does otherwise with a kind of personal data: Off, it looks for none;
+// MemoryAnywhere, a memory every conversation recalls may hold it.
+type ScrubKind struct {
+	Off            bool `json:"off,omitempty" yaml:"off,omitempty"`
+	MemoryAnywhere bool `json:"memory_anywhere,omitempty" yaml:"memory_anywhere,omitempty"`
 }
 
 // ScrubRule is one of the instance's scrub rules: a finding of Kind where Pattern matches and

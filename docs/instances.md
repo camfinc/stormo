@@ -26,6 +26,8 @@ three agents on needletail). It is the engine's test fixture and the template fo
   agents/<id>/data/              the agent's data, never in git (its own .gitignore): store/ (local
                                  naps), secrets.yaml (its own secret values; shared and unit values
                                  stay in secrets.local.yaml), agent.env (rendered for local runs)
+  contacts.yaml                  optional: keys agents see and write instead of phone numbers
+                                 (docs/whatsapp.md, "Contact keys"); it holds people's numbers
   personas/<slug>/               optional: look + baked avatar (agent.yaml `persona.path`)
   bridge/actions.yaml            optional: the instance's bridge actions (stormo.yaml `bridge.actions`)
   tests/                         optional: the instance's own tests (see "Tests")
@@ -59,6 +61,8 @@ names:                    # PINNED once anything is deployed: see below
 
 scrub:
   token_prefixes: [acme]  # `<prefix>_…` tokens the PII scrubber redacts, on top of the engine's
+  kinds:                  # optional: how strict to be with a kind of data (see "How strict")
+    phone: { lessons: mask, memory: anywhere }
 
 bridge:
   actions: bridge/actions.yaml    # the instance's bridge actions (see "Plug-in points")
@@ -171,11 +175,28 @@ glued to a slug, a path or a decimal point, and written in groups only if one ha
 phone has a `+` or separators, or is a bare run of 11 or 12 digits, and is never the tail of a
 longer digit run, a decimal (`43758.5453`) or a list of decimals. No personal-data hit, the
 instance's rules' included, lies inside an encoded blob (a long base64 run: an integrity hash, a
-data URI). Bare national numbers shorter than that (8-digit mobiles, 10 digits without the
+data URI) or a drawing (a quoted string that is wholly SVG path data, a `viewBox`, `points`). Bare national numbers shorter than that (8-digit mobiles, 10 digits without the
 country code) are the instance's to add, as a `scrub.rules` entry of kind `phone` shaped like its
 own countries' numbers. An instance rule's `require` patterns must each match the hit: use them to
 keep a broad pattern off lookalikes (a letter past `F` keeps 6-character codes off hex colours).
-Changing a rule changes what a text scrubs to, so a lesson that was flagged and is no longer comes
+
+**How strict: `scrub.kinds`.** Whether a phone number or a booking code is sensitive depends on the
+business, so an instance may choose for each kind: the engine's `card`, `email` and `phone`, and those
+of its own `scrub.rules`. Without an entry, a kind has the first value of each setting:
+
+| Setting | Values |
+| --- | --- |
+| `lessons` | `hold`: a lesson that held it waits for a person. `mask`: it is masked just the same (`[PHONE]`), then reviewed as any other lesson |
+| `memory` | `private`: an agent-wide memory (one recalled in every conversation) may not hold it. `anywhere`: it may (the engine's kinds only) |
+| `off`, instead of the two | nothing looks for this kind here |
+
+A secret is always masked and held. With `mask`, the entry still records what was found, so promoting
+it to a unit or the group is refused as before, and skills, scripts, schedules and settings that hold
+something masked still wait for a person. A memory about a person (kind `user`) is never agent-wide.
+The runtime is given `memory` and `off`: an image older than the setting refuses a `needletail.yaml`
+that has it, so roll every agent's image before setting one.
+
+Changing a rule, or turning a kind off, changes what a text scrubs to, so a lesson that was flagged and is no longer comes
 back once as a new lesson (its ledger id is its scrubbed text's).
 
 ## How the engine finds the instance

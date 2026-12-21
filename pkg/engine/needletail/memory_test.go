@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/camfinc/stormo/internal/needletail/memory"
+	"github.com/camfinc/stormo/pkg/instance"
 	"github.com/camfinc/stormo/pkg/learning"
 )
 
@@ -111,5 +112,17 @@ func TestRecordsParity(t *testing.T) {
 		if !slices.Equal(got, kinds) {
 			t.Errorf("PII(%q): runtime %v, scrubber %v", s, got, kinds)
 		}
+	}
+}
+
+// scrub.kinds is rendered for the runtime only when it says something the runtime acts on: an older
+// image refuses a key it does not know.
+func TestScrubKindsRendered(t *testing.T) {
+	if c := scrubConfig(&instance.Instance{ScrubKinds: map[string]instance.ScrubKind{"phone": {MaskLessons: true}}}); c != nil {
+		t.Errorf("lessons alone = %+v", c)
+	}
+	c := scrubConfig(&instance.Instance{ScrubKinds: map[string]instance.ScrubKind{"phone": {MemoryAnywhere: true}, "email": {Off: true}, "card": {}}})
+	if c == nil || len(c.Kinds) != 2 || !c.Kinds["phone"].MemoryAnywhere || !c.Kinds["email"].Off {
+		t.Errorf("kinds = %+v", c)
 	}
 }

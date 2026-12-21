@@ -259,3 +259,32 @@ func TestUnreadableEvidenceDoesNotStopReview(t *testing.T) {
 		}
 	}
 }
+
+// lessons: mask lets a lesson through to the review with that kind masked; one with another kind too
+// still waits, and what was found stays on the entry (promotion refuses it).
+func TestReviewOfMaskedLessons(t *testing.T) {
+	inst := reviewInstance(t)
+	scrubber := learning.NewScrubber(inst)
+	ledger := []*learning.Learning{}
+	for _, raw := range []string{"The office is at +1 415 555 0123.", "The office is at +1 415 555 0199, ana@acme-mail.co."} {
+		text, pii := scrubber.Scrub(raw)
+		e, _ := learning.Upsert(&ledger, learning.Sighting{Kind: learning.KindMemory, Text: text, PII: pii, Agent: "atlas", Unit: "sales", Instance: "i", Nap: "n", At: "2026-10-19T10:00:00.000Z"})
+		if len(e.PII) == 0 {
+			t.Fatalf("nothing found in %q", raw)
+		}
+	}
+	if err := learning.SaveLedger(inst.Root, "atlas", ledger); err != nil {
+		t.Fatal(err)
+	}
+	if cands, held, err := ReviewCandidates(inst, "atlas", 1); err != nil || len(cands) != 0 || len(held) != 2 {
+		t.Fatalf("by default: %d candidates, held %+v, %v", len(cands), held, err)
+	}
+	inst.ScrubKinds = map[string]instance.ScrubKind{"phone": {MaskLessons: true}}
+	cands, held, err := ReviewCandidates(inst, "atlas", 1)
+	if err != nil || len(cands) != 1 || !strings.Contains(cands[0].Body, "[PHONE]") || strings.Contains(cands[0].Body, "555") {
+		t.Errorf("masked: %+v %v", cands, err)
+	}
+	if len(held) != 1 || held[0].Why != "the scrubber flagged email" {
+		t.Errorf("held: %+v", held)
+	}
+}

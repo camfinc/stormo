@@ -448,10 +448,16 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 
 // scrubConfig is the instance's own scrub rules for the runtime, nil when it has none.
 func scrubConfig(inst *instance.Instance) *wire.ScrubConfig {
-	if len(inst.ScrubTokenPrefixes) == 0 && len(inst.ScrubRules) == 0 {
+	kinds := map[string]wire.ScrubKind{}
+	for k, s := range inst.ScrubKinds {
+		if s.Off || s.MemoryAnywhere {
+			kinds[k] = wire.ScrubKind{Off: s.Off, MemoryAnywhere: s.MemoryAnywhere}
+		}
+	}
+	if len(inst.ScrubTokenPrefixes) == 0 && len(inst.ScrubRules) == 0 && len(kinds) == 0 {
 		return nil
 	}
-	c := &wire.ScrubConfig{TokenPrefixes: inst.ScrubTokenPrefixes}
+	c := &wire.ScrubConfig{TokenPrefixes: inst.ScrubTokenPrefixes, Kinds: kinds}
 	for _, r := range inst.ScrubRules {
 		c.Rules = append(c.Rules, wire.ScrubRule{Kind: r.Kind, Pattern: r.Pattern, Require: r.Require})
 	}

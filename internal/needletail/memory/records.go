@@ -81,8 +81,9 @@ type Record struct {
 
 	normText, norm  string // Normalize(Text), cached for normText
 	foldText, fold  string // " " + words(Text) + " ", cached for foldText (phrase search)
-	piiText         string // the text piiAny was computed for (personal)
-	piiDone, piiAny bool
+	piiText         string // the text piiFound was computed for (personal)
+	piiDone         bool
+	piiFound        []string
 	injText         string // the text injAny was computed for (instructions)
 	injDone, injAny bool
 }

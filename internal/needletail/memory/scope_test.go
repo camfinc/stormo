@@ -170,6 +170,51 @@ func TestScopeAgentWideRefusesPersonalData(t *testing.T) {
 	}
 }
 
+// A refusal says what it read as personal data in the text the agent just wrote, so it can write it
+// otherwise; what was in the record before that call is not repeated.
+func TestScopeRefusalNamesWhatItRead(t *testing.T) {
+	s, _ := scopedStore(t, "")
+	_, err := s.Save(SaveOptions{Text: "The office is at +1 415 555 0123, sales@acme-mail.co.", Audience: job})
+	if !errors.Is(err, ErrAgentWide) || !strings.Contains(err.Error(), `phone "+1 415 555 0123"`) || !strings.Contains(err.Error(), `email "sales@acme-mail.co"`) {
+		t.Errorf("save: %v", err)
+	}
+	if _, err := s.Save(SaveOptions{Text: "Bob is the finance lead.", Kind: KindUser, Audience: job}); !errors.Is(err, ErrAgentWide) || !strings.Contains(err.Error(), "This one is kind user") {
+		t.Errorf("kind user: %v", err)
+	}
+	r, err := s.Save(SaveOptions{Text: "The office opens at nine.", Audience: job})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "The office is at +1 415 555 0123."
+	if _, err := s.Update(job, r.ID, Change{Text: &text}, false); !errors.Is(err, ErrAgentWide) || !strings.Contains(err.Error(), "+1 415 555 0123") {
+		t.Errorf("update: %v", err)
+	}
+}
+
+// Anywhere: the kinds the instance lets an agent-wide record hold; the others, and a person's
+// profile, stay out.
+func TestScopeAnywhere(t *testing.T) {
+	s, _ := scopedStore(t, "")
+	s.Anywhere = []string{"phone"}
+	r, err := s.Save(SaveOptions{Text: "The office is at +1 415 555 0123.", Audience: job})
+	if err != nil || r.Scope != ScopeAgent {
+		t.Fatalf("phone = %+v %v", r, err)
+	}
+	if v, _, err := s.Pin(job, r.ID); err != nil || v.Hot == 0 {
+		t.Fatalf("pin: %v", err)
+	}
+	if v, _, err := s.Unpin(job, r.ID); err != nil || v.Scope != ScopeAgent {
+		t.Errorf("unpinned, it is still everyone's: %+v %v", v, err)
+	}
+	_, err = s.Save(SaveOptions{Text: "The office is at +1 415 555 0199, sales@acme-mail.co.", Audience: job, Force: true})
+	if !errors.Is(err, ErrAgentWide) || strings.Contains(err.Error(), "0199") || !strings.Contains(err.Error(), "sales@acme-mail.co") {
+		t.Errorf("an email too: %v", err)
+	}
+	if _, err := s.Save(SaveOptions{Text: "Dana answers +1 415 555 0123.", Kind: KindUser, Audience: job, Force: true}); !errors.Is(err, ErrAgentWide) {
+		t.Errorf("about a person: %v", err)
+	}
+}
+
 // Records saved before scopes existed: in their source conversation when src names a Slack one
 // (a DM's records in that DM, a thread's in its channel), else agent-wide when they hold no
 // personal data and are not about a person, else only in an owner's search of every scope.

@@ -242,6 +242,7 @@ func startTelegram(rt *runtime, srv *api.Server) *telegram.Gateway {
 			}
 			return store.AddTaint(session, t)
 		},
+		Posted:       newPostedRows(rt, srv).record,
 		ScreenOut:    rt.screenOut(),
 		Rescreen:     rt.rescreen,
 		Chats:        func() []string { return telegramChats(rt) },

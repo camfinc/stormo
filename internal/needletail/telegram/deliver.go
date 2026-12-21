@@ -305,6 +305,7 @@ func (g *Gateway) Send(ctx context.Context, r messaging.Request) (messaging.Sent
 	} else if id, err = g.post(ctx, chat, topic, 0, text); err != nil {
 		return messaging.Sent{}, err
 	}
+	g.posted(ctx, chat, topic, messaging.Posted{From: messaging.SessionOf(ctx), Text: text})
 	return messaging.Sent{Platform: Source, Channel: strconv.FormatInt(chat, 10), TS: strconv.Itoa(id), Home: t.Channel == "" || t.Channel == g.o.HomeChat}, nil
 }
 
@@ -440,8 +441,20 @@ func (g *Gateway) Deliver(ctx context.Context, d sched.Delivery) error {
 	if err != nil {
 		return err
 	}
-	_, err = g.post(ctx, chat, topic, 0, text)
+	if _, err = g.post(ctx, chat, topic, 0, text); err == nil && !d.Failure {
+		g.posted(ctx, chat, topic, messaging.Posted{From: d.Session, Text: text, Screened: d.Screened})
+	}
 	return err
+}
+
+// posted tells the chat a message landed in about it (Options.Posted): a chat, a group and a
+// forum topic are one continuing conversation each.
+func (g *Gateway) posted(ctx context.Context, chat int64, topic int, p messaging.Posted) {
+	if g.o.Posted == nil {
+		return
+	}
+	p.Session, p.Direct, p.Text = SessionID(chat, topic), true, g.o.Redact(p.Text)
+	g.o.Posted(ctx, p)
 }
 
 // deliveryQuarantine is why a scheduled report waits for a person ("" when it goes): its run's
@@ -583,7 +596,9 @@ func (g *Gateway) FollowUp(ctx context.Context, p slack.FollowUpPost) error {
 			return err
 		}
 	}
-	_, err = g.post(ctx, chat, topic, 0, text)
+	if _, err = g.post(ctx, chat, topic, 0, text); err == nil && p.Target != "" {
+		g.posted(ctx, chat, topic, messaging.Posted{From: p.Origin, Text: text, Screened: p.Screened})
+	}
 	return err
 }
 

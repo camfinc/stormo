@@ -194,12 +194,37 @@ type piiRule struct {
 	valid func(text string, start, end int) bool // nil: every match
 }
 
+// hit: the match at text[start:end] is what the rule looks for (as pkg/learning's scrubRule.hit).
+func (r piiRule) hit(text string, start, end int) bool {
+	if r.kind != "secret" && (scrubcheck.Encoded(text, start, end) || scrubcheck.Drawing(text, start, end)) {
+		return false
+	}
+	return r.valid == nil || r.valid(text, start, end)
+}
+
+// piiHit is a piece of a text a rule found.
+type piiHit struct{ kind, text string }
+
+// hits are the pieces of text the rules find, in their order.
+func hits(text string) []piiHit {
+	var out []piiHit
+	for _, r := range piiRules {
+		for _, loc := range r.re.FindAllStringIndex(text, -1) {
+			if r.hit(text, loc[0], loc[1]) {
+				out = append(out, piiHit{r.kind, text[loc[0]:loc[1]]})
+			}
+		}
+		text, _ = r.replace(text, "["+strings.ToUpper(r.kind)+"]")
+	}
+	return out
+}
+
 // replace is text with each of the rule's hits replaced by with, and whether there was one.
 func (r piiRule) replace(text, with string) (string, bool) {
 	var b strings.Builder
 	last, replaced := 0, false
 	for _, loc := range r.re.FindAllStringIndex(text, -1) {
-		if (r.kind == "secret" || !scrubcheck.Encoded(text, loc[0], loc[1])) && (r.valid == nil || r.valid(text, loc[0], loc[1])) {
+		if r.hit(text, loc[0], loc[1]) {
 			b.WriteString(text[last:loc[0]])
 			b.WriteString(with)
 			last, replaced = loc[1], true

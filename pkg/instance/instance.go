@@ -6,9 +6,11 @@ package instance
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -112,6 +114,77 @@ func officeFrames(units map[string]OfficeUnit) error {
 	return nil
 }
 
+// ScrubKind is what the instance chose for one kind of personal data (stormo.yaml scrub.kinds,
+// docs/instances.md). The zero value is the engine's default: a lesson that holds it waits for a
+// person, and a memory every conversation recalls may not hold it.
+type ScrubKind struct {
+	// Off: this kind is no personal data here: nothing looks for it.
+	Off bool `json:"off,omitempty"`
+	// MaskLessons (lessons: mask): a lesson holding it is masked, as always, and then reviewed as any
+	// other instead of waiting for a person.
+	MaskLessons bool `json:"maskLessons,omitempty"`
+	// MemoryAnywhere (memory: anywhere): a memory every conversation recalls may hold it. Only for
+	// the engine's own kinds: the runtime's memory looks for no other.
+	MemoryAnywhere bool `json:"memoryAnywhere,omitempty"`
+}
+
+// engineKinds are the kinds the engine finds itself, a secret aside: no instance may loosen that one.
+var engineKinds = []string{"card", "email", "phone"}
+
+// Holds is the kinds of found that keep a lesson for a person.
+func (i *Instance) Holds(found []string) []string {
+	out := []string{}
+	for _, k := range found {
+		if !i.ScrubKinds[k].MaskLessons {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func parseScrubKinds(raw map[string]yaml.Node, rules []ScrubRule) (map[string]ScrubKind, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := map[string]ScrubKind{}
+	for _, kind := range slices.Sorted(maps.Keys(raw)) {
+		n := raw[kind]
+		engine := slices.Contains(engineKinds, kind)
+		switch {
+		case kind == "secret":
+			return nil, fmt.Errorf("scrub.kinds.secret: secrets are always masked and held")
+		case !engine && !slices.ContainsFunc(rules, func(r ScrubRule) bool { return r.Kind == kind }):
+			return nil, fmt.Errorf("scrub.kinds.%s: not a kind of data (%s, or one of scrub.rules)", kind, strings.Join(engineKinds, ", "))
+		}
+		if n.Kind == yaml.ScalarNode {
+			if n.Value != "off" {
+				return nil, fmt.Errorf("scrub.kinds.%s: %q must be off, or {lessons: hold|mask, memory: private|anywhere}", kind, n.Value)
+			}
+			out[kind] = ScrubKind{Off: true}
+			continue
+		}
+		var set map[string]string
+		if err := n.Decode(&set); err != nil || len(set) == 0 {
+			return nil, fmt.Errorf("scrub.kinds.%s must be off, or {lessons: hold|mask, memory: private|anywhere}", kind)
+		}
+		var k ScrubKind
+		for _, name := range slices.Sorted(maps.Keys(set)) {
+			switch v := set[name]; {
+			case name == "lessons" && (v == "hold" || v == "mask"):
+				k.MaskLessons = v == "mask"
+			case name == "memory" && !engine:
+				return nil, fmt.Errorf("scrub.kinds.%s.memory: only %s are kept out of the memory every conversation recalls", kind, strings.Join(engineKinds, ", "))
+			case name == "memory" && (v == "private" || v == "anywhere"):
+				k.MemoryAnywhere = v == "anywhere"
+			default:
+				return nil, fmt.Errorf("scrub.kinds.%s: %s: %q is not a setting (lessons: hold|mask, memory: private|anywhere)", kind, name, v)
+			}
+		}
+		out[kind] = k
+	}
+	return out, nil
+}
+
 // ScrubRule is an instance PII rule: every match of Pattern (RE2) for which each Require pattern
 // also matches is replaced by [KIND].
 type ScrubRule struct {
@@ -186,6 +259,9 @@ type Instance struct {
 	ScrubTokenPrefixes []string `json:"scrubTokenPrefixes"`
 	// The instance's own PII rules (stormo.yaml scrub.rules), run after the engine's.
 	ScrubRules []ScrubRule `json:"scrubRules"`
+	// ScrubKinds are the instance's choices for a kind of data (scrub.kinds); a kind that is not
+	// there is treated as the engine does by default.
+	ScrubKinds map[string]ScrubKind `json:"scrubKinds,omitempty"`
 	// File (relative to the instance) declaring the instance's bridge actions.
 	BridgeActions string  `json:"bridgeActions,omitempty"`
 	Clocks        []Clock `json:"clocks"`
@@ -260,8 +336,9 @@ type rawFile struct {
 		SharedSkill    string `yaml:"shared_skill"`
 	} `yaml:"names"`
 	Scrub struct {
-		TokenPrefixes []string    `yaml:"token_prefixes"`
-		Rules         []ScrubRule `yaml:"rules"`
+		TokenPrefixes []string             `yaml:"token_prefixes"`
+		Rules         []ScrubRule          `yaml:"rules"`
+		Kinds         map[string]yaml.Node `yaml:"kinds"`
 	} `yaml:"scrub"`
 	Bridge struct {
 		Actions string `yaml:"actions"`
@@ -382,6 +459,10 @@ func Parse(root string, body []byte) (*Instance, error) {
 				return nil, &Error{fmt.Sprintf("%s: scrub.rules[%d] (%s): invalid pattern %q", path, i, r.Kind, p)}
 			}
 		}
+	}
+	scrubKinds, err := parseScrubKinds(raw.Scrub.Kinds, raw.Scrub.Rules)
+	if err != nil {
+		return nil, &Error{fmt.Sprintf("%s: %v", path, err)}
 	}
 	placements, err := parsePlacements(raw.Placements)
 	if err != nil {
@@ -530,6 +611,7 @@ func Parse(root string, body []byte) (*Instance, error) {
 		},
 		ScrubTokenPrefixes:  prefixes,
 		ScrubRules:          rules,
+		ScrubKinds:          scrubKinds,
 		BridgeActions:       raw.Bridge.Actions,
 		Clocks:              raw.Office.Clocks,
 		OfficeUnits:         orUnits(raw.Office.Units),

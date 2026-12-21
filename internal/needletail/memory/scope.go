@@ -3,6 +3,7 @@ package memory
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -109,22 +110,49 @@ func (s *Store) scopeOf(r *Record) (scope, conv string) {
 			return a.Scope, a.Conv
 		}
 	}
-	if !r.personal() && r.Kind != KindUser {
+	if !s.personal(r) && r.Kind != KindUser {
 		return ScopeAgent, ""
 	}
 	return "", ""
 }
 
-// personal: r's header flags personal data, or its text has some (a header a hand edit or an
-// older runtime wrote without the flags). Computed once per text.
-func (r *Record) personal() bool {
-	if len(r.PII) > 0 {
+// private is the kinds of found that keep a record out of the agent-wide ones: all but those the
+// instance lets be anywhere.
+func (s *Store) private(found []string) []string {
+	return slices.DeleteFunc(slices.Clone(found), func(k string) bool { return slices.Contains(s.Anywhere, k) })
+}
+
+// personal: r's header flags personal data that is private here, or its text has some (a header a
+// hand edit or an older runtime wrote without the flags). Computed once per text.
+func (s *Store) personal(r *Record) bool {
+	if len(s.private(r.PII)) > 0 {
 		return true
 	}
 	if r.piiText != r.Text || !r.piiDone {
-		r.piiText, r.piiDone, r.piiAny = r.Text, true, len(PII(r.Text)) > 0
+		r.piiText, r.piiDone, r.piiFound = r.Text, true, PII(r.Text)
 	}
-	return r.piiAny
+	return len(s.private(r.piiFound)) > 0
+}
+
+// whyNotAgentWide is err, saying what text holds when it is ErrAgentWide: the agent wrote it, so it
+// can leave that out, or see that it was taken for something it is not.
+func (s *Store) whyNotAgentWide(err error, kind, text string) error {
+	if !errors.Is(err, ErrAgentWide) {
+		return err
+	}
+	var what []string
+	for _, h := range hits(text) {
+		if h.kind != "secret" && len(s.private([]string{h.kind})) > 0 && len(what) < 5 {
+			what = append(what, fmt.Sprintf("%s %q", h.kind, h.text))
+		}
+	}
+	switch {
+	case len(what) > 0:
+		return fmt.Errorf("%w. Read as personal data here: %s", err, strings.Join(what, ", "))
+	case kind == KindUser:
+		return fmt.Errorf("%w. This one is kind user", err)
+	}
+	return err
 }
 
 // visible: a may be shown r. all is an owner's search of every scope (checked by the caller).

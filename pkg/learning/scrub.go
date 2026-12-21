@@ -2,6 +2,7 @@ package learning
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -61,6 +62,8 @@ func NewScrubber(inst *instance.Instance) *Scrubber {
 		}
 		rules = append(rules, rule)
 	}
+	// a kind the instance says is no personal data of its (scrub.kinds: off); never a secret
+	rules = slices.DeleteFunc(rules, func(r scrubRule) bool { return r.kind != "secret" && inst.ScrubKinds[r.kind].Off })
 	return &Scrubber{rules: rules}
 }
 
@@ -124,8 +127,8 @@ func (r scrubRule) hit(text string, start, end int) bool {
 			return false
 		}
 	}
-	if r.kind != "secret" && scrubcheck.Encoded(text, start, end) {
-		return false // inside an integrity hash or a data URI, not something a person wrote
+	if r.kind != "secret" && (scrubcheck.Encoded(text, start, end) || scrubcheck.Drawing(text, start, end)) {
+		return false // inside an integrity hash, a data URI or a drawing, not something a person wrote
 	}
 	return r.valid == nil || r.valid(text, start, end)
 }
