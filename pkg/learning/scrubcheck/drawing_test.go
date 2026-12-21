@@ -26,6 +26,8 @@ func TestDrawing(t *testing.T) {
 		{`<svg viewBox="0 0 1 1" cc="4111 1111 1111 1111">`, "4111 1111 1111 1111", false},
 		{`rewardPoints="415 555 0123 40"`, "415 555 0123", false},
 		{`the points "10 415 555 0123"`, "415 555 0123", false},
+		{`{"contact-points":"415 555 0123, 212 555 0142"}`, "415 555 0123", false},
+		{`{"points":"415-555-0123, 212-555-0142"}`, "415-555-0123", false},
 		{`<input paymentReviewBox="4111 1111 1111 1111">`, "4111 1111 1111 1111", false},
 		{`rewardPoints=                 "4111 1111 1111 1111"`, "4111 1111 1111 1111", false},
 		{`note="M 10 20 A 4111 1111 1111 1111"`, "4111 1111 1111 1111", false}, // no arc takes four

@@ -27,8 +27,8 @@ type scrubRule struct {
 // Scrubber redacts with the engine's generic rules plus the instance's token prefixes and rules.
 type Scrubber struct {
 	rules []scrubRule
-	// chosen: the instance has choices per kind (scrub.kinds), so a secret must be told apart.
-	chosen bool
+	// open are the kinds the instance lets through masked (scrub.kinds, lessons: mask).
+	open map[string]bool
 }
 
 var nonAlnum = regexp.MustCompile(`[^a-zA-Z0-9]`)
@@ -68,16 +68,29 @@ func NewScrubber(inst *instance.Instance) *Scrubber {
 	}
 	// a kind the instance says is no personal data of its (scrub.kinds: off); never a secret
 	rules = slices.DeleteFunc(rules, func(r scrubRule) bool { return r.kind != "secret" && inst.ScrubKinds[r.kind].Off })
-	return &Scrubber{rules: rules, chosen: len(inst.ScrubKinds) > 0}
+	open := map[string]bool{}
+	for k, c := range inst.ScrubKinds {
+		if c.MaskLessons {
+			open[k] = true
+		}
+	}
+	return &Scrubber{rules: rules, open: open}
 }
 
 // Scrub returns the redacted text and the sorted finding kinds.
 func (s *Scrubber) Scrub(input string) (string, []string) {
 	found := map[string]bool{}
 	text := s.scrub(input, func(kind, _ string) { found[kind] = true })
-	if s.chosen && !found["secret"] && s.secret(input) {
-		// part of it was masked as a lighter kind, one the instance may let through: it is still a secret
-		found["secret"] = true
+	if len(s.open) > 0 {
+		// The rules look one after another, so an open kind may have masked part of something that must
+		// hold what carries it (a phone number in an address): that is still reported, and a secret is
+		// masked whole.
+		for _, h := range s.held(input) {
+			if h == "secret" && !found[h] {
+				text = s.whole(input)
+			}
+			found[h] = true
+		}
 	}
 	kinds := make([]string, 0, len(found))
 	for k := range found {
@@ -87,19 +100,56 @@ func (s *Scrubber) Scrub(input string) (string, []string) {
 	return text, kinds
 }
 
-// secret: one of the secret rules finds something in input as it was written.
-func (s *Scrubber) secret(input string) bool {
+// held are the kinds that hold what carries them which input has as it was written.
+func (s *Scrubber) held(input string) []string {
+	var out []string
 	for _, r := range s.rules {
-		if r.kind != "secret" {
-			continue
-		}
-		for _, loc := range r.re.FindAllStringIndex(input, -1) {
-			if r.hit(input, loc[0], loc[1]) {
-				return true
-			}
+		if !s.open[r.kind] && !slices.Contains(out, r.kind) && len(r.spans(input)) > 0 {
+			out = append(out, r.kind)
 		}
 	}
-	return false
+	return out
+}
+
+// whole is input with everything any rule finds in it as written masked, what overlaps as one: a
+// secret when part of it is.
+func (s *Scrubber) whole(input string) string {
+	type span struct {
+		lo, hi int
+		kind   string
+	}
+	var all []span
+	for _, r := range s.rules {
+		for _, loc := range r.spans(input) {
+			all = append(all, span{loc[0], loc[1], r.kind})
+		}
+	}
+	slices.SortStableFunc(all, func(a, b span) int { return a.lo - b.lo })
+	var b strings.Builder
+	last := 0
+	for i := 0; i < len(all); {
+		cur := all[i]
+		for i++; i < len(all) && all[i].lo < cur.hi; i++ {
+			cur.hi = max(cur.hi, all[i].hi)
+			if all[i].kind == "secret" {
+				cur.kind = "secret"
+			}
+		}
+		b.WriteString(input[last:cur.lo] + "[" + strings.ToUpper(cur.kind) + "]")
+		last = cur.hi
+	}
+	return b.String() + input[last:]
+}
+
+// spans are where the rule finds something in text.
+func (r scrubRule) spans(text string) [][]int {
+	var out [][]int
+	for _, loc := range r.re.FindAllStringIndex(text, -1) {
+		if r.hit(text, loc[0], loc[1]) {
+			out = append(out, loc)
+		}
+	}
+	return out
 }
 
 // Hidden is a text Scrub replaces, and the kind it was found as.

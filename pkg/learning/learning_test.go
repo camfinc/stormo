@@ -247,14 +247,24 @@ func TestScrubSlackKeepsEarlierIDs(t *testing.T) {
 	}
 }
 
-// Where kinds are let through masked, a secret that a lighter kind masked part of is still reported
-// as one, so it holds what carries it; the text is masked as it always was.
-func TestSecretsUnderMaskedKinds(t *testing.T) {
-	inst := &instance.Instance{ScrubRules: []instance.ScrubRule{{Kind: "secret", Pattern: `PIN-[0-9]{4,11}`}},
+// Where kinds are let through masked, what holds a lesson still does when one of them masked part of
+// it: a secret, masked whole, and a kind left at its default.
+func TestHeldUnderMaskedKinds(t *testing.T) {
+	inst := &instance.Instance{ScrubRules: []instance.ScrubRule{{Kind: "secret", Pattern: `PIN-[0-9]{4,11}`}, {Kind: "secret", Pattern: `https://meet\.test/[0-9]+\?pwd=[A-Za-z0-9]+`}},
 		ScrubKinds: map[string]instance.ScrubKind{"phone": {MaskLessons: true}, "email": {MaskLessons: true}}}
-	for in, want := range map[string]string{"PIN-15551234567": "PIN-[PHONE]", "alice.smith+PIN-1234@company.co": "[EMAIL]", "PIN-1234": "[SECRET]"} {
+	for in, want := range map[string]string{
+		"PIN-15551234567": "[SECRET]", "mail alice.smith+PIN-1234@company.co": "mail [SECRET]", "PIN-1234": "[SECRET]",
+		"join https://meet.test/12345678901?pwd=AbCdEf123456 or call +1 415 555 0123": "join [SECRET] or call [PHONE]",
+	} {
 		if text, kinds := NewScrubber(inst).Scrub(in); text != want || !slices.Equal(inst.Holds(kinds), []string{"secret"}) {
 			t.Errorf("%q: %q %v", in, text, kinds)
 		}
+	}
+	inst.ScrubKinds = map[string]instance.ScrubKind{"email": {MaskLessons: true}}
+	if text, kinds := NewScrubber(inst).Scrub("Contact 15551234567@s.whatsapp.net"); text != "Contact [EMAIL]" || !slices.Equal(inst.Holds(kinds), []string{"phone"}) {
+		t.Errorf("a phone in an address: %q %v", text, kinds)
+	}
+	if text, kinds := NewScrubber(inst).Scrub("Write to ana@acme-mail.co"); text != "Write to [EMAIL]" || len(inst.Holds(kinds)) != 0 {
+		t.Errorf("an address alone: %q %v", text, kinds)
 	}
 }

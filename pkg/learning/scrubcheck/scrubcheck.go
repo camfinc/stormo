@@ -203,6 +203,11 @@ func Drawing(text string, start, end int) bool {
 		return pathData(body)
 	}
 	n, rest := numbers(body)
+	for i := 1; i < len(body); i++ {
+		if body[i] == '-' && isDigit(body[i-1]) {
+			return false // 415-555-0123: a phone's separator, not a minus sign
+		}
+	}
 	return rest == "" && n >= 4 && drawingValue(text, lo)
 }
 
@@ -216,7 +221,7 @@ func drawingValue(text string, at int) bool {
 	}
 	s = strings.TrimRight(strings.TrimRight(s[:len(s)-1], " "), "\\\"'")
 	i := len(s)
-	for i > 0 && (isLetter(s[i-1]) || isDigit(s[i-1]) || s[i-1] == '_') {
+	for i > 0 && (isLetter(s[i-1]) || isDigit(s[i-1]) || s[i-1] == '_' || s[i-1] == '-') {
 		i--
 	}
 	name := strings.ToLower(s[i:])
