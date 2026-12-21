@@ -381,7 +381,7 @@ func (c *Call) readDatabase(p place) (body []byte, busy string, err error) {
 		return nil, "", errf("refused", "%s is the memory's store", display(p))
 	}
 	if before.Size() > maxSQLiteDB {
-		return nil, "", errf("too_large", "%s is %d MB, over the %d MB a query reads", display(p), before.Size()>>20, maxSQLiteDB>>20)
+		return nil, "", errf("too_large", "%s is %.1f MB, over the %d MB a query reads", display(p), float64(before.Size())/(1<<20), maxSQLiteDB>>20)
 	}
 	if why := pendingWrite(p); why != "" {
 		return nil, why, nil
