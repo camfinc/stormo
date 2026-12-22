@@ -21,7 +21,8 @@ jobs:
       - name: vet
         run: go vet ./...
       - name: test
-        run: go test ./...
+        # as every binary is built: without cgo, which the runtime's all-threads confinement needs
+        run: CGO_ENABLED=0 go test ./...
       - name: build every released platform
         run: PLATFORMS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64" scripts/release-build.sh "ci-${GITHUB_SHA::7}"
       - name: sidecar image builds

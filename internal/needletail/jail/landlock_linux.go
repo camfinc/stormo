@@ -66,6 +66,9 @@ func RestrictProcess(rules []Rule, abi int, noNet bool) error {
 	}
 	defer unix.Close(fd)
 	if _, _, e := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); e != 0 {
+		if e == syscall.ENOTSUP { // what AllThreadsSyscall answers in a binary linked with cgo
+			return fmt.Errorf("this binary links cgo, so it cannot confine every thread: build it with CGO_ENABLED=0")
+		}
 		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", e)
 	}
 	if _, _, e := syscall.AllThreadsSyscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(fd), 0, 0); e != 0 {
