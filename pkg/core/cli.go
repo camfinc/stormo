@@ -267,8 +267,16 @@ func serve(inst *instance.Instance) error {
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	<-sig
+	awaitStop(sig, os.Stdout)
 	return c.Close()
+}
+
+// awaitStop waits for a stop signal and names it in the log (`core up` sends the core's output to
+// core.log), so a stop reads differently from a kill (no line) and a crash (a panic).
+func awaitStop(sig <-chan os.Signal, w io.Writer) os.Signal {
+	s := <-sig
+	fmt.Fprintf(w, "%s swarm core stopping (signal %s)\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), s)
+	return s
 }
 
 // CommandOptions are the CLI's settings for core commands.
