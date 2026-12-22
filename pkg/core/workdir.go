@@ -67,7 +67,7 @@ type FileEvent struct {
 	At        string `json:"at"`
 	Kind      string `json:"kind"` // created | modified | deleted
 	Agent     string `json:"agent"`
-	How       string `json:"how"` // fs_write | tool:<name> | note | terminal (inferred) | scan
+	How       string `json:"how"` // fs_write | tool:<name> | note | capability:<name> [(inferred)] | terminal (inferred) | scan
 	Violation string `json:"violation,omitempty"`
 }
 
