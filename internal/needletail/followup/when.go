@@ -3,6 +3,7 @@ package followup
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,7 +56,10 @@ var (
 // 9am, 9:30pm, 14:00, 14:00:30, noon and midnight. A wall time a daylight-saving change skips
 // moves forward by the change in every zone (02:30 on the day clocks go from 02:00 to 03:00 is
 // 03:30), and one it repeats is the first of the two, unless the first has passed and the second
-// has not (now).
+// has not (now). A date and time may carry a zone after it, as a one-time job shows its time
+// ("2027-03-13 15:00 CET", or an offset: "2027-03-13 15:00 +01:00"): it must be the zone loc shows
+// at that wall time, and it says which of a repeated hour's two times is meant; any other zone is
+// refused (an abbreviation names no zone for sure), as is a time loc's clocks skip.
 func ParseAt(s string, now time.Time, loc *time.Location) (time.Time, error) {
 	if loc == nil {
 		loc = time.UTC
@@ -64,10 +68,11 @@ func ParseAt(s string, now time.Time, loc *time.Location) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, raw); err == nil {
 		return t, nil
 	}
-	for _, layout := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02T15:04:05"} {
-		if t, err := time.Parse(layout, raw); err == nil { // the components as written (UTC: no zone of its own)
-			return wall(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), loc, now), nil
-		}
+	if t, ok := dateTime(raw); ok {
+		return wall(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), loc, now), nil
+	}
+	if t, ok, err := zoned(raw, now, loc); ok {
+		return t, err
 	}
 	words := strings.Fields(strings.ToLower(raw))
 	local := now.In(loc)
@@ -119,6 +124,87 @@ func ParseAt(s string, now time.Time, loc *time.Location) (time.Time, error) {
 	}
 	return t, nil
 }
+
+// dateTime is a date and time with no zone, its components as written (in UTC: no zone of its own).
+func dateTime(s string) (time.Time, bool) {
+	for _, layout := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02T15:04:05"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// zonedRe is a date and time and a zone: an abbreviation ("CET") or an offset ("+01:00", "+0100",
+// "-03", as a zone with no abbreviation shows it).
+var zonedRe = regexp.MustCompile(`^(\S+(?:\s+\S+)?)\s+([A-Za-z]{1,6}|[+-]\d{2}(?::?\d{2})?)$`)
+
+// zoned reads a date and time with a zone after it ("2027-03-13 15:00 CET"): the time loc shows
+// so, with that abbreviation or that offset. ok is whether s has that form (else it is another).
+func zoned(s string, now time.Time, loc *time.Location) (t time.Time, ok bool, err error) {
+	g := zonedRe.FindStringSubmatch(s)
+	if g == nil || strings.EqualFold(g[2], "am") || strings.EqualFold(g[2], "pm") {
+		return time.Time{}, false, nil
+	}
+	c, isDate := dateTime(g[1])
+	if !isDate {
+		return time.Time{}, false, nil
+	}
+	shown := shownAs(c, loc)
+	var names []string
+	for _, at := range shown {
+		name, off := at.Zone()
+		if strings.EqualFold(g[2], name) || offsetIs(g[2], off) {
+			return at, true, nil
+		}
+		names = append(names, name)
+	}
+	when := c.Format("2006-01-02 15:04")
+	if len(shown) == 0 {
+		moved := wall(c.Year(), c.Month(), c.Day(), c.Hour(), c.Minute(), c.Second(), loc, now)
+		return time.Time{}, true, fmt.Errorf(`%q: your clock (%s) skips %s (a daylight-saving change): write the time without a zone (it is read as %s) or one your clock shows`, s, loc, when, moved.Format("2006-01-02 15:04 MST"))
+	}
+	if len(names) == 1 {
+		return time.Time{}, true, fmt.Errorf(`%q: your clock (%s) shows %s as %s, not %s: write "%s %s" or the time without a zone (for another zone's time, RFC 3339 with its offset)`, s, loc, when, names[0], g[2], g[1], names[0])
+	}
+	return time.Time{}, true, fmt.Errorf(`%q: your clock (%s) shows %s twice (a daylight-saving change), as %s, not %s: write the one you mean`, s, loc, when, strings.Join(names, " or "), g[2])
+}
+
+// shownAs is the times loc's clock shows as c's components, soonest first: none for a time a
+// daylight-saving change skips, two for one it repeats.
+func shownAs(c time.Time, loc *time.Location) []time.Time {
+	u := time.Date(c.Year(), c.Month(), c.Day(), c.Hour(), c.Minute(), c.Second(), 0, time.UTC)
+	var shown []time.Time
+	for h := -30; h <= 30; h += 6 { // every offset loc has near then (a zone is at most 14 hours off)
+		_, off := u.Add(time.Duration(h) * time.Hour).In(loc).Zone()
+		at := u.Add(-time.Duration(off) * time.Second).In(loc)
+		if _, o := at.Zone(); o == off && !slices.ContainsFunc(shown, at.Equal) {
+			shown = append(shown, at)
+		}
+	}
+	slices.SortFunc(shown, func(a, b time.Time) int { return a.Compare(b) })
+	return shown
+}
+
+// offsetIs is whether z is an offset ("+01:00", "+0100", "+01", "Z") of off seconds east of UTC.
+func offsetIs(z string, off int) bool {
+	if strings.EqualFold(z, "z") {
+		return off == 0
+	}
+	g := offsetRe.FindStringSubmatch(z)
+	if g == nil {
+		return false
+	}
+	h, _ := strconv.Atoi(g[2])
+	m, _ := strconv.Atoi(g[3])
+	secs := (h*60 + m) * 60
+	if g[1] == "-" {
+		secs = -secs
+	}
+	return m < 60 && secs == off
+}
+
+var offsetRe = regexp.MustCompile(`^([+-])(\d{2})(?::?(\d{2}))?$`)
 
 // wall is wallclock.Wall (pkg/clock): a wall time a daylight-saving change skips moves forward, one it repeats is
 // the first unless now is between the two.

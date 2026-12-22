@@ -48,7 +48,8 @@ proposal for review. (Needletail never lets the agent change what a repo job run
   else UTC (§8). A time a DST change
   skips does not run that day.
 - **once** (`at: 2027-03-13T09:00:00+01:00` → `{kind: once, run_at: …}`, Hermes' one-time kind;
-  `cronjob_manage` takes `once at <time>` on the agent's clock, 5 minutes to 400 days ahead): the job
+  `cronjob_manage` takes `once at <time>` on the agent's clock, in follow_up's `at` forms, the job's own
+  shown form too (`once at 2027-03-13 09:00 CET`), 5 minutes to 400 days ahead): the job
   runs once at that time and completes (its repeat is 1), **at most once**: the run's start clears
   `next_run_at`, and a run the runtime cut short is completed as interrupted at boot, never run again
   (it may have acted or reported; a person makes a new one). A merge that gives it the repo's

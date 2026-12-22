@@ -113,6 +113,57 @@ func TestParseAtDST(t *testing.T) {
 	}
 }
 
+// A date and time with a zone after it, as a one-time job shows its time: the zone is the one
+// the agent's clock shows then (it picks which of a repeated hour's two times), never another.
+func TestParseAtZone(t *testing.T) {
+	loc := madrid(t)
+	now := time.Date(2027, 1, 10, 12, 0, 0, 0, loc)
+	for in, want := range map[string]string{
+		"2027-03-13 15:00 CET":    "2027-03-13T14:00:00Z",
+		"2027-03-13 15:00 cet":    "2027-03-13T14:00:00Z",
+		"2027-03-13 15:00:30 CET": "2027-03-13T14:00:30Z",
+		"2027-03-13T15:00 CET":    "2027-03-13T14:00:00Z",
+		"2027-07-13 15:00 CEST":   "2027-07-13T13:00:00Z",
+		"2027-03-13 15:00 +01:00": "2027-03-13T14:00:00Z",
+		"2027-03-13 15:00 +0100":  "2027-03-13T14:00:00Z",
+		"2027-03-13 15:00 +01":    "2027-03-13T14:00:00Z",
+		"2027-10-31 02:30 CEST":   "2027-10-31T00:30:00Z", // the hour that comes twice: the first
+		"2027-10-31 02:30 CET":    "2027-10-31T01:30:00Z", // and the second
+	} {
+		got, err := ParseAt(in, now, loc)
+		if err != nil || got.UTC().Format(time.RFC3339) != want {
+			t.Errorf("ParseAt(%q) = %s %v, want %s", in, got.UTC().Format(time.RFC3339), err, want)
+		}
+	}
+	for in, says := range map[string]string{
+		"2027-03-13 15:00 CEST":   `shows 2027-03-13 15:00 as CET`, // its summer time, in winter
+		"2027-03-13 15:00 EST":    `your clock (Europe/Madrid)`,    // another zone: never guessed
+		"2027-03-13 15:00 UTC":    `write "2027-03-13 15:00 CET"`,  // RFC 3339 is for another zone's time
+		"2027-03-13 15:00 +02:00": `not +02:00`,                    // an offset the clock is not on
+		"2027-10-31 02:30 EST":    `as CEST or CET`,                // the repeated hour names both
+		"2027-03-28 02:30 CET":    `skips 2027-03-28 02:30`,        // a time the clocks skip
+		"2027-03-28 02:30 CEST":   `write the time without a zone (it is read as 2027-03-28 03:30 CEST)`,
+	} {
+		got, err := ParseAt(in, now, loc)
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("ParseAt(%q) = %s %v, want an error saying %q", in, got, err, says)
+		}
+	}
+	// am/pm is no zone; a date that is no date is the usual refusal
+	for _, in := range []string{"2027-03-13 3:00 pm", "2027-13-01 15:00 CET"} {
+		if _, err := ParseAt(in, now, loc); err == nil || !strings.Contains(err.Error(), "is not a time") {
+			t.Errorf("ParseAt(%q): %v", in, err)
+		}
+	}
+	// no location is UTC; a zone with no abbreviation is shown by its offset
+	if got, err := ParseAt("2027-03-13 15:00 UTC", now, nil); err != nil || !got.Equal(time.Date(2027, 3, 13, 15, 0, 0, 0, time.UTC)) {
+		t.Errorf("UTC: %s %v", got, err)
+	}
+	if got, err := ParseAt("2027-03-13 15:00 +0530", now, time.FixedZone("", 5*3600+1800)); err != nil || got.UTC().Format(time.RFC3339) != "2027-03-13T09:30:00Z" {
+		t.Errorf("unnamed zone: %s %v", got, err)
+	}
+}
+
 // newQueue is a queue on a fresh home whose sessions are conversations of source api_server
 // (slack-… ones are Slack's, "op-…" the operator's, "cron-…" a scheduled run's).
 func newQueue(t *testing.T, opts ...func(*Options)) (*Queue, string) {
