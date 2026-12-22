@@ -760,3 +760,31 @@ func TestScanDoesNotCreditAJobWhenAnotherAgentWasBusy(t *testing.T) {
 		t.Errorf("findings\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A deletion is seen by the scan after it happened, so a short command that ran since the last
+// scan and ended before this one still counts: scout's rm under atlas' lock, while atlas' job runs
+// over the folder, is not credited to the job (a medium finding naming both).
+func TestScanWeighsCommandsSinceTheLastScanForADeletion(t *testing.T) {
+	f := newWorkdir(t)
+	f.file(t, "sales/plans/draft/a.txt", "a")
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	t0 := f.now
+	if _, err := f.w.Lock("atlas", "/shared/sales/plans", "hard", "drafting", 0); err != nil {
+		t.Fatal(err)
+	}
+	capJob(t, f.db, "atlas", "text.upper", t0.Add(time.Second), []string{"/shared/sales/plans/draft"}, "")
+	ingest(t, f.m, "scout", "pre_tool_call", "terminal", map[string]any{"command": "rm a.txt"}, "s1", t0.Add(time.Second))
+	_ = os.Remove(filepath.Join(f.root, "sales/plans/draft/a.txt"))
+	ingest(t, f.m, "scout", "post_tool_call", "terminal", nil, "s1", t0.Add(1500*time.Millisecond))
+	f.now = t0.Add(5 * time.Second) // the next scan, 3.5 s after the rm ended
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	f.wantEvent(t, "sales/plans/draft/a.txt", "deleted", "unknown", "scan", "atlas")
+	want := []string{"medium unknown: /shared/sales/plans/draft/a.txt deleted under atlas's hard lock, written by atlas or scout (both busy)"}
+	if got := lockFindings(t, f.db); !slices.Equal(got, want) {
+		t.Errorf("findings\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

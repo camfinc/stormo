@@ -454,8 +454,9 @@ work alike in both places; there is no separate `/workdir` mount.
   capability job explains it (the path is under the job's inputs or its out folder and the job
   was running at the change, the file's mtime, a deletion's time being the scan's, or had ended
   at most 10 s before: the cleanup after a job), and each that mounts that layer and had a
-  `terminal`, `execute_code` or `process` call running at the file's mtime (from the activity
-  timeline). Exactly one is the writer (`capability:<name> (inferred)` or `terminal (inferred)`;
+  `terminal`, `execute_code` or `process` call running at the file's mtime, or for a deletion at
+  any time since the previous scan, so a short `rm` that ended before this scan still counts (from
+  the activity timeline). Exactly one is the writer (`capability:<name> (inferred)` or `terminal (inferred)`;
   files the core delivers are recorded exactly, as `capability:<name>`); with none or several,
   `unknown`, which a later `fs_note` claims. The first scan of an empty table only takes stock.
   Locks are released when they expire and 5 minutes after their owner stops; a change by anyone

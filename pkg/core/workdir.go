@@ -123,6 +123,7 @@ type Workdir struct {
 	downAt   map[string]int64
 	scanMu   sync.Mutex
 	scanned  bool
+	lastScan int64 // when the previous scan started (ms; under scanMu)
 	writeMus sync.Mutex
 }
 
@@ -871,11 +872,12 @@ func (w *Workdir) takeClaim(key string, mtime int64) (claim, bool) {
 	return claim{}, false
 }
 
-// shellAt are the agents with access to layer that had a shell tool call running at ms (the
-// activity timeline holds the calls; delivery lag allowed for). The timeline keeps each engine's
-// own event name: Hermes' pre/post_tool_call, or Stormo's kind names (engine.ToolStart,
-// engine.ToolDone) for an engine that uses them.
-func (w *Workdir) shellAt(layer string, ms int64) []string {
+// shellAt are the agents with access to layer that had a shell tool call running at some time in
+// [from, to] (a write's mtime is one moment; a deletion is known only to have happened since the
+// last scan). The activity timeline holds the calls; delivery lag is allowed for. The timeline
+// keeps each engine's own event name: Hermes' pre/post_tool_call, or Stormo's kind names
+// (engine.ToolStart, engine.ToolDone) for an engine that uses them.
+func (w *Workdir) shellAt(layer string, from, to int64) []string {
 	if w.o.Monitor == nil {
 		return nil
 	}
@@ -885,7 +887,7 @@ func (w *Workdir) shellAt(layer string, ms int64) []string {
 	for _, t := range ShellTools {
 		args = append(args, t)
 	}
-	args = append(args, ms-callTimeout.Milliseconds(), ms+10_000)
+	args = append(args, from-callTimeout.Milliseconds(), to+10_000)
 	rows, err := w.o.DB.Query(q, args...)
 	if err != nil {
 		return nil
@@ -916,8 +918,9 @@ func (w *Workdir) shellAt(layer string, ms int64) []string {
 	}
 	found := map[string]bool{}
 	for k, s := range calls {
-		// Running at ms: started by then (2 s slack) and not finished before it (2 s slack).
-		if s.start >= 0 && s.start <= ms+2_000 && (s.end < 0 || s.end >= ms-2_000) {
+		// Running in [from, to]: started by its end (2 s slack) and not finished before its start
+		// (2 s slack).
+		if s.start >= 0 && s.start <= to+2_000 && (s.end < 0 || s.end >= from-2_000) {
 			found[agentOf[k]] = true
 		}
 	}
@@ -1109,6 +1112,12 @@ func (w *Workdir) Scan() error {
 	stock := !w.scanned && len(prev) == 0
 	w.scanned = true
 	now := w.o.Now().UnixMilli()
+	// a file gone since the last scan went at some time in [since, now]
+	since := w.lastScan
+	if since == 0 || since > now {
+		since = now
+	}
+	w.lastScan = now
 	// the capability jobs, read once a change needs them
 	var recent []jobSpan
 	loaded := false
@@ -1164,7 +1173,7 @@ func (w *Workdir) Scan() error {
 		if !had {
 			kind = "created"
 		}
-		agent, how, suspects := w.attribute(key, mtime, jobs)
+		agent, how, suspects := w.attribute(key, mtime, mtime, jobs)
 		if err := w.record(key, p, kind, agent, how, sha, mtime, suspects); err != nil {
 			log.Printf("workdir: %s: %v", key, err)
 		}
@@ -1178,7 +1187,7 @@ func (w *Workdir) Scan() error {
 	}
 	for key := range prev {
 		if !seen[key] {
-			agent, how, suspects := w.attribute(key, now, jobs)
+			agent, how, suspects := w.attribute(key, since, now, jobs)
 			if err := w.record(key, w.host(key), "deleted", agent, how, "", now, suspects); err != nil {
 				log.Printf("workdir: %s: %v", key, err)
 			}
@@ -1217,15 +1226,16 @@ func (w *Workdir) checkLink(p string) {
 
 // attribute names who changed key at ms: a claim (file tool or fs_note); else the one agent that
 // could have: whose capability job explains it (jobsAt; jobs are the scan's recentJobs) or that
-// ran a shell tool then, together. Of several such agents none is named (unknown): they are the
-// suspects record weighs against the locks on key. With none, unknown.
-func (w *Workdir) attribute(key string, ms int64, jobs func() []jobSpan) (agent, how string, suspects []string) {
+// ran a shell tool in [since, ms], together (a write: since is ms, its mtime; a deletion: since is
+// the last scan). Of several such agents none is named (unknown): they are the suspects record
+// weighs against the locks on key. With none, unknown.
+func (w *Workdir) attribute(key string, since, ms int64, jobs func() []jobSpan) (agent, how string, suspects []string) {
 	if c, ok := w.takeClaim(key, ms); ok {
 		return c.agent, c.how, nil
 	}
 	cands, capability := jobsAt(jobs(), key, ms)
 	layer, _, _ := strings.Cut(key, "/")
-	for _, a := range w.shellAt(layer, ms) {
+	for _, a := range w.shellAt(layer, since, ms) {
 		if !slices.Contains(cands, a) {
 			cands = append(cands, a)
 		}
