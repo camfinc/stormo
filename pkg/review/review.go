@@ -85,6 +85,50 @@ type LogSummary struct {
 	Top      []LogGroup `json:"top"`
 }
 
+// levelless are the shapes of the failures a runtime that logs without levels writes (the
+// needletail runtime: a standard Go logger, "2006/01/02 15:04:05 <line>"), each anchored at its
+// line's start after the stamp, so a line that only quotes an error in its text is not one. Errors:
+// a turn that failed (the API's "turn session=… ms=… error=…", a gateway's "<platform>: <session>:
+// turn failed: …"), a scheduled run whose status is error ("cron: job <id>: error (…)"; busy,
+// interrupted, silent and no_change are not failures, as the scheduler counts them), a follow-up
+// dropped after its last attempt, and a crash (Go's own "panic: ", "fatal error: "). Warnings: what
+// it tries again or works around (a model endpoint that failed, the endpoint chain waiting, a
+// delivery that failed, a follow-up tried again, the commands left unconfined).
+var levelless = []struct {
+	level string
+	re    *regexp.Regexp
+}{
+	{"error", regexp.MustCompile(`^` + logStamp + `turn session=\S+ ms=\d+(?: tip=\S+ steps=\d+ tokens=\d+)? error=`)},
+	{"error", regexp.MustCompile(`^` + logStamp + `cron: job \S+: error\b`)},
+	{"error", regexp.MustCompile(`^` + logStamp + `[a-z]+: \S+: turn failed: `)},
+	{"error", regexp.MustCompile(`^` + logStamp + `follow-up \S+ failed after \d+ attempts`)},
+	{"error", regexp.MustCompile(`^(?:panic|fatal error): `)},
+	{"warning", regexp.MustCompile(`^` + logStamp + `llm endpoint=\d+ status=\d+ code=`)},
+	{"warning", regexp.MustCompile(`^` + logStamp + `llm chain failed: `)},
+	{"warning", regexp.MustCompile(`^` + logStamp + `cron: job \S+: (?:delivery attempt failed |\S+(?: \(.*\))?; delivery: )`)},
+	{"warning", regexp.MustCompile(`^` + logStamp + `follow-up \S+ failed \(attempt \d+ of \d+\)`)},
+	{"warning", regexp.MustCompile(`^` + logStamp + `JAIL OFF: `)},
+}
+
+// logStamp is a Go logger's date and time (log.LstdFlags), when the line has them.
+const logStamp = `(?:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)? )?`
+
+// lineLevel is the line's level, "error" or "warning", or "" for a line that is neither.
+func lineLevel(line string) string {
+	if m := levelRe.FindStringSubmatch(line); m != nil {
+		if m[1] == "WARNING" {
+			return "warning"
+		}
+		return "error"
+	}
+	for _, l := range levelless {
+		if l.re.MatchString(line) {
+			return l.level
+		}
+	}
+	return ""
+}
+
 var (
 	levelRe   = regexp.MustCompile(`\b(ERROR|CRITICAL|WARNING|Traceback)\b`)
 	stampRe   = regexp.MustCompile(`^\S+ \S+ `)
@@ -95,23 +139,22 @@ var (
 	wsRe      = regexp.MustCompile(`\s+`)
 )
 
-// SummarizeLogs groups error/warning lines by a normalized pattern (timestamps, numbers, ids
-// stripped); lines matching noise (Stormo's and the engine's) are marked known.
+// SummarizeLogs groups error/warning lines (by their level, or a levelless runtime's shapes) by a
+// normalized pattern (timestamps, numbers, ids stripped); lines matching noise (Stormo's and the
+// engine's) are marked known.
 func SummarizeLogs(text string, noise ...engine.LogNoise) LogSummary {
 	noise = append(append([]engine.LogNoise{}, knownNoise...), noise...)
 	groups := map[string]*LogGroup{}
 	order := []string{}
 	s := LogSummary{Top: []LogGroup{}}
 	for _, line := range strings.Split(text, "\n") {
-		m := levelRe.FindStringSubmatch(line)
-		if m == nil {
+		level := lineLevel(line)
+		switch level {
+		case "":
 			continue
-		}
-		level := "error"
-		if m[1] == "WARNING" {
-			level = "warning"
+		case "warning":
 			s.Warnings++
-		} else {
+		default:
 			s.Errors++
 		}
 		p := stampRe.ReplaceAllString(line, "")
