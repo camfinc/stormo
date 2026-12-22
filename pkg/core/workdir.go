@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -870,13 +871,13 @@ func (w *Workdir) takeClaim(key string, mtime int64) (claim, bool) {
 	return claim{}, false
 }
 
-// shellAt is the one agent with access to layer that had a shell tool call running at ms, if
-// exactly one did (the activity timeline holds the calls; delivery lag allowed for). The timeline
-// keeps each engine's own event name: Hermes' pre/post_tool_call, or Stormo's kind names
-// (engine.ToolStart, engine.ToolDone) for an engine that uses them.
-func (w *Workdir) shellAt(layer string, ms int64) string {
+// shellAt are the agents with access to layer that had a shell tool call running at ms (the
+// activity timeline holds the calls; delivery lag allowed for). The timeline keeps each engine's
+// own event name: Hermes' pre/post_tool_call, or Stormo's kind names (engine.ToolStart,
+// engine.ToolDone) for an engine that uses them.
+func (w *Workdir) shellAt(layer string, ms int64) []string {
 	if w.o.Monitor == nil {
-		return ""
+		return nil
 	}
 	q := `SELECT agent, call, event, at FROM activity WHERE tool IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ShellTools)), ",") + `)
 		AND at BETWEEN ? AND ? ORDER BY at`
@@ -887,7 +888,7 @@ func (w *Workdir) shellAt(layer string, ms int64) string {
 	args = append(args, ms-callTimeout.Milliseconds(), ms+10_000)
 	rows, err := w.o.DB.Query(q, args...)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer rows.Close()
 	type span struct{ start, end int64 }
@@ -897,7 +898,7 @@ func (w *Workdir) shellAt(layer string, ms int64) string {
 		var agent, call, event string
 		var at int64
 		if rows.Scan(&agent, &call, &event, &at) != nil {
-			return ""
+			return nil
 		}
 		k := agent + "\x00" + call
 		agentOf[k] = agent
@@ -926,10 +927,104 @@ func (w *Workdir) shellAt(layer string, ms int64) string {
 			cands = append(cands, a)
 		}
 	}
+	slices.Sort(cands)
+	return cands
+}
+
+// After a capability job ends, a change under its files is still its agent's for jobGrace: the
+// cleanup that follows it (a scratch tree removed), which the next scans see. A scan considers
+// the jobs running or ended within jobLookback.
+const (
+	jobGrace    = 10 * time.Second
+	jobLookback = time.Hour
+)
+
+// jobSpan is a capability job as attribution sees it: whose, when (end -1: still running) and
+// the workdir keys of its inputs and out folder.
+type jobSpan struct {
+	agent, capability string
+	start, end        int64
+	keys              []string
+}
+
+// recentJobs are the capability jobs that may explain a change a scan at now sees.
+func (w *Workdir) recentJobs(now int64) []jobSpan {
+	rows, err := w.o.DB.Query(`SELECT agent, capability, started, finished, files, out FROM cap_jobs
+		WHERE started IS NOT NULL AND (finished IS NULL OR finished >= ?)`, now-jobLookback.Milliseconds())
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := []jobSpan{}
+	for rows.Next() {
+		var j jobSpan
+		var finished sql.NullInt64
+		var files, dir string
+		if rows.Scan(&j.agent, &j.capability, &j.start, &finished, &files, &dir) != nil {
+			return out
+		}
+		j.end = -1
+		if finished.Valid {
+			j.end = finished.Int64
+		}
+		var inputs []string
+		_ = json.Unmarshal([]byte(files), &inputs)
+		for _, p := range append(inputs, dir) {
+			// a file or folder in a layer, never a whole layer (Start never takes one)
+			if key, ok := w.keyOf(p); ok && strings.Contains(key, "/") {
+				j.keys = append(j.keys, key)
+			}
+		}
+		if len(j.keys) > 0 {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// jobsAt are the agents whose capability jobs explain a change of key at ms (key under one of a
+// job's inputs or its out folder, the job running then or ended at most jobGrace before), each
+// with the capability of its first such job.
+func jobsAt(jobs []jobSpan, key string, ms int64) (agents []string, capability map[string]string) {
+	capability = map[string]string{}
+	for _, j := range jobs {
+		if j.start > ms+2_000 || (j.end >= 0 && j.end+jobGrace.Milliseconds() < ms) {
+			continue
+		}
+		if !slices.ContainsFunc(j.keys, func(k string) bool { return covers(k, key) }) {
+			continue
+		}
+		if _, ok := capability[j.agent]; !ok {
+			capability[j.agent] = j.capability
+			agents = append(agents, j.agent)
+		}
+	}
+	return agents, capability
+}
+
+// pick is the writer among the agents that may have changed key: the only one, else the only one
+// of them holding a lock on key taken by then (the likeliest writer), else nobody.
+func (w *Workdir) pick(cands []string, key string, ms int64) string {
 	if len(cands) == 1 {
 		return cands[0]
 	}
-	return ""
+	if len(cands) == 0 {
+		return ""
+	}
+	locks, err := w.covering(key, "")
+	if err != nil {
+		return ""
+	}
+	holder := ""
+	for _, a := range cands {
+		if slices.ContainsFunc(locks, func(r lockRow) bool { return r.owner == a && r.created <= ms }) {
+			if holder != "" {
+				return ""
+			}
+			holder = a
+		}
+	}
+	return holder
 }
 
 // record stores one change: the file row and the event, with a lock check.
@@ -1014,6 +1109,15 @@ func (w *Workdir) Scan() error {
 	stock := !w.scanned && len(prev) == 0
 	w.scanned = true
 	now := w.o.Now().UnixMilli()
+	// the capability jobs, read once a change needs them
+	var recent []jobSpan
+	loaded := false
+	jobs := func() []jobSpan {
+		if !loaded {
+			recent, loaded = w.recentJobs(now), true
+		}
+		return recent
+	}
 	seen := map[string]bool{}
 	err = filepath.WalkDir(w.o.Root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -1060,7 +1164,7 @@ func (w *Workdir) Scan() error {
 		if !had {
 			kind = "created"
 		}
-		agent, how := w.attribute(key, mtime)
+		agent, how := w.attribute(key, mtime, jobs)
 		if err := w.record(key, p, kind, agent, how, sha, mtime); err != nil {
 			log.Printf("workdir: %s: %v", key, err)
 		}
@@ -1074,7 +1178,7 @@ func (w *Workdir) Scan() error {
 	}
 	for key := range prev {
 		if !seen[key] {
-			agent, how := w.attribute(key, now)
+			agent, how := w.attribute(key, now, jobs)
 			if err := w.record(key, w.host(key), "deleted", agent, how, "", now); err != nil {
 				log.Printf("workdir: %s: %v", key, err)
 			}
@@ -1111,14 +1215,21 @@ func (w *Workdir) checkLink(p string) {
 	}
 }
 
-// attribute names who changed key at ms: a claim (file tool or fs_note), else the one agent
-// running a shell tool then, else unknown.
-func (w *Workdir) attribute(key string, ms int64) (agent, how string) {
+// attribute names who changed key at ms: a claim (file tool or fs_note); else the agent whose
+// capability job explains it (jobsAt; jobs are the scan's recentJobs); else the agent running a
+// shell tool then. Of several agents a job or a shell could name, the one holding a lock on key
+// is the writer (pick); else, and with none, unknown.
+func (w *Workdir) attribute(key string, ms int64, jobs func() []jobSpan) (agent, how string) {
 	if c, ok := w.takeClaim(key, ms); ok {
 		return c.agent, c.how
 	}
+	if cands, capability := jobsAt(jobs(), key, ms); len(cands) > 0 {
+		if a := w.pick(cands, key, ms); a != "" {
+			return a, "capability:" + capability[a] + " (inferred)"
+		}
+	}
 	layer, _, _ := strings.Cut(key, "/")
-	if a := w.shellAt(layer, ms); a != "" {
+	if a := w.pick(w.shellAt(layer, ms), key, ms); a != "" {
 		return a, "terminal (inferred)"
 	}
 	return "unknown", "scan"

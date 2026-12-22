@@ -408,8 +408,9 @@ coordination:
 2. Hermes `post_tool_call` events for file tools (`write_file`, `patch`, …) carrying the path
    (exact, automatic);
 3. a host-side watcher on `workdir/` (fs events + periodic hash scan) for everything else (terminal
-   writes): the change is recorded; the writer is inferred from which agent had a terminal tool
-   running at that moment, else `unknown`.
+   writes): the change is recorded; the writer is inferred from which agent's capability job had
+   that path among its files then, or which agent had a terminal tool running at that moment, else
+   `unknown` (as built: below).
 
 Stored in `core.db` (`files`, `file_events`) and mirrored read-only for plain `ls` users as
 `workdir/.swarm/meta/<path>.json`, which agents may read but core alone writes.
@@ -449,9 +450,15 @@ work alike in both places; there is no separate `/workdir` mount.
   (exact); a file tool's `post_tool_call` naming the path (`tool:write_file`, within 2 min of the
   change; `read_file` and `search_files` claim nothing); `fs_note`. One agent's claims for a path
   within 2 min are one change (a tool's hook and the `fs_note` after it), so a spare never credits
-  the next writer's change to it. Else the one agent that mounts that layer and had a `terminal`, `execute_code` or
-  `process` call running at the file's mtime (`terminal (inferred)`, from the activity timeline);
-  else `unknown`, which a later `fs_note` claims. The first scan of an empty table only takes
+  the next writer's change to it. Else the agent whose capability job explains it: the path is
+  under the job's inputs or its out folder and the job was running at the change (the file's
+  mtime; a deletion's time is the scan's) or had ended at most 10 s before, the cleanup after a
+  job (`capability:<name> (inferred)`; files the core delivers are recorded exactly, as
+  `capability:<name>`). Else the agent that mounts that layer and had a `terminal`,
+  `execute_code` or `process` call running at the file's mtime (`terminal (inferred)`, from the
+  activity timeline). When several agents' jobs, or several agents' calls, could have made it,
+  the one holding a lock on the path (taken by then) is named, and with none or more than one of
+  them `unknown`, which a later `fs_note` claims. The first scan of an empty table only takes
   stock. Locks are released when they expire and 5 minutes after their owner stops; a change by
   anyone else under a `hard` or `temp` lock is marked on the event and raises a `high`
   `lock_violation` finding.

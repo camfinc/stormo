@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -567,5 +568,151 @@ func TestClaimMergeKeepsTheToolsName(t *testing.T) {
 	f.w.claim("group/a.md", "nova", "note", ms+claimWindow.Milliseconds()+1000)
 	if cs := f.w.claims["group/a.md"]; len(cs) != 3 {
 		t.Errorf("claims %+v", cs)
+	}
+}
+
+// capJob records a running capability job of agent, as the broker's dispatch leaves it.
+func capJob(t *testing.T, db *DB, agent, capability string, started time.Time, inputs []string, out string) int64 {
+	t.Helper()
+	files, _ := json.Marshal(inputs)
+	res, err := db.Exec(`INSERT INTO cap_jobs(capability, agent, status, input, created, started, files, out) VALUES(?, ?, 'running', '{}', ?, ?, ?, ?)`,
+		capability, agent, started.UnixMilli(), started.UnixMilli(), string(files), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	return id
+}
+
+func (f *wdFixture) at(t *testing.T, key string, mtime time.Time) {
+	t.Helper()
+	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(key)), mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *wdFixture) wantEvent(t *testing.T, key, kind, agent, how, violation string) {
+	t.Helper()
+	h, err := f.w.history(key, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h) != 1 || h[0].Kind != kind || h[0].Agent != agent || h[0].How != how || h[0].Violation != violation {
+		t.Errorf("%s: %+v, want %s by %s (%s), violation %q", key, h, kind, agent, how, violation)
+	}
+}
+
+func lockFindings(t *testing.T, db *DB) []string {
+	t.Helper()
+	fs, err := db.Findings(false, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, f := range fs {
+		if f.Rule == "lock_violation" {
+			out = append(out, f.Agent+": "+f.Evidence)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// A capability job writes into its agent's folders after the agent's cap_start returned and its
+// agent cleans up after it ended, with no tool call of the agent running: the job's agent is the
+// writer of a change under the job's inputs or out folder while it runs and up to jobGrace after.
+// Under the agent's own lock that is no breach; under another's it is, by the job's agent.
+func TestScanCreditsCapabilityJobsToTheirAgent(t *testing.T) {
+	f := newWorkdir(t)
+	f.file(t, "media/ideas/7/.render/s1/frame-1.png", "1")
+	f.file(t, "media/ideas/7/.render/s1/frame-2.png", "2")
+	if err := f.w.Scan(); err != nil { // takes stock
+		t.Fatal(err)
+	}
+	t0 := f.now
+	for _, l := range []struct{ agent, path string }{{"nova", "/shared/media/ideas/7"}, {"nova", "/shared/media/capabilities"}, {"scout", "/shared/group/brief"}} {
+		if _, err := f.w.Lock(l.agent, l.path, "hard", "rendering", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	render := capJob(t, f.db, "nova", "video.render", t0.Add(time.Second), []string{"/shared/media/ideas/7/.render/s1"}, "/shared/media/ideas/7/renders")
+	capJob(t, f.db, "nova", "media.tools", t0.Add(time.Second), nil, "/shared/media/capabilities/media-tools/job-1")
+	capJob(t, f.db, "atlas", "text.upper", t0.Add(time.Second), nil, "/shared/group/brief/out")
+
+	// While they run: the render's file under nova's own lock; a sibling folder of a job's
+	// (job-12 is not job-1's) that no job explains; atlas' job under scout's lock.
+	for _, k := range []string{"media/ideas/7/renders/cut.mp4", "media/capabilities/media-tools/job-1/still.png",
+		"media/capabilities/media-tools/job-12/still.png", "group/brief/out/a.txt"} {
+		f.file(t, k, "x")
+		f.at(t, k, t0.Add(2*time.Second))
+	}
+	f.now = t0.Add(5 * time.Second)
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	f.wantEvent(t, "media/ideas/7/renders/cut.mp4", "created", "nova", "capability:video.render (inferred)", "")
+	f.wantEvent(t, "media/capabilities/media-tools/job-1/still.png", "created", "nova", "capability:media.tools (inferred)", "")
+	f.wantEvent(t, "media/capabilities/media-tools/job-12/still.png", "created", "unknown", "scan", "nova")
+	f.wantEvent(t, "group/brief/out/a.txt", "created", "atlas", "capability:text.upper (inferred)", "scout")
+
+	// The render ends; its scratch tree goes 4 s later (the job's agent cleaning up), and what goes
+	// after the grace is nobody's.
+	end := t0.Add(10 * time.Second)
+	if _, err := f.db.Exec(`UPDATE cap_jobs SET status = 'done', finished = ? WHERE id = ?`, end.UnixMilli(), render); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(f.root, "media/ideas/7/.render/s1/frame-1.png"))
+	f.now = end.Add(4 * time.Second)
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	f.wantEvent(t, "media/ideas/7/.render/s1/frame-1.png", "deleted", "nova", "capability:video.render (inferred)", "")
+	_ = os.Remove(filepath.Join(f.root, "media/ideas/7/.render/s1/frame-2.png"))
+	f.now = end.Add(jobGrace + 5*time.Second)
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	f.wantEvent(t, "media/ideas/7/.render/s1/frame-2.png", "deleted", "unknown", "scan", "nova")
+
+	want := []string{
+		"atlas: /shared/group/brief/out/a.txt created under scout's hard lock",
+		"unknown: /shared/media/capabilities/media-tools/job-12/still.png created under nova's hard lock",
+		"unknown: /shared/media/ideas/7/.render/s1/frame-2.png deleted under nova's hard lock",
+	}
+	if got := lockFindings(t, f.db); !slices.Equal(got, want) {
+		t.Errorf("findings\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Two agents at a terminal at once: the one holding a lock on the file is its writer; with no
+// such lock among them nobody is named.
+func TestScanPrefersTheLockHolderOfTwoBusyAgents(t *testing.T) {
+	f := newWorkdir(t)
+	f.file(t, "sales/plan.md", "v1")
+	f.file(t, "group/notes.md", "v1")
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	t0 := f.now
+	if _, err := f.w.Lock("atlas", "/shared/sales/plan.md", "hard", "rewriting", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.w.Lock("nova", "/shared/group/notes.md", "hard", "editing", 0); err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, f.m, "atlas", "pre_tool_call", "terminal", map[string]any{"command": "make plan"}, "a1", t0)
+	ingest(t, f.m, "scout", "pre_tool_call", "terminal", map[string]any{"command": "make list"}, "s1", t0)
+	for _, k := range []string{"sales/plan.md", "group/notes.md"} {
+		f.file(t, k, "v2")
+		f.at(t, k, t0.Add(time.Second))
+	}
+	f.now = t0.Add(5 * time.Second)
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	f.wantEvent(t, "sales/plan.md", "modified", "atlas", "terminal (inferred)", "")
+	f.wantEvent(t, "group/notes.md", "modified", "unknown", "scan", "nova")
+	if got := lockFindings(t, f.db); len(got) != 1 || got[0] != "unknown: /shared/group/notes.md modified under nova's hard lock" {
+		t.Errorf("findings %v", got)
 	}
 }
