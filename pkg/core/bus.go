@@ -666,8 +666,10 @@ func (b *Bus) Run(stop <-chan struct{}, interval time.Duration) {
 
 // wakeInput is the turn a woken agent starts with. It names the tools, never the content; a
 // subject only when none of the messages is marked (a marked one's subject is its sender's
-// untrusted words: the agent reads them with msg_read, where its runtime marks the run).
-func wakeInput(from []string, subject string, ids []int64, thread int64, marked bool) string {
+// untrusted words: the agent reads them with msg_read, where its runtime marks the run). answers
+// are the ids among ids a reply may answer: the agents' messages, never the core's notices (no
+// reply goes to <core>, so msg_send refuses one in answers).
+func wakeInput(from []string, subject string, ids, answers []int64, thread int64, marked bool) string {
 	n := len(ids)
 	more := ""
 	if n > 1 {
@@ -684,8 +686,8 @@ func wakeInput(from []string, subject string, ids []int64, thread int64, marked 
 		return fmt.Sprintf("[CORE NOTICE] %s%s. Read it with msg_inbox and msg_read, act on it if it asks for something, and msg_ack it; "+
 			"it needs no reply. This turn has no person watching: post to Slack only if your work calls for it.", subject, more)
 	}
-	named := make([]string, len(ids))
-	for i, id := range ids {
+	named := make([]string, len(answers))
+	for i, id := range answers {
 		named[i] = strconv.FormatInt(id, 10)
 	}
 	return fmt.Sprintf("[AGENT MESSAGE from %s] %s%s. Read your swarm inbox with msg_inbox and msg_read. "+
@@ -808,14 +810,17 @@ func (b *Bus) wakeUnread(r *round) {
 			continue
 		}
 		p := struct {
-			ids     []int64
-			thread  int64
-			subject string
-			from    []string
-			marked  bool
+			ids, answers []int64
+			thread       int64
+			subject      string
+			from         []string
+			marked       bool
 		}{thread: items[0].thread, subject: items[0].subject}
 		for _, u := range items {
 			p.ids = append(p.ids, u.id)
+			if u.sender != CoreSender {
+				p.answers = append(p.answers, u.id)
+			}
 			p.marked = p.marked || u.marked
 			if !slices.Contains(p.from, u.sender) {
 				p.from = append(p.from, u.sender)
@@ -823,7 +828,7 @@ func (b *Bus) wakeUnread(r *round) {
 		}
 		session := fmt.Sprintf("swarm-bus-%d", p.thread)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		err := b.o.Wake(ctx, a, wakeInput(p.from, p.subject, p.ids, p.thread, p.marked), session,
+		err := b.o.Wake(ctx, a, wakeInput(p.from, p.subject, p.ids, p.answers, p.thread, p.marked), session,
 			fmt.Sprintf("swarm-bus-%s-%d", id, p.ids[len(p.ids)-1]))
 		cancel()
 		r.woken[id] = true // tried this round, woken or not

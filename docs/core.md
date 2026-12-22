@@ -548,8 +548,9 @@ HTTP relay, `link`.)
   tool call or gateway call in flight) with unread messages it was not yet woken for gets one run
   on its own API (`POST /v1/runs` with its `API_SERVER_KEY`, `session_id` `swarm-bus-<thread>`,
   `Idempotency-Key` per agent and newest message), input `[AGENT MESSAGE from <sender>] <subject>`
-  plus how to read and answer; never the body. A busy agent is woken when it goes idle; a stopped
-  one reads its inbox when it next runs. A failed wake is retried 3 times, then the message waits.
+  plus how to read and answer (`msg_send(thread=…, answers=[…])`, the ids of the agents' messages
+  only: a core notice woken with them needs no reply, and none goes to `<core>`); never the body.
+  A busy agent is woken when it goes idle; a stopped one reads its inbox when it next runs. A failed wake is retried 3 times, then the message waits.
 - *Follow-ups* (migration 14): a turn can end without answering what it was woken for (a model
   error, a turn that just stops), and the request must not die with it. A direct message from an
   agent (not `group` or `unit:`, not a core notice) is *unanswered* while its recipient has not

@@ -1484,3 +1484,29 @@ func TestSettleIsFairAndExact(t *testing.T) {
 		t.Fatal("the database lost the mark")
 	}
 }
+
+// A wake that brings an agent's message and the core's notices together names only the agent's
+// message in answers=[…]: a notice is no request, and a reply cannot go to <core>.
+func TestWakeAnswersLeaveOutCoreNotices(t *testing.T) {
+	f := newBusFixture(t, BusLimits{})
+	q := mustSend(t, f, "atlas", SendRequest{To: "nova", Subject: "Banner sizes?", Body: "For the spring promo."})
+	if err := f.bus.Notify("nova", "capability job 7 done", "Your job 7 is done.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.bus.Notify("nova", "capability job 8 done", "Your job 8 is done.", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.bus.WakeRound()
+	w := f.takeWakes()
+	if len(w) != 1 || !strings.Contains(w[0].input, "[AGENT MESSAGE from atlas, <core>] Banner sizes? (and 2 more)") {
+		t.Fatalf("wakes %+v", w)
+	}
+	want := fmt.Sprintf("msg_send(thread=%d, answers=[%d])", q.Thread, q.ID)
+	if !strings.Contains(w[0].input, want) {
+		t.Fatalf("wake input %q, want %s", w[0].input, want)
+	}
+	// What the prompt says to send is accepted.
+	if _, err := f.bus.Send("nova", SendRequest{To: "atlas", Subject: "Re: Banner sizes?", Body: "1080x1920.", Thread: q.Thread, Answers: []int64{q.ID}}); err != nil {
+		t.Fatalf("the reply the wake asks for: %v", err)
+	}
+}
