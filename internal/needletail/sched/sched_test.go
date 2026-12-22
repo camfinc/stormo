@@ -180,6 +180,9 @@ func (s *fakeSlot) Turn(ctx context.Context, input string, opts loop.Options) (*
 	if reply == "!offline" {
 		return nil, fmt.Errorf("the turn: %w", &llm.Failure{Endpoint: 1, Code: "connection", Message: "dial tcp: lookup model.example on 127.0.0.11:53: server misbehaving"})
 	}
+	if reply == "!offline-after-step" { // a step ran (a tool call), then the network went
+		return &loop.Result{Session: s.session, Steps: 1}, fmt.Errorf("the turn: %w", &llm.Failure{Endpoint: 1, Code: "connection", Message: "dial tcp: connection refused"})
+	}
 	return &loop.Result{Text: reply, Session: s.session}, nil
 }
 

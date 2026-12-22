@@ -17,7 +17,7 @@ A job record has **definition** keys (what agent.yaml decides) and **run state**
 | | Keys |
 |---|---|
 | Definition | `id`, `name`, `prompt`, `skills` (and the legacy `skill`), `model`, `provider`, `base_url`, `script`, `no_agent`, `monitor_script`, `monitor_url`, `context_from`, `schedule {kind: interval\|cron, minutes\|expr, display}`, `schedule_display`, `enabled`, `state`, `paused_reason`, `deliver`, `failure_deliver`, `enabled_toolsets`, `workdir`, `repeat.times` |
-| Run state | `next_run_at`, `last_run_at`, `last_status`, `last_error`, `last_delivery_error`, `failure_streak`, `repeat.completed`, `monitor_state {last_output_hash, last_changed_at}`, `paused_at`, `created_at`, `origin`, and needletail's `running` |
+| Run state | `next_run_at`, `last_run_at`, `last_status`, `last_error`, `last_delivery_error`, `failure_streak`, `repeat.completed`, `monitor_state {last_output_hash, last_changed_at}`, `paused_at`, `created_at`, `origin`, and needletail's `running` and `rerun_at` (a run that reached no model runs again once at that time) |
 
 Keys an engine does not model are kept as they are on every write.
 

@@ -113,6 +113,9 @@ type Options struct {
 	// Owners are the user ids whose DMs a kept report may be repaired to (retry_delivery: the
 	// approvers); nil: none.
 	Owners func() []string
+	// Ready is the network probe due jobs wait on after the host woke (wake.go): no error once
+	// the network answers. Unset: the scheduler probes what the agent's model chain needs.
+	Ready func(ctx context.Context) error
 }
 
 // Scheduler runs one home's jobs. Safe for concurrent use.
@@ -143,6 +146,12 @@ type Scheduler struct {
 	checkTarget func(Target) error
 	// askDelivery puts a tainted run's report to the approvers (SetApprovals; nil: none)
 	askDelivery DeliveryAsker
+	// wake is the host's sleep as the loop's ticks see it (wake.go)
+	wake wakeState
+	// after runs f once d has passed (time.AfterFunc; tests drive every tick themselves)
+	after func(d time.Duration, f func())
+	// wakePhase is how long this agent's first catch-up waits after a wake's hold (agentPhase)
+	wakePhase time.Duration
 }
 
 // New builds a scheduler; Start runs it.
@@ -172,6 +181,8 @@ func New(o Options) *Scheduler {
 		tmp: filepath.Join(o.Home, fsx.TmpDir), running: map[string]string{}, claimed: map[string]bool{}, requested: map[string]bool{}, waiting: map[string]*waiter{}, warned: map[string]string{}, kick: make(chan struct{}, 1), gates: make(chan struct{}, MaxGates)}
 	s.out = filepath.Join(s.state, "jobs")
 	s.runCtx, s.cancelRuns = context.WithCancel(context.Background())
+	s.after = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	s.wakePhase = agentPhase(os.Getenv("SWARM_AGENT"), o.Home)
 	return s
 }
 
@@ -299,6 +310,10 @@ type gateResult struct {
 	screened string
 	commit   func()
 	recover  string
+	// acted: a script (a monitor, a pre-run script, a recovery's failed one) or an on_schedule
+	// handler ran before the turn: it may have acted (and a monitor's change is stored before the
+	// turn), so a failed turn is never run again (outcome.rerun)
+	acted bool
 }
 
 // wait puts a job in line for the lane (keeping its place when it is already in line).
@@ -428,7 +443,7 @@ func (s *Scheduler) nextRun(j *Job, from time.Time) (time.Time, error) {
 // for that moment, so it does not run weeks late. True when it changed the job.
 func (s *Scheduler) expireOnce(j *Job, now time.Time) bool {
 	sch := j.Schedule()
-	if sch.Kind != "once" || !j.Enabled() || j.Bool("running") {
+	if sch.Kind != "once" || !j.Enabled() || j.Bool("running") || rerunPending(j) {
 		return false
 	}
 	if _, done := j.Repeat(); done > 0 {
@@ -549,6 +564,9 @@ func (s *Scheduler) settleNext(j *Job, now time.Time) bool {
 // Hermes' timezone-migration case); an interval's when it is at most one interval away. True
 // when it changed the job.
 func (s *Scheduler) reanchor(j *Job, next, now time.Time) bool {
+	if rerunPending(j) {
+		return false // the re-run of a run that reached no model (finish): its time stands
+	}
 	if sch := j.Schedule(); sch.Kind == "once" {
 		// one occurrence: a stored time the repo moved (past or future) follows the new time,
 		// unless a person asked for it now (cronjob_manage run): that stands
@@ -678,7 +696,9 @@ func (s *Scheduler) runContext(j *Job) context.Context {
 	return ctx
 }
 
-// Start ticks until ctx ends: at once, then every Tick, and when the tool asks for a run.
+// Start ticks until ctx ends: at once, then every Tick, and when the tool asks for a run. A tick
+// after a wall-clock gap of many ticks is the host waking: the due jobs wait for the network
+// first (loopTick, wake.go).
 func (s *Scheduler) Start(ctx context.Context) {
 	if err := s.Boot(); err != nil {
 		s.logf("cron/jobs.json: %v", err)
@@ -687,7 +707,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 		t := time.NewTicker(s.o.Tick)
 		defer t.Stop()
 		for {
-			s.Tick()
+			s.loopTick()
 			select {
 			case <-ctx.Done():
 				s.setStopping()
@@ -721,9 +741,12 @@ func (s *Scheduler) Shutdown(ctx context.Context) {
 func (s *Scheduler) Wait() { s.wg.Wait() }
 
 // Tick starts every due job, the longest due first (jobs.json's order between equals), so a job
-// the busy lane left due goes before the ones that came due after it.
+// the busy lane left due goes before the ones that came due after it. After a wake (loopTick) it
+// starts none until the network answers, then the catch-ups a few seconds apart (wake.go).
 func (s *Scheduler) Tick() {
-	s.recoverDeliveries()
+	if !s.holding() {
+		s.recoverDeliveries() // after a wake, the kept reports wait for the network too
+	}
 	now := s.o.Now()
 	type dueJob struct {
 		id  string
@@ -763,12 +786,22 @@ func (s *Scheduler) Tick() {
 		return
 	}
 	sort.SliceStable(due, func(a, b int) bool { return due[a].at.Before(due[b].at) })
+	ids := make([]string, len(due))
+	for i, d := range due {
+		ids[i] = d.id
+	}
+	if s.holdDue(now, ids) {
+		return
+	}
 	for _, d := range due {
-		if s.deliveryBlocked(d.id) {
+		if s.deliveryBlocked(d.id) || !s.catchUpReady(d.id, now) {
 			continue
 		}
-		s.start(d.id, now)
+		if s.start(d.id, now) {
+			s.caughtUp(d.id, now)
+		}
 	}
+	s.dropCatchUps(ids)
 }
 
 var unsafeID = regexp.MustCompile(`[^A-Za-z0-9_-]`)
@@ -777,8 +810,8 @@ func safeID(id string) string { return unsafeID.ReplaceAllString(id, "_") }
 
 // start reserves a turn for an agent job, marks the job running and advances its next run (so a
 // crash mid-run never runs it twice), then runs it in the background. A busy agent leaves the
-// job due for the next tick.
-func (s *Scheduler) start(id string, now time.Time) {
+// job due for the next tick. True when the run started.
+func (s *Scheduler) start(id string, now time.Time) bool {
 	var job *Job
 	_ = s.mutate(func(f *File) (bool, error) {
 		if j := f.Find(id); j != nil {
@@ -790,7 +823,7 @@ func (s *Scheduler) start(id string, now time.Time) {
 		return false, nil
 	})
 	if job == nil || !s.claim(id) {
-		return
+		return false
 	}
 	claimed := true
 	defer func() {
@@ -802,7 +835,7 @@ func (s *Scheduler) start(id string, now time.Time) {
 	agent, gated := !job.Bool("no_agent"), hasGate(job)
 	if agent && s.o.Turns == nil {
 		s.warnOnce("turns:"+id, fmt.Sprintf("job %s: no agent to run it", id))
-		return
+		return false
 	}
 	// a gated job that waits in line with its gate's result takes its slot here, as a job with no
 	// gate does: its scripts already ran (a script-only job waits so only for a recovery's turn)
@@ -817,7 +850,7 @@ func (s *Scheduler) start(id string, now time.Time) {
 		due := dueAt(job, now)
 		if s.ahead(id, due) {
 			s.yield(id)
-			return // an older job waits for the lane: it goes first, this one stays due
+			return false // an older job waits for the lane: it goes first, this one stays due
 		}
 		r, err := s.o.Turns.Reserve(session, wire.Session{Source: SourceCron, Title: job.Name()})
 		if err != nil {
@@ -825,7 +858,7 @@ func (s *Scheduler) start(id string, now time.Time) {
 			if cached == nil { // a job with a kept gate result is in line already
 				s.wait(id, due, time.Time{}, nil)
 			}
-			return
+			return false
 		}
 		s.warnOnce("busy:"+id, "")
 		s.warnOnce("yield:"+id, "")
@@ -850,7 +883,7 @@ func (s *Scheduler) start(id string, now time.Time) {
 		if slot != nil {
 			slot.Release()
 		}
-		return
+		return false
 	}
 	// The run joins the WaitGroup under the lock setStopping takes: once Shutdown has set stopping
 	// it waits on wg, and an Add racing that Wait would be a misuse. A run that lost that race is
@@ -863,7 +896,7 @@ func (s *Scheduler) start(id string, now time.Time) {
 		}
 		claimed = false // finish settles it
 		s.finish(s.runCtx, job, interrupted(""))
-		return
+		return false
 	}
 	s.running[id] = job.Name()
 	s.lastStart = now
@@ -903,6 +936,7 @@ func (s *Scheduler) start(id string, now time.Time) {
 		default:
 		}
 	}()
+	return true
 }
 
 // outcome is one run's result.
@@ -914,6 +948,9 @@ type outcome struct {
 	session string
 	doc     string      // the run's record
 	gate    *gateResult // statusBusy: the gate's result, kept while the job waits for the lane
+	// rerun: the turn reached no model before its first step (llm.Unreachable) and nothing ran
+	// before it that may have acted: the run did nothing, so it may run again once (finish)
+	rerun bool
 }
 
 func (o outcome) failed() bool { return o.status == wire.StatusError }
@@ -1008,6 +1045,7 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 		return outcome{status: wire.StatusError, err: "the job has no prompt, skills or script", pause: "the job has no prompt, skills or script"}
 	}
 	runContext, commit := "", func() {}
+	acted := hasGate(j) // its scripts run before the turn (a handler that runs counts too)
 	if mon := strings.TrimSpace(j.Str("monitor_script")); mon != "" {
 		ok, out := s.runScript(ctx, mon, j.Strings("script_args"))
 		if !ok && s.isStopping() {
@@ -1057,6 +1095,7 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 			"skills": j.Skills(), "deliver": j.Str("deliver"), "repo": s.trusted(j)}, "script_output": scriptOut, "run_context": runContext,
 			"time": s.at(s.o.Now())}
 		v := s.o.OnSchedule(ctx, id, j.Str("name"), ev)
+		acted = acted || v.Ran > 0
 		if v.Untrusted != "" {
 			_ = messaging.MarkUntrusted(ctx, v.Untrusted)
 		}
@@ -1073,7 +1112,7 @@ func (s *Scheduler) execute(ctx context.Context, j *Job, slot *Slot, session str
 			scriptBlock += fence("Handler Notes", "Your on_schedule handlers noted this for the run.", strings.Join(v.Context, "\n\n"))
 		}
 	}
-	return s.lane(ctx, j, slot, session, prompt, release, &gateResult{runContext: runContext, scriptBlock: scriptBlock, commit: commit})
+	return s.lane(ctx, j, slot, session, prompt, release, &gateResult{runContext: runContext, scriptBlock: scriptBlock, commit: commit, acted: acted})
 }
 
 // lane runs a gated job's turn once its gate says the agent runs: it releases the gates' cap and
@@ -1113,7 +1152,7 @@ func (s *Scheduler) recovery(j *Job, what, script, out string) *gateResult {
 		return nil
 	}
 	return &gateResult{scriptBlock: fence("Script Error", "The job's "+what+" `"+script+"` failed:", capPrompt(out)),
-		commit: func() {}, recover: recoverPrompt(what, script, j.Bool("no_agent"))}
+		commit: func() {}, recover: recoverPrompt(what, script, j.Bool("no_agent")), acted: true}
 }
 
 // rerunHint is how the agent runs a job's script again from its home, as the scheduler runs it:
@@ -1196,8 +1235,11 @@ func (s *Scheduler) runTurn(ctx context.Context, j *Job, slot *Slot, session, pr
 		if ctx.Err() != nil || s.isStopping() {
 			return interrupted(session)
 		}
-		// a model out of the network's reach is reported in plain words (the turn logged the dial error)
-		return outcome{status: wire.StatusError, err: s.o.Env.Redact(llm.Plain(err)), session: session}
+		// a model out of the network's reach is reported in plain words (the turn logged the dial
+		// error); before the first step, with nothing before the turn that may have acted, the run
+		// did nothing and may go again (finish)
+		return outcome{status: wire.StatusError, err: s.o.Env.Redact(llm.Plain(err)), session: session,
+			rerun: !gate.acted && llm.Unreachable(err) && (res == nil || res.Steps == 0)}
 	}
 	reply := strings.TrimSpace(res.Text)
 	doc := res.Text
@@ -1428,6 +1470,10 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 		s.logf("job %s: interrupted by the shutdown; due again at the next start", id)
 		return
 	}
+	if o.rerun && j.Str(rerunKey) == "" {
+		s.rerun(j, o, now, settle)
+		return
+	}
 	streak := j.Int("failure_streak")
 	if o.failed() {
 		streak++
@@ -1527,6 +1573,9 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 			}
 		}
 		live.Set("running", false)
+		if live.Has(rerunKey) {
+			live.Set(rerunKey, nil) // this run was the re-run (or came first): its outcome stands
+		}
 		if k, _ := healthState(live); k == "" {
 			clearHealthNoted(live) // healthy again: a later failure is told again
 		}
@@ -1537,6 +1586,38 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 	}
 	line := fmt.Sprintf("job %s: %s", id, statusLine(o, deliveryErr))
 	s.logf("%s", line)
+}
+
+// rerun settles a run whose model could not be reached before its first step, with nothing
+// before the turn that may have acted (outcome.rerun; a host that woke before its network, a link
+// that dropped): it did nothing, so nobody is told yet and nothing counts (no status, streak or
+// completed run; a one-time job is not completed). The job is due again rerunAfter from now (its
+// own next run when that comes sooner; a `run` asked meanwhile: now), and rerunKey keeps that time
+// in cron/jobs.json, across a restart: the next run to finish is the re-run, whose outcome is
+// recorded and reported as any run's, a second unreachable failure too. The run's record says so.
+func (s *Scheduler) rerun(j *Job, o outcome, now time.Time, settle func() bool) {
+	id, at := j.ID(), now.Add(rerunAfter)
+	if err := s.mutate(func(f *File) (bool, error) {
+		requested := settle()
+		live := f.Find(id)
+		if live == nil {
+			return false, nil // removed while it ran
+		}
+		live.Set("running", false)
+		if next, ok := parseStamp(live.Str("next_run_at")); requested {
+			at = now
+		} else if ok && next.Before(at) {
+			at = next
+		}
+		live.Set("next_run_at", s.at(at))
+		live.Set(rerunKey, s.at(at))
+		return true, nil
+	}); err != nil {
+		s.logf("job %s: %v", id, err)
+	}
+	o.doc = fmt.Sprintf("No step ran: the job runs again at %s, once, before the failure is reported.", s.at(at))
+	s.record(j, o, now)
+	s.logf("job %s: %s; no step ran: it runs again at %s, once, before anyone is told (session=%s)", id, o.err, s.at(at), o.session)
 }
 
 func statusLine(o outcome, deliveryErr string) string {

@@ -15,7 +15,7 @@ import (
 // Needletail keeps scheduled jobs in cron/jobs.json in the shape Hermes writes ({"jobs": [...]}, or
 // a bare list; wire.Job), so nap, rehydrate and the dream treat both engines' files alike. The codec
 // is ported from the Hermes adapter rather than shared, so Hermes' file can never change through
-// it; needletail adds one run-state key, "running".
+// it; needletail adds the run-state keys "running" and "rerun_at".
 
 // MergeSchedules keeps the repo's jobs and the ones the agent made at runtime (mergeCron).
 func (n *Needletail) MergeSchedules(baseline, live []byte) ([]byte, error) {
