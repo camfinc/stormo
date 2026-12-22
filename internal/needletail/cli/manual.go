@@ -568,7 +568,7 @@ func environmentPage(g guide) string {
 	}
 	b.WriteString("- The file tools write only in `work/<conversation>/`")
 	if g.Luau {
-		b.WriteString("; Luau writes no file")
+		b.WriteString("; so does Luau (`scratch_dir()` is there)")
 	}
 	b.WriteString(".\n")
 	if g.Core {

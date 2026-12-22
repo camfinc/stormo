@@ -104,7 +104,7 @@ func TestManualEnvironmentPage(t *testing.T) {
 		"until the owner endorses it or a person starts it afresh",
 		"an HTTP client fails at once with \"Permission denied\"; Python: `[Errno 13] Permission denied`",
 		"not its hidden top-level entries", "write only in `work/<conversation>/`, where they start",
-		"Luau writes no file", "table rows (they carry the mark to their reader), acknowledgements, locks and notes go ahead",
+		"- The file tools write only in `work/<conversation>/`; so does Luau (`scratch_dir()` is there).\n", "table rows (they carry the mark to their reader), acknowledgements, locks and notes go ahead",
 		"needs the owner's approval or is refused; in a scheduled run it is refused, its report aside",
 		"killed after 180 s (`timeout` sets up to 1 h)", "the first 20 KB and the last 30 KB", "It runs at most 2 h, and ends when the runtime stops."} {
 		if !strings.Contains(got, want) {
@@ -112,7 +112,8 @@ func TestManualEnvironmentPage(t *testing.T) {
 		}
 	}
 	// installed programs are not listed as missing, nor a missing one's alternative when that is missing too
-	if strings.Contains(got, "curl (use") || strings.Contains(got, "pip3 (use") || strings.Contains(got, "Your owner lets a marked run") {
+	if strings.Contains(got, "curl (use") || strings.Contains(got, "pip3 (use") || strings.Contains(got, "Your owner lets a marked run") ||
+		strings.Contains(got, "Luau writes no file") {
 		t.Errorf("manual/environment.md:\n%s", got)
 	}
 	// approvals.marked: internal: what goes out without a person
