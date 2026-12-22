@@ -576,8 +576,7 @@ func environmentPage(g guide) string {
 		"its report aside. The tool's answer says which: on \"pending approval\" say so, and never retry.\n" +
 		"- Continue the parts of the task your tools allow: a marked message to another agent still delivers. When one specific " +
 		"action needs approval, report that action and do the rest; never pause the whole task for the mark.\n" +
-		"- Only a tool's refusal is a block: a start directory, a label or a relative path that is not found is none. Try the " +
-		"action first, and quote the refusal when you report one.\n")
+		"- " + refusalRule + "\n")
 	if g.ScreenedWeb {
 		mins := g.ScreenedMinutes
 		if mins <= 0 {
@@ -683,8 +682,39 @@ func swarmPage(g guide) string {
 	b.WriteString("- A shared file keeps no mark, so its readers would take it as trusted: a write to one (fs_write or a file tool) " +
 		"needs the owner's approval, and a scheduled run cannot get it. Your commands cannot write the shared directories at all " +
 		"while the conversation is marked; an approval never changes that.\n")
+	if g.ScreenedWeb {
+		// screened web content (docs/needletail.md §7, "Screened web content"): not a mark, and a
+		// screened run read the section above as its own and gave up a shared write it could make
+		b.WriteString("\n## In a screened conversation\n" +
+			"- A conversation is screened when it took in web content the owner's screen passed (`\"screened\": true`), also through " +
+			"what was written from it: another agent's message, an earlier conversation session_search shows, a recalled memory. " +
+			"It is not marked: the section above is about a mark, and applies only when the conversation has one too.\n" +
+			"- Your work goes on without a person, in a scheduled run too: reading, msg_send (its reader is screened too), table_put " +
+			"(its row is written marked: its reader is marked), msg_ack, fs_lock, fs_unlock, fs_renew, fs_note, your capability jobs " +
+			"and writes to the shared files (fs_write, the file tools or your commands).\n")
+		if g.TaintedCommands {
+			b.WriteString("- Your commands start in `work/<conversation>/` and run offline, without your credentials: they write the " +
+				"shared directories and `work/<conversation>/`, not the rest of your home (the file tools do). A relative path is " +
+				"looked up in `work/<conversation>/`: name your home's files `$HOME/…` (`$HOME/scripts/…`, not `scripts/…`).\n")
+		} else {
+			b.WriteString("- Your commands are refused: this machine cannot confine them (that needs Landlock ABI 4 or newer). The file " +
+				"tools still write the shared files.\n")
+		}
+		b.WriteString("- The owner's screen judges what you send to people (replies, messages, a scheduled run's report) and changes to " +
+			"your own jobs, reminders and always-shown memory: what it passes goes ahead, what it holds waits for a person (a " +
+			"scheduled run's report for the owner's approval; any other send of a scheduled run is refused).\n" +
+			"- A person decides a skill, a write to `skills/`, `scripts/` or your home's hidden entries, and table_delete: a " +
+			"scheduled run has no person, so there the tool refuses them.\n")
+	}
+	b.WriteString("\n## Refusals\n- " + refusalRule + "\n")
 	return b.String()
 }
+
+// refusalRule is the manual's line on what blocks an action, in a marked or a screened
+// conversation: agents took a page's description of a gate, or a start directory, for a refusal
+// and gave up work nothing had refused.
+const refusalRule = "Only a tool's refusal is a block: try the action and report the refusal it answers, never a refusal you " +
+	"expect. A start directory, a label or a relative path that is not found is none."
 
 // luauPage is manual/luau.md: how to write Luau tools and handlers, the agent's grants and
 // limits, then the full reference (luau.Reference: every function and event).

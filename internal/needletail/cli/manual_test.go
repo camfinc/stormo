@@ -205,6 +205,38 @@ func TestManualSwarmPage(t *testing.T) {
 	if strings.Contains(got, "whatsapp_send") {
 		t.Error("strict says what internal allows")
 	}
+	// a screened conversation is not a marked one: its shared writes go ahead, in a scheduled run
+	// too; what needs a person is named; one line for both kinds says a refusal is the tool's
+	at := strings.Index(got, "## In a screened conversation")
+	if at < 0 {
+		t.Fatalf("manual/swarm.md has no screened section:\n%s", got)
+	}
+	screened, _, _ := strings.Cut(got[at:], "\n## Refusals")
+	for _, want := range []string{"## In a screened conversation", "another agent's message, an earlier conversation session_search shows, a recalled memory",
+		"It is not marked: the section above is about a mark", "in a scheduled run too", "writes to the shared files (fs_write, the file tools or your commands)",
+		"msg_send (its reader is screened too)", "table_put (its row is written marked",
+		"Your commands start in `work/<conversation>/` and run offline", "they write the shared directories and `work/<conversation>/`, not the rest of your home",
+		"name your home's files `$HOME/…`", "a write to `skills/`, `scripts/` or your home's hidden entries", "a scheduled run has no person, so there the tool refuses them",
+		"a scheduled run's report for the owner's approval"} {
+		if !strings.Contains(screened, want) {
+			t.Errorf("manual/swarm.md's screened section lacks %q:\n%s", want, screened)
+		}
+	}
+	if strings.Contains(screened, "cannot get it") || strings.Contains(screened, "file tools write `work/") {
+		t.Errorf("the screened section says what only a mark does:\n%s", screened)
+	}
+	if !strings.Contains(got, "\n## Refusals\n- "+refusalRule) || !strings.Contains(environmentPage(g), "- "+refusalRule) || !strings.Contains(refusalRule, "try the action and report the refusal it answers, never a refusal you expect") {
+		t.Errorf("the refusal rule, on both pages:\n%s", got)
+	}
+	g.TaintedCommands = false
+	if got := swarmPage(g); !strings.Contains(got, "- Your commands are refused: this machine cannot confine them") || strings.Contains(got, "start in `work/<conversation>/`") {
+		t.Errorf("screened, with no jail:\n%s", got)
+	}
+	g.TaintedCommands, g.ScreenedWeb = true, false
+	if got := swarmPage(g); strings.Contains(got, "screened") || !strings.Contains(got, "\n## Refusals\n- "+refusalRule) {
+		t.Errorf("no entry screen: no screened section, the refusal rule still:\n%s", got)
+	}
+	g.ScreenedWeb = true
 	g.MarkedInternal = true
 	if !strings.Contains(swarmPage(g), "your capability jobs (cap_start, cap_run, cap_cancel, cap_attach) and whatsapp_send") {
 		t.Error("marked: internal")
