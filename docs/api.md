@@ -174,7 +174,7 @@ into an `error` event.
 | `conversations clear <agent> <session>\|--all` | `agent`, `cleared` (ids), `removed` (sessions, compaction continuations included). `--all` clears the owner's own conversations (`channel` `direct`); a Slack thread's, a schedule's, a WhatsApp chat's or a swarm thread's stays with its channel |
 | `core up` | `started` (false when a core already answered), `pid`, `port`, `log`, `login` |
 | `core down` | `stopped`, `pid`; not stopped: `reason` `not_running`, or `not_ours` (a core answers that `core up` did not start; left alone) |
-| `core status` | `running`, `port`, `login` (the gateway's, else the sign-in on disk), `gateway` (as `/api/gateway`) when running |
+| `core status` | `running`, `port`, `login` (the gateway's, else the sign-in on disk), `gateway` (as `/api/gateway`) when running. It reads `/api/gateway` with the owner token; a core that answers anything but 200 (no or another token: 401) ends in an error, `the core refused the status request: <code> <message>`, never in a login state |
 | `core login [--connection name]` | `login`, `connection`, `account`. First the sign-in notice and OpenAI's terms and docs links as `step` events; then emits `{"event":"auth_url","url":…}` with the sign-in page; with `--no-open` it does not open a browser, the caller does |
 | `core logout [--connection name]` | `login` (`missing`), `connection`, `changed` (tokens were removed) |
 | `core activity <agent> [n]` | `agent`, `live`, `entries` (as `/api/agents/<id>/activity`, newest first) |

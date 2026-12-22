@@ -188,9 +188,19 @@ type StatusResult struct {
 	Gateway *llm.Status `json:"gateway,omitempty"`
 }
 
+// status reads the gateway as the owner (the token in .swarm/core/owner.token, when there is one),
+// with a short timeout: a core that does not answer is not running. One that answers anything but
+// 200 refused the request, which says nothing about the sign-in.
 func status(inst *instance.Instance, o *out.Writer) error {
 	c := http.Client{Timeout: 1500 * time.Millisecond}
-	r, err := c.Get(base() + "/api/gateway")
+	req, err := http.NewRequest(http.MethodGet, base()+"/api/gateway", nil)
+	if err != nil {
+		return err
+	}
+	if tok := ReadOwnerToken(inst.Root); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	r, err := c.Do(req)
 	if err != nil {
 		state := llm.NewChatGPTAuth(llm.AuthOptions{Paths: llm.Paths(AuthDir(inst.Root))}).State()
 		o.Result(StatusResult{Port: CorePort(), Login: string(state)}, func(w io.Writer) {
@@ -199,6 +209,20 @@ func status(inst *instance.Instance, o *out.Writer) error {
 		return nil
 	}
 	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 4<<10))
+		var e struct {
+			Error struct{ Code, Message string } `json:"error"`
+		}
+		msg := strings.TrimSpace(string(b))
+		if json.Unmarshal(b, &e) == nil && e.Error.Message != "" {
+			msg = e.Error.Message
+		}
+		if r.StatusCode == http.StatusUnauthorized && ReadOwnerToken(inst.Root) == "" {
+			msg += fmt.Sprintf(" (no owner token at %s)", OwnerTokenPath(inst.Root))
+		}
+		return fmt.Errorf("the core refused the status request: %d %s", r.StatusCode, msg)
+	}
 	var s llm.Status
 	if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
 		return err
