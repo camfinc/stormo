@@ -110,8 +110,11 @@ What the worker writes to `out` lands in the agent's `out` folder, by default
 `/shared/<unit>/capabilities/<capability>/job-<n>/`, recorded in the workdir's history as written
 by the agent through `capability:<name>`; a file under another agent's hard or temporary lock is
 not overwritten. What else changes under a job's inputs or `out` while it runs, or up to 10 s after
-it ends (a scratch folder the agent removes), is the agent's too (`capability:<name> (inferred)`), so
-a job of the agent under its own lock is no lock violation. The job's own folder (`.swarm/capabilities/jobs/`) is gone once delivered.
+it ends (a scratch folder the agent removes), is the agent's too (`capability:<name> (inferred)`)
+when no other agent was busy at a terminal in that layer then, so a job of the agent under its own
+lock is no lock violation; with another busy, nobody is named and a change under the lock is a
+`medium` finding naming both (docs/core.md, workdir attribution). The job's own folder
+(`.swarm/capabilities/jobs/`) is gone once delivered.
 
 **Files an agent was sent** (a video in a chat) never need the shared space: `cap_start` with
 `files_pending: n` creates the job **waiting**, and the agent uploads each file to

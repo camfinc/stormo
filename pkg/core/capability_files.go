@@ -268,7 +268,7 @@ func (w *Workdir) Deliver(agent, out, src, how string) ([]string, error) {
 		if exists {
 			kind = "modified"
 		}
-		if err := w.record(key, w.host(key), kind, agent, how, "", w.o.Now().UnixMilli()); err != nil {
+		if err := w.record(key, w.host(key), kind, agent, how, "", w.o.Now().UnixMilli(), nil); err != nil {
 			return err
 		}
 		delivered = append(delivered, shown(key))

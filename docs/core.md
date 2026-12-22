@@ -450,18 +450,20 @@ work alike in both places; there is no separate `/workdir` mount.
   (exact); a file tool's `post_tool_call` naming the path (`tool:write_file`, within 2 min of the
   change; `read_file` and `search_files` claim nothing); `fs_note`. One agent's claims for a path
   within 2 min are one change (a tool's hook and the `fs_note` after it), so a spare never credits
-  the next writer's change to it. Else the agent whose capability job explains it: the path is
-  under the job's inputs or its out folder and the job was running at the change (the file's
-  mtime; a deletion's time is the scan's) or had ended at most 10 s before, the cleanup after a
-  job (`capability:<name> (inferred)`; files the core delivers are recorded exactly, as
-  `capability:<name>`). Else the agent that mounts that layer and had a `terminal`,
-  `execute_code` or `process` call running at the file's mtime (`terminal (inferred)`, from the
-  activity timeline). When several agents' jobs, or several agents' calls, could have made it,
-  the one holding a lock on the path (taken by then) is named, and with none or more than one of
-  them `unknown`, which a later `fs_note` claims. The first scan of an empty table only takes
-  stock. Locks are released when they expire and 5 minutes after their owner stops; a change by
-  anyone else under a `hard` or `temp` lock is marked on the event and raises a `high`
-  `lock_violation` finding.
+  the next writer's change to it. Else the agents that could have made it, together: one whose
+  capability job explains it (the path is under the job's inputs or its out folder and the job
+  was running at the change, the file's mtime, a deletion's time being the scan's, or had ended
+  at most 10 s before: the cleanup after a job), and each that mounts that layer and had a
+  `terminal`, `execute_code` or `process` call running at the file's mtime (from the activity
+  timeline). Exactly one is the writer (`capability:<name> (inferred)` or `terminal (inferred)`;
+  files the core delivers are recorded exactly, as `capability:<name>`); with none or several,
+  `unknown`, which a later `fs_note` claims. The first scan of an empty table only takes stock.
+  Locks are released when they expire and 5 minutes after their owner stops; a change by anyone
+  else under a `hard` or `temp` lock is marked on the event and raises a `high` `lock_violation`
+  finding (by `unknown` when nobody is named). A change several busy agents could have made under
+  such a lock is marked too and raises one by `unknown` that names them ("written by a or b (both
+  busy)"): `medium` when the lock's owner is one of them (it may be its own write), else `high`.
+  A `soft` lock is never breached.
 - *Not built*: the `workdir/.swarm/meta` and `.swarm/locks` mirror files. A mirror inside a
   writable mount could be edited by any agent, so `fs_info`, `fs_ls` and `workdir.py` are the
   read paths instead. No fs-event watcher either (no new dependency): the 5 s scan is the watcher.

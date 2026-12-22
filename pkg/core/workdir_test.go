@@ -611,7 +611,7 @@ func lockFindings(t *testing.T, db *DB) []string {
 	out := []string{}
 	for _, f := range fs {
 		if f.Rule == "lock_violation" {
-			out = append(out, f.Agent+": "+f.Evidence)
+			out = append(out, f.Severity+" "+f.Agent+": "+f.Evidence)
 		}
 	}
 	slices.Sort(out)
@@ -675,34 +675,37 @@ func TestScanCreditsCapabilityJobsToTheirAgent(t *testing.T) {
 	f.wantEvent(t, "media/ideas/7/.render/s1/frame-2.png", "deleted", "unknown", "scan", "nova")
 
 	want := []string{
-		"atlas: /shared/group/brief/out/a.txt created under scout's hard lock",
-		"unknown: /shared/media/capabilities/media-tools/job-12/still.png created under nova's hard lock",
-		"unknown: /shared/media/ideas/7/.render/s1/frame-2.png deleted under nova's hard lock",
+		"high atlas: /shared/group/brief/out/a.txt created under scout's hard lock",
+		"high unknown: /shared/media/capabilities/media-tools/job-12/still.png created under nova's hard lock",
+		"high unknown: /shared/media/ideas/7/.render/s1/frame-2.png deleted under nova's hard lock",
 	}
 	if got := lockFindings(t, f.db); !slices.Equal(got, want) {
 		t.Errorf("findings\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
-// Two agents at a terminal at once: the one holding a lock on the file is its writer; with no
-// such lock among them nobody is named.
-func TestScanPrefersTheLockHolderOfTwoBusyAgents(t *testing.T) {
+// Two agents at a terminal at once: nobody is named. A hard lock one of them holds may have been
+// breached by the other, so it is a medium finding naming both; one neither holds was breached
+// whichever wrote, so it stays high. A soft lock is never breached.
+func TestScanFlagsALockTwoBusyAgentsMayHaveBreached(t *testing.T) {
 	f := newWorkdir(t)
-	f.file(t, "sales/plan.md", "v1")
-	f.file(t, "group/notes.md", "v1")
+	for _, k := range []string{"sales/plan.md", "sales/list.md", "group/notes.md"} {
+		f.file(t, k, "v1")
+	}
 	if err := f.w.Scan(); err != nil {
 		t.Fatal(err)
 	}
 	t0 := f.now
-	if _, err := f.w.Lock("atlas", "/shared/sales/plan.md", "hard", "rewriting", 0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.w.Lock("nova", "/shared/group/notes.md", "hard", "editing", 0); err != nil {
-		t.Fatal(err)
+	for _, l := range []struct{ agent, path, kind string }{
+		{"atlas", "/shared/sales/plan.md", "hard"}, {"atlas", "/shared/sales/list.md", "soft"}, {"nova", "/shared/group/notes.md", "hard"},
+	} {
+		if _, err := f.w.Lock(l.agent, l.path, l.kind, "editing", 0); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ingest(t, f.m, "atlas", "pre_tool_call", "terminal", map[string]any{"command": "make plan"}, "a1", t0)
 	ingest(t, f.m, "scout", "pre_tool_call", "terminal", map[string]any{"command": "make list"}, "s1", t0)
-	for _, k := range []string{"sales/plan.md", "group/notes.md"} {
+	for _, k := range []string{"sales/plan.md", "sales/list.md", "group/notes.md"} {
 		f.file(t, k, "v2")
 		f.at(t, k, t0.Add(time.Second))
 	}
@@ -710,9 +713,50 @@ func TestScanPrefersTheLockHolderOfTwoBusyAgents(t *testing.T) {
 	if err := f.w.Scan(); err != nil {
 		t.Fatal(err)
 	}
-	f.wantEvent(t, "sales/plan.md", "modified", "atlas", "terminal (inferred)", "")
+	f.wantEvent(t, "sales/plan.md", "modified", "unknown", "scan", "atlas")
+	f.wantEvent(t, "sales/list.md", "modified", "unknown", "scan", "")
 	f.wantEvent(t, "group/notes.md", "modified", "unknown", "scan", "nova")
-	if got := lockFindings(t, f.db); len(got) != 1 || got[0] != "unknown: /shared/group/notes.md modified under nova's hard lock" {
-		t.Errorf("findings %v", got)
+	want := []string{
+		"high unknown: /shared/group/notes.md modified under nova's hard lock, written by atlas or scout (both busy)",
+		"medium unknown: /shared/sales/plan.md modified under atlas's hard lock, written by atlas or scout (both busy)",
+	}
+	if got := lockFindings(t, f.db); !slices.Equal(got, want) {
+		t.Errorf("findings\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A job of nova runs under nova's lock while atlas is at a terminal: a change under the job's
+// folder may be atlas' breach, so it is not credited to the job (a medium finding naming both).
+// With nobody else busy, the job's change under its own lock is still no finding.
+func TestScanDoesNotCreditAJobWhenAnotherAgentWasBusy(t *testing.T) {
+	f := newWorkdir(t)
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	t0 := f.now
+	if _, err := f.w.Lock("nova", "/shared/group/reel", "hard", "rendering", 0); err != nil {
+		t.Fatal(err)
+	}
+	capJob(t, f.db, "nova", "video.render", t0.Add(time.Second), nil, "/shared/group/reel/out")
+	f.file(t, "group/reel/out/alone.mp4", "x")
+	f.at(t, "group/reel/out/alone.mp4", t0.Add(2*time.Second))
+	f.now = t0.Add(5 * time.Second)
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	f.wantEvent(t, "group/reel/out/alone.mp4", "created", "nova", "capability:video.render (inferred)", "")
+
+	t1 := t0.Add(time.Minute)
+	ingest(t, f.m, "atlas", "pre_tool_call", "terminal", map[string]any{"command": "cp draft.mp4 /shared/group/reel/out/"}, "a1", t1)
+	f.file(t, "group/reel/out/cut.mp4", "x")
+	f.at(t, "group/reel/out/cut.mp4", t1.Add(time.Second))
+	f.now = t1.Add(5 * time.Second)
+	if err := f.w.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	f.wantEvent(t, "group/reel/out/cut.mp4", "created", "unknown", "scan", "nova")
+	want := []string{"medium unknown: /shared/group/reel/out/cut.mp4 created under nova's hard lock, written by atlas or nova (both busy)"}
+	if got := lockFindings(t, f.db); !slices.Equal(got, want) {
+		t.Errorf("findings\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

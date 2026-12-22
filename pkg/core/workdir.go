@@ -805,7 +805,7 @@ func (w *Workdir) Write(agent, p, content, mode string) (*WriteResult, error) {
 	if !exists {
 		kind = "created"
 	}
-	if err := w.record(key, file, kind, agent, "fs_write", "", w.o.Now().UnixMilli()); err != nil {
+	if err := w.record(key, file, kind, agent, "fs_write", "", w.o.Now().UnixMilli(), nil); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -1002,43 +1002,43 @@ func jobsAt(jobs []jobSpan, key string, ms int64) (agents []string, capability m
 	return agents, capability
 }
 
-// pick is the writer among the agents that may have changed key: the only one, else the only one
-// of them holding a lock on key taken by then (the likeliest writer), else nobody.
-func (w *Workdir) pick(cands []string, key string, ms int64) string {
-	if len(cands) == 1 {
-		return cands[0]
+// writtenBy names the agents a change could be from, sorted: "written by a or b (both busy)".
+func writtenBy(suspects []string) string {
+	s := slices.Sorted(slices.Values(suspects))
+	all := "all"
+	if len(s) == 2 {
+		all = "both"
 	}
-	if len(cands) == 0 {
-		return ""
-	}
-	locks, err := w.covering(key, "")
-	if err != nil {
-		return ""
-	}
-	holder := ""
-	for _, a := range cands {
-		if slices.ContainsFunc(locks, func(r lockRow) bool { return r.owner == a && r.created <= ms }) {
-			if holder != "" {
-				return ""
-			}
-			holder = a
-		}
-	}
-	return holder
+	return fmt.Sprintf("written by %s or %s (%s busy)", strings.Join(s[:len(s)-1], ", "), s[len(s)-1], all)
 }
 
-// record stores one change: the file row and the event, with a lock check.
-func (w *Workdir) record(key, file, kind, agent, how, sha string, at int64) error {
+// record stores one change: the file row and the event, with a lock check. A change by agent
+// under another's hard or temp lock is a high finding by agent (unknown when nobody is named).
+// suspects, when attribute could not tell which of several busy agents made it (agent is then
+// unknown), are those agents: a hard or temp lock covering it is a finding by nobody named, naming
+// them; medium when its owner is one of them (it may be the owner's own write), else high.
+func (w *Workdir) record(key, file, kind, agent, how, sha string, at int64, suspects []string) error {
 	violation := ""
-	if locks, err := w.covering(key, agent); err == nil {
+	owner := agent
+	if len(suspects) > 1 {
+		owner = "" // every lock is checked
+	}
+	if locks, err := w.covering(key, owner); err == nil {
 		for _, r := range locks {
 			if (r.kind == "hard" || r.kind == "temp") && r.created <= at {
 				violation = r.owner
-				who := agent
+				who, severity := agent, "high"
 				if who == "" {
 					who = "unknown"
 				}
-				if err := w.o.DB.RaiseFinding(who, "lock_violation", "high", fmt.Sprintf("%s %s under %s's %s lock", shown(key), kind, r.owner, r.kind), at); err != nil {
+				evidence := fmt.Sprintf("%s %s under %s's %s lock", shown(key), kind, r.owner, r.kind)
+				if len(suspects) > 1 {
+					evidence += ", " + writtenBy(suspects)
+					if slices.Contains(suspects, r.owner) {
+						severity = "medium"
+					}
+				}
+				if err := w.o.DB.RaiseFinding(who, "lock_violation", severity, evidence, at); err != nil {
 					log.Printf("workdir: finding: %v", err)
 				}
 				break
@@ -1164,8 +1164,8 @@ func (w *Workdir) Scan() error {
 		if !had {
 			kind = "created"
 		}
-		agent, how := w.attribute(key, mtime, jobs)
-		if err := w.record(key, p, kind, agent, how, sha, mtime); err != nil {
+		agent, how, suspects := w.attribute(key, mtime, jobs)
+		if err := w.record(key, p, kind, agent, how, sha, mtime, suspects); err != nil {
 			log.Printf("workdir: %s: %v", key, err)
 		}
 		if !had && agent != "unknown" {
@@ -1178,8 +1178,8 @@ func (w *Workdir) Scan() error {
 	}
 	for key := range prev {
 		if !seen[key] {
-			agent, how := w.attribute(key, now, jobs)
-			if err := w.record(key, w.host(key), "deleted", agent, how, "", now); err != nil {
+			agent, how, suspects := w.attribute(key, now, jobs)
+			if err := w.record(key, w.host(key), "deleted", agent, how, "", now, suspects); err != nil {
 				log.Printf("workdir: %s: %v", key, err)
 			}
 		}
@@ -1215,24 +1215,32 @@ func (w *Workdir) checkLink(p string) {
 	}
 }
 
-// attribute names who changed key at ms: a claim (file tool or fs_note); else the agent whose
-// capability job explains it (jobsAt; jobs are the scan's recentJobs); else the agent running a
-// shell tool then. Of several agents a job or a shell could name, the one holding a lock on key
-// is the writer (pick); else, and with none, unknown.
-func (w *Workdir) attribute(key string, ms int64, jobs func() []jobSpan) (agent, how string) {
+// attribute names who changed key at ms: a claim (file tool or fs_note); else the one agent that
+// could have: whose capability job explains it (jobsAt; jobs are the scan's recentJobs) or that
+// ran a shell tool then, together. Of several such agents none is named (unknown): they are the
+// suspects record weighs against the locks on key. With none, unknown.
+func (w *Workdir) attribute(key string, ms int64, jobs func() []jobSpan) (agent, how string, suspects []string) {
 	if c, ok := w.takeClaim(key, ms); ok {
-		return c.agent, c.how
+		return c.agent, c.how, nil
 	}
-	if cands, capability := jobsAt(jobs(), key, ms); len(cands) > 0 {
-		if a := w.pick(cands, key, ms); a != "" {
-			return a, "capability:" + capability[a] + " (inferred)"
+	cands, capability := jobsAt(jobs(), key, ms)
+	layer, _, _ := strings.Cut(key, "/")
+	for _, a := range w.shellAt(layer, ms) {
+		if !slices.Contains(cands, a) {
+			cands = append(cands, a)
 		}
 	}
-	layer, _, _ := strings.Cut(key, "/")
-	if a := w.pick(w.shellAt(layer, ms), key, ms); a != "" {
-		return a, "terminal (inferred)"
+	switch len(cands) {
+	case 0:
+		return "unknown", "scan", nil
+	case 1:
+		if c, ok := capability[cands[0]]; ok {
+			return cands[0], "capability:" + c + " (inferred)", nil
+		}
+		return cands[0], "terminal (inferred)", nil
 	}
-	return "unknown", "scan"
+	slices.Sort(cands)
+	return "unknown", "scan", cands
 }
 
 // Sweep drops expired locks and the locks of agents stopped for longer than the grace period.
