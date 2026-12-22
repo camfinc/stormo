@@ -22,7 +22,7 @@ What the runtime found on its PATH when it started:
 - `manual/`: this manual, rewritten at every start. The file tools never write it, nor can your commands.
 - Temporary files: $TMPDIR (`/opt/data/.tmp`, in your home), emptied at every start. /tmp is out of reach.
 - Shared documents: `/shared/group` (everyone) and `/shared/sales` (your unit). Never another unit's directory. Read `manual/swarm.md` before you change one.
-- `work/<conversation>/` holds only a marked conversation's writes (below). An unmarked conversation never writes there (the file tools refuse; its commands cannot reach `work/` at all): keep drafts in your home or $TMPDIR.
+- `work/<conversation>/` is a conversation's work directory. Marked, its writes go only there (below). Screened, your commands start there and write there (their $TMPDIR is its `.tmp`), not in your home, nor do they read its hidden entries; the file tools write your home, not `work/` ("Web content", below). Otherwise the file tools never write in `work/` and your commands cannot reach it: keep drafts in your home or $TMPDIR. The file tools read your own conversation's directory in any case.
 - Run a script with its interpreter (`bash x.sh`, `python3 x.py`): you cannot chmod a file the runtime wrote.
 - Your commands reach your home, the shared directories above and the system's programs; nothing else.
 

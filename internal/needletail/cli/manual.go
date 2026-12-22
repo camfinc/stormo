@@ -505,12 +505,21 @@ func environmentPage(g guide) string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("- `work/<conversation>/` holds only a marked conversation's writes (below). An unmarked conversation never writes there " +
-		"(the file tools refuse")
-	if g.Split {
-		b.WriteString("; its commands cannot reach `work/` at all")
+	b.WriteString("- `work/<conversation>/` is a conversation's work directory. Marked, its writes go only there (below).")
+	if g.ScreenedWeb {
+		// a screened conversation is unmarked, yet its commands work there (the screened jail)
+		if g.TaintedCommands {
+			b.WriteString(" Screened, your commands start there and write there (their $TMPDIR is its `.tmp`), not in your home, nor do " +
+				"they read its hidden entries; the file tools write your home, not `work/` (\"Web content\", below).")
+		} else {
+			b.WriteString(" Screened, the file tools write your home, not `work/` (\"Web content\", below).")
+		}
 	}
-	b.WriteString("): keep drafts in your home or $TMPDIR.\n")
+	b.WriteString(" Otherwise the file tools never write in `work/`")
+	if g.Split {
+		b.WriteString(" and your commands cannot reach it")
+	}
+	b.WriteString(": keep drafts in your home or $TMPDIR. The file tools read your own conversation's directory in any case.\n")
 	if g.Split {
 		b.WriteString("- Run a script with its interpreter (`bash x.sh`, `python3 x.py`): you cannot chmod a file the runtime wrote.\n")
 	}
@@ -704,9 +713,10 @@ func swarmPage(g guide) string {
 			b.WriteString("- Your commands are refused: this machine cannot confine them (that needs Landlock ABI 4 or newer). The file " +
 				"tools still write the shared files.\n")
 		}
-		b.WriteString("- The owner's screen judges what you send to people (replies, messages, a scheduled run's report) and changes to " +
-			"your own jobs, reminders and always-shown memory: what it passes goes ahead, what it holds waits for a person (a " +
-			"scheduled run's report for the owner's approval; any other send of a scheduled run is refused).\n" +
+		b.WriteString("- What you send to people (replies, messages, reports, files to your own people) is screened first: one it holds " +
+			"is not sent (a reply becomes a short note saying so; a message or report waits for the owner's approval; in a scheduled " +
+			"run only its report waits, any other send is refused). The owner's screen also judges changes to your own jobs, " +
+			"reminders and always-shown memory: what it passes goes ahead, what it holds waits for a person.\n" +
 			"- A person decides a skill, a write to `skills/`, `scripts/` or your home's hidden entries, and table_delete: a " +
 			"scheduled run has no person, so there the tool refuses them.\n")
 	}

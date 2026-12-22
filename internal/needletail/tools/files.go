@@ -81,9 +81,10 @@ func writable(ctx context.Context, env *Env, p string) (string, error) {
 	}
 	why := UntrustedWhy(ctx, env)
 	if _, inArea := inWork(rel); home && inArea && why == "" {
-		// an unmarked run's writes never go to work/: its commands cannot reach it (the work area's
-		// group is a tainted run's), so a draft written there could not be read back by a script
-		return "", unmarkedWork(env, rel)
+		// an unmarked run's writes never go to work/: a trusted run's commands cannot reach it (the
+		// work area's group is a tainted run's), so a draft written there could not be read back by a
+		// script; a screened run's commands work in their own work directory, not through the file tools
+		return "", unmarkedWork(ctx, env, rel)
 	}
 	if home && otherWork(env, rel) {
 		return "", fmt.Errorf("%s is another conversation's work directory (yours is %s/)", rel, WorkRel(conversationOf(env)))
@@ -130,9 +131,15 @@ func writable(ctx context.Context, env *Env, p string) (string, error) {
 }
 
 // unmarkedWork is the refusal of an unmarked run's write into work/ (docs/needletail.md §7): the
-// work area holds a marked conversation's writes, which a trusted command never reaches, so it
-// names where a draft goes instead.
-func unmarkedWork(env *Env, rel string) error {
+// file tools write there only in a marked conversation, so it names where a draft goes instead. A
+// screened conversation's commands start in work/<conversation>/ and read the home but its hidden
+// entries, so its draft goes in the home outside them ($TMPDIR, the home's .tmp, is one).
+func unmarkedWork(ctx context.Context, env *Env, rel string) error {
+	if AuthorityWhy(ctx, env) != "" {
+		return fmt.Errorf("%s is in work/, which the file tools write only in a marked conversation: this conversation is screened, not "+
+			"marked. Write it in your home instead, outside its hidden entries (not .tmp/), where this conversation's commands can read "+
+			"it (manual/environment.md, \"Files\")", rel)
+	}
 	where := "your home"
 	if env.TmpDir != "" {
 		tmp := env.TmpDir
@@ -141,8 +148,8 @@ func unmarkedWork(env *Env, rel string) error {
 		}
 		where = "$TMPDIR (" + tmp + "/, emptied at every start) or your home"
 	}
-	return fmt.Errorf("%s is in work/, which holds only a marked conversation's writes: this conversation is not marked, and its "+
-		"commands cannot reach work/. Write it to %s instead (manual/environment.md says what is kept)", rel, where)
+	return fmt.Errorf("%s is in work/, which the file tools write only in a marked conversation: this conversation is not marked. "+
+		"Write it to %s instead (manual/environment.md says what is kept)", rel, where)
 }
 
 // runLater: rel (slash-separated, relative to the home) is in skills/ or scripts/, which the

@@ -91,7 +91,10 @@ func TestManualEnvironmentPage(t *testing.T) {
 		"zip (use python3 -m zipfile -c)", "node, npm", "Python 3.12.12. The runtime's probe found no module beyond the standard library: no requests, PIL",
 		"$TMPDIR (`/opt/data/.tmp`, in your home), emptied at every start. /tmp is out of reach.",
 		"`/shared/group` (everyone) and `/shared/sales` (your unit)", "Read `manual/swarm.md` before you change one.",
-		"An unmarked conversation never writes there (the file tools refuse; its commands cannot reach `work/` at all)",
+		"- `work/<conversation>/` is a conversation's work directory. Marked, its writes go only there (below).",
+		"Screened, your commands start there and write there (their $TMPDIR is its `.tmp`), not in your home, nor do they read its hidden entries; the file tools write your home, not `work/`",
+		"Otherwise the file tools never write in `work/` and your commands cannot reach it: keep drafts in your home or $TMPDIR.",
+		"The file tools read your own conversation's directory in any case.",
 		"## What is kept", "`skills/` (not a hidden directory right in it), `scripts/` (not hidden files or directories, `node_modules/` or Python caches)",
 		"`acme-state/` (where your scripts keep their state: put a checkpoint or a database there)", "follow-ups and conversations",
 		"Luau's key-value store", "- Not kept: any other file in your home.",
@@ -173,6 +176,14 @@ func TestManualEnvironmentPage(t *testing.T) {
 		!strings.Contains(got, "# Environment\n\nYou run under Needletail (the agent runtime)") {
 		t.Errorf("without the jail or a container:\n%s", got)
 	}
+	// work/ in a screened conversation without a jail: its commands are refused, so the page names none there
+	if !strings.Contains(got, "Screened, the file tools write your home, not `work/`") || strings.Contains(got, "your commands start there") {
+		t.Errorf("screened, no jail:\n%s", got)
+	}
+	g.ScreenedWeb = false
+	if got := environmentPage(g); strings.Contains(got, "Screened,") || !strings.Contains(got, "Otherwise the file tools never write in `work/`: keep drafts") {
+		t.Errorf("no entry screen, no split:\n%s", got)
+	}
 	// pip as a module is pip
 	g = fullGuide()
 	g.Machine.PythonExtra = []string{"pip"}
@@ -217,12 +228,13 @@ func TestManualSwarmPage(t *testing.T) {
 		"msg_send (its reader is screened too)", "table_put (its row is written marked",
 		"Your commands start in `work/<conversation>/` and run offline", "they write the shared directories and `work/<conversation>/`, not the rest of your home",
 		"name your home's files `$HOME/…`", "a write to `skills/`, `scripts/` or your home's hidden entries", "a scheduled run has no person, so there the tool refuses them",
-		"a scheduled run's report for the owner's approval"} {
+		"one it holds is not sent (a reply becomes a short note saying so; a message or report waits for the owner's approval",
+		"in a scheduled run only its report waits, any other send is refused"} {
 		if !strings.Contains(screened, want) {
 			t.Errorf("manual/swarm.md's screened section lacks %q:\n%s", want, screened)
 		}
 	}
-	if strings.Contains(screened, "cannot get it") || strings.Contains(screened, "file tools write `work/") {
+	if strings.Contains(screened, "cannot get it") || strings.Contains(screened, "file tools write `work/") || strings.Contains(screened, "what it holds waits for a person (") {
 		t.Errorf("the screened section says what only a mark does:\n%s", screened)
 	}
 	if !strings.Contains(got, "\n## Refusals\n- "+refusalRule) || !strings.Contains(environmentPage(g), "- "+refusalRule) || !strings.Contains(refusalRule, "try the action and report the refusal it answers, never a refusal you expect") {

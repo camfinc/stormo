@@ -246,9 +246,9 @@ func TestPrivateArchiveCannotBypassMemoryAudience(t *testing.T) {
 	}
 }
 
-// An unmarked run never writes into work/ (its commands cannot reach it: the work area is a
-// tainted run's), whatever conversation the path names, its own included; the refusal says where a
-// draft goes instead and never points at work/<conversation>/. It still reads its own work
+// An unmarked run never writes into work/ with the file tools (a trusted run's commands cannot
+// reach it: the work area is a tainted run's), whatever conversation the path names, its own
+// included; the refusal says where a draft goes instead and never points at work/<conversation>/. It still reads its own work
 // directory, as a conversation endorsed after it wrote there does.
 func TestUnmarkedWritesStayOutOfWork(t *testing.T) {
 	reg, env := setup(t)
@@ -266,9 +266,17 @@ func TestUnmarkedWritesStayOutOfWork(t *testing.T) {
 		result, failed := call(t, reg, env, c.tool, c.args)
 		msg, _ := result["error"].(string)
 		if !failed || !strings.Contains(msg, "this conversation is not marked") || !strings.Contains(msg, "$TMPDIR (.tmp/") ||
-			strings.Contains(msg, "yours is") {
+			strings.Contains(msg, "yours is") || strings.Contains(msg, "cannot reach") {
 			t.Errorf("%s %v: %v", c.tool, c.args["path"], result)
 		}
+	}
+	// a screened conversation is unmarked too, but its commands start in work/<conversation>/ (they
+	// can reach it) and do not read the home's hidden entries: the draft goes to the home, outside them
+	result, failed := callCtx(t, screenedCtx(t), reg, env, "write_file", map[string]any{"path": "work/plain/draft.md", "content": "x"})
+	if msg, _ := result["error"].(string); !failed || !strings.Contains(msg, "this conversation is screened, not marked") ||
+		!strings.Contains(msg, "Write it in your home instead, outside its hidden entries (not .tmp/), where this conversation's commands can read it") ||
+		strings.Contains(msg, "$TMPDIR (.tmp/") || strings.Contains(msg, "cannot reach") {
+		t.Errorf("screened: %v", result)
 	}
 	if _, err := os.Stat(filepath.Join(env.Home, "work", "plain")); err == nil {
 		t.Error("an unmarked write made its work directory")
