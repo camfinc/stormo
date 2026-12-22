@@ -93,21 +93,23 @@ type LogSummary struct {
 // interrupted, silent and no_change are not failures, as the scheduler counts them), a follow-up
 // dropped after its last attempt, and a crash (Go's own "panic: ", "fatal error: "). Warnings: what
 // it tries again or works around (a model endpoint that failed, the endpoint chain waiting, a
-// delivery that failed, a follow-up tried again, the commands left unconfined).
+// delivery that failed, a follow-up tried again, the commands left unconfined). A turn a person
+// stopped (or the shutdown cut short) ends "error=context canceled" and is none.
 var levelless = []struct {
-	level string
-	re    *regexp.Regexp
+	level  string
+	re     *regexp.Regexp
+	unless *regexp.Regexp // a line it also matches is not one
 }{
-	{"error", regexp.MustCompile(`^` + logStamp + `turn session=\S+ ms=\d+(?: tip=\S+ steps=\d+ tokens=\d+)? error=`)},
-	{"error", regexp.MustCompile(`^` + logStamp + `cron: job \S+: error\b`)},
-	{"error", regexp.MustCompile(`^` + logStamp + `[a-z]+: \S+: turn failed: `)},
-	{"error", regexp.MustCompile(`^` + logStamp + `follow-up \S+ failed after \d+ attempts`)},
-	{"error", regexp.MustCompile(`^(?:panic|fatal error): `)},
-	{"warning", regexp.MustCompile(`^` + logStamp + `llm endpoint=\d+ status=\d+ code=`)},
-	{"warning", regexp.MustCompile(`^` + logStamp + `llm chain failed: `)},
-	{"warning", regexp.MustCompile(`^` + logStamp + `cron: job \S+: (?:delivery attempt failed |\S+(?: \(.*\))?; delivery: )`)},
-	{"warning", regexp.MustCompile(`^` + logStamp + `follow-up \S+ failed \(attempt \d+ of \d+\)`)},
-	{"warning", regexp.MustCompile(`^` + logStamp + `JAIL OFF: `)},
+	{"error", regexp.MustCompile(`^` + logStamp + `turn session=\S+ ms=\d+(?: tip=\S+ steps=\d+ tokens=\d+)? error=`), regexp.MustCompile(` error=context canceled$`)},
+	{"error", regexp.MustCompile(`^` + logStamp + `cron: job \S+: error\b`), nil},
+	{"error", regexp.MustCompile(`^` + logStamp + `[a-z]+: \S+: turn failed: `), nil},
+	{"error", regexp.MustCompile(`^` + logStamp + `follow-up \S+ failed after \d+ attempts`), nil},
+	{"error", regexp.MustCompile(`^(?:panic|fatal error): `), nil},
+	{"warning", regexp.MustCompile(`^` + logStamp + `llm endpoint=\d+ status=\d+ code=`), nil},
+	{"warning", regexp.MustCompile(`^` + logStamp + `llm chain failed: `), nil},
+	{"warning", regexp.MustCompile(`^` + logStamp + `cron: job \S+: (?:delivery attempt failed |\S+(?: \(.*\))?; delivery: )`), nil},
+	{"warning", regexp.MustCompile(`^` + logStamp + `follow-up \S+ failed \(attempt \d+ of \d+\)`), nil},
+	{"warning", regexp.MustCompile(`^` + logStamp + `JAIL OFF: `), nil},
 }
 
 // logStamp is a Go logger's date and time (log.LstdFlags), when the line has them.
@@ -122,7 +124,7 @@ func lineLevel(line string) string {
 		return "error"
 	}
 	for _, l := range levelless {
-		if l.re.MatchString(line) {
+		if l.re.MatchString(line) && (l.unless == nil || !l.unless.MatchString(line)) {
 			return l.level
 		}
 	}

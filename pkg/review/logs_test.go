@@ -8,11 +8,11 @@ import (
 // A runtime that logs without levels has its failures counted by the shapes of its own lines: a
 // turn's error, a scheduled run's error status, a gateway's failed turn, a dropped follow-up, a
 // crash; and as warnings what it retries or works around. Lines that only mention an error in
-// their text are not counted.
+// their text are not counted, nor is a turn a person stopped.
 func TestSummarizeLevellessLogs(t *testing.T) {
 	errs := []string{
 		"2026/12/22 10:00:00 turn session=api-1 ms=812 tip=api-1 steps=3 tokens=1200 error=llm: the model could not be reached",
-		"2026/12/22 10:00:01 turn session=api-2 ms=5 error=context canceled",
+		"2026/12/22 10:00:01 turn session=api-2 ms=5 error=context deadline exceeded",
 		"2026/12/22 10:01:00 cron: job 5f3c216ed926: error (the agent's reply was empty) session=cron-5f3c216ed926-1",
 		"2026/12/22 10:01:01 cron: job 5f3c216ed926: error (the run crashed: boom); delivery: not delivered",
 		"2026/12/22 10:02:00 slack: slack-C0123ABCD-1700000000.000100: turn failed: llm: unreachable",
@@ -31,6 +31,7 @@ func TestSummarizeLevellessLogs(t *testing.T) {
 	}
 	benign := []string{
 		"2026/12/22 10:00:00 turn session=api-3 ms=900 tip=api-3 steps=2 tokens=800",
+		"2026/12/22 10:00:00 turn session=slack-x ms=30 error=context canceled", // a person's /stop
 		"2026/12/22 10:00:00 cron: job 5f3c216ed926: ok session=cron-5f3c216ed926-3",
 		"2026/12/22 10:00:00 cron: job 5f3c216ed926: silent",
 		"2026/12/22 10:00:00 cron: job 5f3c216ed926: busy (an older job waits for the jobs' turn)",
