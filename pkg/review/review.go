@@ -85,47 +85,18 @@ type LogSummary struct {
 	Top      []LogGroup `json:"top"`
 }
 
-// levelless are the shapes of the failures a runtime that logs without levels writes (the
-// needletail runtime: a standard Go logger, "2006/01/02 15:04:05 <line>"), each anchored at its
-// line's start after the stamp, so a line that only quotes an error in its text is not one. Errors:
-// a turn that failed (the API's "turn session=… ms=… error=…", a gateway's "<platform>: <session>:
-// turn failed: …"), a scheduled run whose status is error ("cron: job <id>: error (…)"; busy,
-// interrupted, silent and no_change are not failures, as the scheduler counts them), a follow-up
-// dropped after its last attempt, and a crash (Go's own "panic: ", "fatal error: "). Warnings: what
-// it tries again or works around (a model endpoint that failed, the endpoint chain waiting, a
-// delivery that failed, a follow-up tried again, the commands left unconfined). A turn a person
-// stopped (or the shutdown cut short) ends "error=context canceled" and is none.
-var levelless = []struct {
-	level  string
-	re     *regexp.Regexp
-	unless *regexp.Regexp // a line it also matches is not one
-}{
-	{"error", regexp.MustCompile(`^` + logStamp + `turn session=\S+ ms=\d+(?: tip=\S+ steps=\d+ tokens=\d+)? error=`), regexp.MustCompile(` error=context canceled$`)},
-	{"error", regexp.MustCompile(`^` + logStamp + `cron: job \S+: error\b`), nil},
-	{"error", regexp.MustCompile(`^` + logStamp + `[a-z]+: \S+: turn failed: `), nil},
-	{"error", regexp.MustCompile(`^` + logStamp + `follow-up \S+ failed after \d+ attempts`), nil},
-	{"error", regexp.MustCompile(`^(?:panic|fatal error): `), nil},
-	{"warning", regexp.MustCompile(`^` + logStamp + `llm endpoint=\d+ status=\d+ code=`), nil},
-	{"warning", regexp.MustCompile(`^` + logStamp + `llm chain failed: `), nil},
-	{"warning", regexp.MustCompile(`^` + logStamp + `cron: job \S+: (?:delivery attempt failed |\S+(?: \(.*\))?; delivery: )`), nil},
-	{"warning", regexp.MustCompile(`^` + logStamp + `follow-up \S+ failed \(attempt \d+ of \d+\)`), nil},
-	{"warning", regexp.MustCompile(`^` + logStamp + `JAIL OFF: `), nil},
-}
-
-// logStamp is a Go logger's date and time (log.LstdFlags), when the line has them.
-const logStamp = `(?:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)? )?`
-
-// lineLevel is the line's level, "error" or "warning", or "" for a line that is neither.
-func lineLevel(line string) string {
+// lineLevel is the line's level, "error" or "warning", or "" for a line that is neither: the level
+// it writes, or the first of the engine's shapes for lines that write none (Engine.LogLevels).
+func lineLevel(line string, levels []engine.LogLevel) string {
 	if m := levelRe.FindStringSubmatch(line); m != nil {
 		if m[1] == "WARNING" {
 			return "warning"
 		}
 		return "error"
 	}
-	for _, l := range levelless {
-		if l.re.MatchString(line) && (l.unless == nil || !l.unless.MatchString(line)) {
-			return l.level
+	for _, l := range levels {
+		if l.Re.MatchString(line) && (l.Unless == nil || !l.Unless.MatchString(line)) {
+			return l.Level
 		}
 	}
 	return ""
@@ -141,16 +112,16 @@ var (
 	wsRe      = regexp.MustCompile(`\s+`)
 )
 
-// SummarizeLogs groups error/warning lines (by their level, or a levelless runtime's shapes) by a
-// normalized pattern (timestamps, numbers, ids stripped); lines matching noise (Stormo's and the
-// engine's) are marked known.
-func SummarizeLogs(text string, noise ...engine.LogNoise) LogSummary {
+// SummarizeLogs groups error/warning lines (by their level, or by the engine's shapes for lines
+// that write none: levels, nil for the core's log) by a normalized pattern (timestamps, numbers,
+// ids stripped); lines matching noise (Stormo's and the engine's) are marked known.
+func SummarizeLogs(text string, levels []engine.LogLevel, noise ...engine.LogNoise) LogSummary {
 	noise = append(append([]engine.LogNoise{}, knownNoise...), noise...)
 	groups := map[string]*LogGroup{}
 	order := []string{}
 	s := LogSummary{Top: []LogGroup{}}
 	for _, line := range strings.Split(text, "\n") {
-		level := lineLevel(line)
+		level := lineLevel(line, levels)
 		switch level {
 		case "":
 			continue
@@ -465,7 +436,7 @@ func Collect(inst *instance.Instance, ids []string, since string) (*Report, erro
 		fresh := Freshness(naps, interval, now)
 		fresh.Count = len(naps)
 		a := AgentReport{ID: id, Unit: m.Unit, Model: m.Engine.Model, Container: agent, NapSidecar: nap, Platforms: json.RawMessage("null"),
-			Cron: cron, Naps: fresh, Logs: SummarizeLogs(logs, eng.LogNoise()...), Learnings: Learnings{proposed, len(props)}, Initiative: initiative}
+			Cron: cron, Naps: fresh, Logs: SummarizeLogs(logs, eng.LogLevels(), eng.LogNoise()...), Learnings: Learnings{proposed, len(props)}, Initiative: initiative}
 		if m.Engine.Local != nil {
 			a.LocalModel = m.Engine.Local.Model
 		}
@@ -479,7 +450,7 @@ func Collect(inst *instance.Instance, ids []string, since string) (*Report, erro
 	r.Core.Up = coreUp
 	if _, err := os.Stat(filepath.Join(inst.Root, ".swarm", "core", "core.log")); err == nil {
 		_, out := sh(false, "tail", "-n", "2000", filepath.Join(inst.Root, ".swarm", "core", "core.log"))
-		s := SummarizeLogs(out)
+		s := SummarizeLogs(out, nil)
 		r.Core.Log = &s
 	}
 	return r, nil

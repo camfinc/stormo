@@ -53,7 +53,8 @@ func TestSummarizeLogs(t *testing.T) {
 		"2026-10-07 15:22:00,4 ERROR cron.scheduler: job 5f3c216ed926 failed",
 		"2026-10-07 15:22:00,5 INFO all good",
 	}, "\n")
-	s := SummarizeLogs(log, hermes.New(&instance.Instance{}).LogNoise()...)
+	h := hermes.New(&instance.Instance{})
+	s := SummarizeLogs(log, h.LogLevels(), h.LogNoise()...)
 	if s.Errors != 1 || s.Warnings != 3 || s.Top[0].Count != 2 || !strings.Contains(s.Top[0].Pattern, "rejected invalid API key") {
 		t.Errorf("summary = %+v", s)
 	}

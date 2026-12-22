@@ -71,6 +71,9 @@ func (h *Hermes) LogNoise() []engine.LogNoise {
 	}
 }
 
+// LogLevels is nil: Hermes' log lines carry their level (ERROR, WARNING).
+func (h *Hermes) LogLevels() []engine.LogLevel { return nil }
+
 // mergeCron: for a job in both, the baseline's definition wins (the repo is the source of truth)
 // and the live record keeps its run state (last and next run, failures, runs completed); jobs the
 // agent created at runtime are kept. Works on raw JSON so every job keeps its own key order.

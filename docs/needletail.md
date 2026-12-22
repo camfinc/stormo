@@ -36,6 +36,7 @@ Everything is in the stormo module and generic to any organisation.
 pkg/engine/needletail/        adapter: the only package the core sees
   needletail.go               New, Kind, Layout, Memory, Reasoning, Image, Command, Port,
                               HealthCheck, EngineOwnedSkills, LogNoise
+  loglevels.go                LogLevels: the runtime's failure lines, for `stormo review`
   compile.go                  Compile, needletail.yaml rendering, model connection resolution
   env.go                      Env
   schedules.go                cron/jobs.json render / MergeSchedules / Schedules / ReadSchedules
@@ -109,6 +110,7 @@ The runtime lives under `internal/` so no other module can import it. The adapte
 | `EngineOwnedSkills` | Empty map (the image bundles no skills) |
 | `MergeSchedules` / `Schedules` / `ReadSchedules` / `DropSchedules` | Same `cron/jobs.json` shape as Hermes (the codec ported, not shared). `DropSchedules` (`engine.ScheduleDropper`) lets rehydrate drop the runtime-made jobs a reviewer rejected, as for Hermes. |
 | `LogNoise` | `nil` |
+| `LogLevels` | The runtime's logger writes no level, so `stormo review` counts its agents' errors and warnings by the shapes of the lines it writes, each anchored at the line's start after the stamp (a line that only quotes an error is none). Errors: a turn's `turn session=… error=…` (not `error=context canceled`, a turn a person stopped), a gateway's `<platform>: <session>: turn failed:`, `cron: job <id>: error (…)` (busy, interrupted, silent and no_change are not failures), a follow-up dropped after its last attempt, Go's `panic:` and `fatal error:`. Warnings: `llm endpoint=… status=…`, `llm chain failed:`, a failed delivery, a follow-up tried again, `JAIL OFF:`. A failed reserved turn writes its turn line and its gateway's or job's line, so it counts twice. |
 | `BenchArgv` / `ParseBench` | `needletail oneshot --format stream-json -q <p>`. Same JSONL lines as Hermes (`tool_use`, `text`, `result{text,exit_code,tokens.total,error}`). |
 
 `FormatZero` is not implemented. The Slack app manifest is rendered in process (`SlackManifest`, which `pkg/slack` asks before an engine's `SlackManifestArgv`; §4.9 "Slash commands"): no image runs for `stormo slack manifest`.

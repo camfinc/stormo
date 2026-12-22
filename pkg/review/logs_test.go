@@ -3,13 +3,19 @@ package review
 import (
 	"strings"
 	"testing"
+
+	"github.com/camfinc/stormo/pkg/engine/needletail"
+	"github.com/camfinc/stormo/pkg/instance"
 )
 
-// A runtime that logs without levels has its failures counted by the shapes of its own lines: a
-// turn's error, a scheduled run's error status, a gateway's failed turn, a dropped follow-up, a
-// crash; and as warnings what it retries or works around. Lines that only mention an error in
-// their text are not counted, nor is a turn a person stopped.
+// An engine whose runtime logs without levels gives the shapes of its own lines (Engine.LogLevels),
+// and its agents' failures are counted by them: a turn's error, a scheduled run's error status, a
+// gateway's failed turn, a dropped follow-up, a crash; and as warnings what it retries or works
+// around. Lines that only mention an error in their text are not counted, nor is a turn a person
+// stopped. The shapes are that engine's: another engine's logs and the core's are read by their
+// levels alone.
 func TestSummarizeLevellessLogs(t *testing.T) {
+	levels := needletail.New(&instance.Instance{}).LogLevels()
 	errs := []string{
 		"2026/12/22 10:00:00 turn session=api-1 ms=812 tip=api-1 steps=3 tokens=1200 error=llm: the model could not be reached",
 		"2026/12/22 10:00:01 turn session=api-2 ms=5 error=context deadline exceeded",
@@ -42,22 +48,26 @@ func TestSummarizeLevellessLogs(t *testing.T) {
 		"2026/12/22 10:00:00 slack: slack-x: reply posted: it says the turn failed: try later",
 		"the panic: button and a fatal error: in prose",
 	}
-	s := SummarizeLogs(strings.Join(append(append(append([]string{}, errs...), warns...), benign...), "\n"))
+	all := strings.Join(append(append(append([]string{}, errs...), warns...), benign...), "\n")
+	s := SummarizeLogs(all, levels)
 	if s.Errors != len(errs) || s.Warnings != len(warns) {
 		t.Errorf("errors %d (want %d), warnings %d (want %d): %+v", s.Errors, len(errs), s.Warnings, len(warns), s.Top)
 	}
+	if other := SummarizeLogs(all, nil); other.Errors+other.Warnings != 0 {
+		t.Errorf("without the engine's shapes: %+v", other)
+	}
 	for _, line := range benign {
-		if one := SummarizeLogs(line); one.Errors+one.Warnings != 0 {
+		if one := SummarizeLogs(line, levels); one.Errors+one.Warnings != 0 {
 			t.Errorf("counted %q: %+v", line, one)
 		}
 	}
 	for _, line := range errs {
-		if one := SummarizeLogs(line); one.Errors != 1 || one.Top[0].Level != "error" {
+		if one := SummarizeLogs(line, levels); one.Errors != 1 || one.Top[0].Level != "error" {
 			t.Errorf("not an error: %q: %+v", line, one)
 		}
 	}
 	for _, line := range warns {
-		if one := SummarizeLogs(line); one.Warnings != 1 || one.Top[0].Level != "warning" {
+		if one := SummarizeLogs(line, levels); one.Warnings != 1 || one.Top[0].Level != "warning" {
 			t.Errorf("not a warning: %q: %+v", line, one)
 		}
 	}

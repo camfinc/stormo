@@ -175,6 +175,14 @@ type LogNoise struct {
 	Why string
 }
 
+// LogLevel is the shape of an engine's log line that is an error or a warning though its logger
+// writes no level (ERROR, WARNING): a review counts such a line in that engine's agents' logs.
+type LogLevel struct {
+	Level  string // "error" or "warning"
+	Re     *regexp.Regexp
+	Unless *regexp.Regexp // optional: a line it also matches is neither
+}
+
 // FormatZero is an engine whose format-0 agents kept files that agent.yaml format 1 replaces
 // (docs/agent-standard.md); `stormo migrate agent` asks it what they become.
 type FormatZero interface {
@@ -308,6 +316,9 @@ type Engine interface {
 	Schedules(body []byte) ([]ScheduleStatus, error)
 	ReadSchedules(body []byte) ([]manifest.Schedule, error)
 	LogNoise() []LogNoise
+	// LogLevels are the shapes of the engine's lines that are errors or warnings without saying so;
+	// nil when its logs carry their level.
+	LogLevels() []LogLevel
 	// BenchArgv is one bench turn executed inside the agent image; ParseBench reads its output.
 	BenchArgv(prompt string) []string
 	ParseBench(stdout string, exitCode int) BenchRun
