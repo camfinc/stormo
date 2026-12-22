@@ -229,7 +229,8 @@ func TestManualSwarmPage(t *testing.T) {
 		t.Errorf("the refusal rule, on both pages:\n%s", got)
 	}
 	g.TaintedCommands = false
-	if got := swarmPage(g); !strings.Contains(got, "- Your commands are refused: this machine cannot confine them") || strings.Contains(got, "start in `work/<conversation>/`") {
+	if got := swarmPage(g); !strings.Contains(got, "- Your commands are refused: this machine cannot confine them") || strings.Contains(got, "start in `work/<conversation>/`") ||
+		!strings.Contains(got, "writes to the shared files (fs_write, the file tools).") {
 		t.Errorf("screened, with no jail:\n%s", got)
 	}
 	g.TaintedCommands, g.ScreenedWeb = true, false

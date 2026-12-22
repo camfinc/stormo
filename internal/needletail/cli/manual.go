@@ -691,7 +691,11 @@ func swarmPage(g guide) string {
 			"It is not marked: the section above is about a mark, and applies only when the conversation has one too.\n" +
 			"- Your work goes on without a person, in a scheduled run too: reading, msg_send (its reader is screened too), table_put " +
 			"(its row is written marked: its reader is marked), msg_ack, fs_lock, fs_unlock, fs_renew, fs_note, your capability jobs " +
-			"and writes to the shared files (fs_write, the file tools or your commands).\n")
+			"and writes to the shared files (fs_write, the file tools")
+		if g.TaintedCommands {
+			b.WriteString(" or your commands")
+		}
+		b.WriteString(").\n")
 		if g.TaintedCommands {
 			b.WriteString("- Your commands start in `work/<conversation>/` and run offline, without your credentials: they write the " +
 				"shared directories and `work/<conversation>/`, not the rest of your home (the file tools do). A relative path is " +
