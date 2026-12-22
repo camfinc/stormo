@@ -2,6 +2,7 @@ package luau
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,11 +19,20 @@ func TestLuauWorkDirsAreTheirConversations(t *testing.T) {
 		`return stat_file("work/conv-b/theirs.txt")`, `write_file("work/conv-b/x.txt", "x")`, `return read_file("WORK/conv-b/theirs.txt")`} {
 		fails(t, rt, homeRW, src, "refused")
 	}
-	// a script never writes into work/, its own conversation's directory included: Luau writes only in
-	// an unmarked run, whose commands cannot reach work/
+	// an unmarked run's script never writes into work/, its own conversation's directory included
+	// (a trusted run's commands cannot reach it); the refusal says where the file goes instead
 	for _, src := range []string{`write_file("work/conv-a/new.txt", "x")`, `append_file("work/conv-a/mine.txt", "x")`,
 		`remove_file("work/conv-a/mine.txt")`, `write_file("Work/radar/x.md", "x")`} {
 		fails(t, rt, homeRW, src, "refused")
+	}
+	if res, _ := exec(t, rt, homeRW, `write_file("work/conv-a/new.txt", "x")`); res.Err == nil ||
+		!strings.Contains(res.Err.Msg, "work/conv-a/new.txt is in work/, where Luau writes only in a marked conversation: write it elsewhere in the home or in scratch_dir(), where this run's commands can read it") {
+		t.Errorf("trusted: %v", res.Err)
+	}
+	// a screened run is unmarked too, but its commands and its scratch_dir() are in its work directory
+	if res := execCtx(t, rt, screenedCtx(t), homeRW, `write_file("work/conv-a/new.txt", "x")`); res.Err == nil ||
+		!strings.Contains(res.Err.Msg, "where Luau writes only in a marked conversation: this one is screened, not marked. Write it in scratch_dir() (below work/conv-a/, where this run's commands start) or elsewhere in the home: its commands read both") {
+		t.Errorf("screened: %v", res.Err)
 	}
 	res, _ = exec(t, rt, homeRW, `return read_file("work/conv-a/mine.txt")`)
 	wantValue(t, res, `"mine"`)

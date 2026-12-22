@@ -178,7 +178,13 @@ func (g guide) render() string {
 	b.WriteString("other actions need the owner's approval or are refused (\"pending approval\": name that action, never retry, and " +
 		"do the rest of the task). Risky commands always need approval.")
 	if g.Split {
-		b.WriteString(" An unmarked one never writes in `work/`: its commands cannot reach it; keep drafts in ")
+		b.WriteString(" An unmarked one's file tools never write in `work/`")
+		if g.ScreenedWeb && g.TaintedCommands {
+			b.WriteString(", and its commands reach it only when it is screened (they start there then)")
+		} else {
+			b.WriteString(", nor can its commands reach it")
+		}
+		b.WriteString("; keep drafts in ")
 		if g.TmpDir != "" {
 			b.WriteString("$TMPDIR or ")
 		}

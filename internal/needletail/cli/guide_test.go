@@ -125,18 +125,25 @@ func TestGuideGolden(t *testing.T) {
 	}
 	// a tainted conversation's writes go to its work directory and the rest waits for approval;
 	// the guide says so, with or without Luau and Slack; jailed, that its commands run offline,
-	// and split, that an unmarked conversation's commands never reach work/
+	// and split, that an unmarked conversation's file tools never write in work/ and its commands
+	// reach it only when it is screened
 	for _, g := range []string{got, min} {
 		if !strings.Contains(g, "## Untrusted input") || !strings.Contains(g, "work/<conversation>/") || !strings.Contains(g, "pending approval") {
 			t.Errorf("the guide does not say what a tainted conversation may do:\n%s", g)
 		}
 	}
 	for _, want := range []string{"web pages you read mark a conversation", "your commands run offline (a connection fails with \"Permission denied\")",
-		"An unmarked one never writes in `work/`: its commands cannot reach it; keep drafts in $TMPDIR or your home.",
+		"An unmarked one's file tools never write in `work/`, and its commands reach it only when it is screened (they start there then); keep drafts in $TMPDIR or your home.",
 		"other actions need the owner's approval or are refused"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the guide lacks %q", want)
 		}
+	}
+	// without the entry screen nothing is screened: a trusted conversation's commands never reach work/
+	plain := fullGuide()
+	plain.ScreenedWeb = false
+	if g := plain.render(); !strings.Contains(g, "An unmarked one's file tools never write in `work/`, nor can its commands reach it; keep drafts in $TMPDIR or your home.") || strings.Contains(g, "when it is screened") {
+		t.Errorf("the guide without the entry screen:\n%s", g)
 	}
 	// reusable tools and job scripts belong in skills as Luau (tested with luau_test); the terminal
 	// is for one-off inspection; the manual has how

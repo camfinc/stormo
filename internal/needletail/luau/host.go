@@ -592,9 +592,16 @@ func (c *Call) writePlace(ctx context.Context, name string, a pathArgs) (place, 
 			"the home's hidden entries (.profile, .config, …) or a .git directory", a.Path)
 	}
 	if inWork && why == "" {
-		// an unmarked run's commands never reach work/ (a tainted run's area): a file written there
-		// could not be read back by its scripts
-		return place{}, errf("refused", "%s is in work/, which holds only a marked conversation's writes: write it elsewhere in the "+
+		// an unmarked run writes no file in work/ (a tainted run's area): a trusted run's commands
+		// never reach it, so a file written there could not be read back by its scripts; a screened
+		// run's commands start in its work directory, where its scratch_dir() is too (fsScratch)
+		bare := messaging.WithoutEndorsed(ctx)
+		if messaging.ScreenedWhy(bare) != "" || c.rt.Screened != nil && c.rt.Screened(bare, c.Session) != "" {
+			return place{}, errf("refused", "%s is in work/, where Luau writes only in a marked conversation: this one is screened, not "+
+				"marked. Write it in scratch_dir() (below %s/, where this run's commands start) or elsewhere in the home: its commands "+
+				"read both", display(p), tools.WorkRel(c.conversation()))
+		}
+		return place{}, errf("refused", "%s is in work/, where Luau writes only in a marked conversation: write it elsewhere in the "+
 			"home or in scratch_dir(), where this run's commands can read it", display(p))
 	}
 	if !c.Caps.FSWrite("home", p.rel) {
