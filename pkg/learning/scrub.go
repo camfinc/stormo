@@ -38,6 +38,17 @@ var nonAlnum = regexp.MustCompile(`[^a-zA-Z0-9]`)
 // spelling (xoxb_…) stays in the prefix rule.
 const SlackTokenPattern = `\b(?:(?:xoxe\.)?xox[abcdeprs]|xapp)-[A-Za-z0-9-]{10,}`
 
+// HyphenKeyPattern is the generic secret rule for API keys spelled with a hyphen after "sk": a
+// bare sk-<random>, and those with a kind before the random part (sk-or-v1-…, sk-proj-…,
+// sk-ant-api03-…, sk-svcacct-…). The underscore spelling (sk_…) stays in the prefix rule. Its hit
+// must have a generated run (scrubcheck.KeyTail), so a name spelled with the prefix is no key.
+const HyphenKeyPattern = `\bsk-[A-Za-z0-9_-]{20,}`
+
+// JWTPattern is the generic secret rule for a JSON Web Token in its compact form,
+// header.payload.signature, each part base64url; the header of a JSON object opens with eyJ. Its
+// hit's header must decode to JSON naming an "alg" (scrubcheck.JWT).
+const JWTPattern = `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`
+
 // NewScrubber builds the rules for an instance (stormo.yaml scrub: token_prefixes, rules). The
 // instance's patterns were validated when it loaded.
 func NewScrubber(inst *instance.Instance) *Scrubber {
@@ -55,6 +66,12 @@ func NewScrubber(inst *instance.Instance) *Scrubber {
 		// the rules that came before it, so text they redacted keeps its scrub and its ledger id
 		// ("Bearer xoxb-…" stays one [SECRET]); before email, card and phone, which would take parts.
 		{kind: "secret", re: regexp.MustCompile(SlackTokenPattern)},
+		// Hyphenated API keys (sk-or-v1-…, sk-proj-…, sk-…) and bare JSON Web Tokens, as the Slack
+		// rule: after the rules before them, so what they redacted keeps its scrub and its ledger id
+		// ("Bearer eyJ…" and "Bearer sk-…" stay one [SECRET]); before email, card and phone, which
+		// would take parts.
+		{kind: "secret", re: regexp.MustCompile(HyphenKeyPattern), valid: scrubcheck.KeyTail},
+		{kind: "secret", re: regexp.MustCompile(JWTPattern), valid: scrubcheck.JWT},
 		{kind: "email", re: regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`), valid: scrubcheck.PersonalAddress},
 		{kind: "card", re: regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`), valid: scrubcheck.CardNumber},
 		{kind: "phone", re: regexp.MustCompile(`(?:\+\d{1,3}[\s.-]?)?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b`), valid: scrubcheck.PhoneNumber},

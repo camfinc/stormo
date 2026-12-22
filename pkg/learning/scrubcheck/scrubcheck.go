@@ -8,6 +8,8 @@
 package scrubcheck
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 )
 
@@ -20,6 +22,53 @@ func RandomTail(text string, start, end int) bool {
 	upper := strings.ContainsAny(tail, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	digit := strings.ContainsAny(tail, "0123456789")
 	return (digit && (lower || upper)) || (lower && upper)
+}
+
+// KeyTail: a hyphenated key's part after its first "-" (sk-…, sk-or-v1-…, sk-proj-…) holds a
+// generated run: 16 or more letters and digits between its hyphens and underscores that mix
+// digits with letters, or both cases a quarter each. A name spelled with the prefix is words:
+// short runs (sk-2026-roadmap-notes, a stylesheet's sk-spinner-double-bounce), one case
+// (sk-or-v1-XXXXXXXX… as a placeholder) or a few capitals (sk-ProjectAlphaReleaseNotes).
+func KeyTail(text string, start, end int) bool {
+	tail := text[start:end]
+	tail = tail[strings.IndexByte(tail, '-')+1:]
+	for _, run := range strings.FieldsFunc(tail, func(r rune) bool { return r == '-' || r == '_' }) {
+		if len(run) < 16 {
+			continue
+		}
+		var lower, upper, digit int
+		for i := 0; i < len(run); i++ {
+			switch c := run[i]; {
+			case c >= 'a' && c <= 'z':
+				lower++
+			case c >= 'A' && c <= 'Z':
+				upper++
+			case isDigit(c):
+				digit++
+			}
+		}
+		if (digit > 0 && lower+upper > 0) || (lower*4 >= len(run) && upper*4 >= len(run)) {
+			return true
+		}
+	}
+	return false
+}
+
+// JWT: the hit's first part is a JSON Web Token's header, base64url (unpadded, as RFC 7515 spells
+// it) of a JSON object that names its "alg". Text that only starts like one (eyJ…, the encoding of
+// `{"`) and a dotted name are not.
+func JWT(text string, start, end int) bool {
+	head, _, _ := strings.Cut(text[start:end], ".")
+	raw, err := base64.RawURLEncoding.DecodeString(head)
+	if err != nil {
+		return false
+	}
+	var header map[string]json.RawMessage
+	if json.Unmarshal(raw, &header) != nil {
+		return false
+	}
+	_, ok := header["alg"]
+	return ok
 }
 
 // PersonalAddress: not a chat group's id (…@g.us, which names no person) nor an address on a

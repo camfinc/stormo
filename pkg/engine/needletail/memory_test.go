@@ -1,9 +1,11 @@
 package needletail
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +88,9 @@ func TestMemoryParity(t *testing.T) {
 func TestRecordsParity(t *testing.T) {
 	inst, _ := atlas(t)
 	scrub := learning.NewScrubber(inst)
+	enc := base64.RawURLEncoding.EncodeToString
+	key := "sk" + "-or-v1-" + strings.Repeat("0123456789abcdef", 4)
+	jwt := enc([]byte(`{"alg":"HS256","typ":"JWT"}`)) + ".e30." + enc([]byte("FAKE signature"))
 	for _, s := range []string{
 		"  Deals close on Fridays.\n", "TWO\u00a0spaces\u2003and\ttabs\n\nhere", "\ufeffBOM", "Línea Ñandú", "",
 		"Call +1 415 555 0123", "mail ana@acme-mail.co", "card 4111 1111 1111 1111", "token sk_abcdefgh1jklmnop", "Bearer abcdefghijklmnopqrst",
@@ -100,6 +105,11 @@ func TestRecordsParity(t *testing.T) {
 		"due 1790000000000", "ratio 7272727272727273", "card 4111111111111112", "user 675791900 joined",
 		"job sk_daily_report_job", "group 120000000000000001@g.us", "mail staff@example.com", `"hi\n+1 415 555 0123"`,
 		"whatsapp 14155550123", "chat 14155550123@s.whatsapp.net", "post 7705854012591049998",
+		// hyphenated API keys and a bare JSON Web Token (fake, built from parts), after Bearer and as
+		// an email's local part, and names spelled like them
+		"router " + key, "project " + "sk" + "-proj-FAKEfakeFAKEfake0000_FAKEfake", "session " + jwt, "Authorization: Bearer " + jwt,
+		"write to " + key + "@acme-mail.co", "job sk-daily-report-job-2024-final", "class sk-spinner-double-bounce",
+		"sk-or-v1-XXXXXXXXXXXXXXXXXXXXXXXX", "header " + enc([]byte(`{"typ":"JWT"}`)) + ".e30.c2ln",
 	} {
 		if memory.Normalize(s) != learning.Normalize(s) {
 			t.Errorf("Normalize(%q): runtime %q, ledger %q", s, memory.Normalize(s), learning.Normalize(s))

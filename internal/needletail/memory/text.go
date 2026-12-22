@@ -184,6 +184,10 @@ var piiRules = []piiRule{
 	{"secret", regexp.MustCompile(`\bBearer\s+[A-Za-z0-9._-]{16,}`), nil},
 	// Slack's hyphenated tokens (learning.SlackTokenPattern): xoxb-, xoxp-, xoxe.xoxp-, xapp-, …
 	{"secret", regexp.MustCompile(`\b(?:(?:xoxe\.)?xox[abcdeprs]|xapp)-[A-Za-z0-9-]{10,}`), nil},
+	// hyphenated API keys (learning.HyphenKeyPattern: sk-or-v1-…, sk-proj-…, sk-…) and bare JSON
+	// Web Tokens (learning.JWTPattern)
+	{"secret", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`), scrubcheck.KeyTail},
+	{"secret", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`), scrubcheck.JWT},
 	{"email", regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`), scrubcheck.PersonalAddress},
 	{"card", regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`), scrubcheck.CardNumber},
 	{"phone", regexp.MustCompile(`(?:\+\d{1,3}[\s.-]?)?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b`), scrubcheck.PhoneNumber},
@@ -321,7 +325,7 @@ func checkSecret(texts ...string) error {
 }
 
 // MaskSecrets replaces what the scrub's secret rules find (an API key, a bot token, a Bearer
-// header, a Slack token) with [SECRET]: for text the runtime shows that it did not check when it
+// header, a Slack token, a JSON Web Token) with [SECRET]: for text the runtime shows that it did not check when it
 // was written (a past conversation's rows). Personal data (an email, a phone) is left as it is.
 func MaskSecrets(text string) string {
 	for _, r := range piiRules {

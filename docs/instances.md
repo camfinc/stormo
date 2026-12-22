@@ -166,9 +166,14 @@ is a migration, not an edit. `name`, `org`, `author` and `office` are cosmetic a
 
 **Scrub.** Everything that crosses from an agent's runtime into git (lessons, skills, schedules,
 settings) is scrubbed (`pkg/learning`). The engine's generic rules find secrets (`<prefix>_…`
-tokens, bot tokens, `Bearer …`, Slack tokens), emails, cards and phones. A match must also look like
+tokens, hyphenated `sk-…` API keys such as `sk-or-v1-…` and `sk-proj-…`, JSON Web Tokens, bot
+tokens, `Bearer …`, Slack tokens), emails, cards and phones. A match must also look like
 what its rule is after (`pkg/learning/scrubcheck`), so lookalikes stay as they are: a prefixed token
 needs a generated-looking tail (digits and letters, or both cases), so `acme_daily_report` is a name;
+a hyphenated key needs a generated run of 16 or more letters and digits between its hyphens and
+underscores (digits and letters, or both cases a quarter each), so `sk-daily-report-2024` and a
+stylesheet's `sk-spinner-double-bounce` are names; a JSON Web Token's header must decode to JSON naming
+its `alg`;
 addresses on reserved domains (`example.com`, `.test`, …) and chat group ids (`…@g.us`) are not a
 person's; a card is 14 to 19 digits passing Luhn (a 13-digit run is an epoch in milliseconds), not
 glued to a slug, a path or a decimal point, and written in groups only if one has four digits; a
