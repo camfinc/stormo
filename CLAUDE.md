@@ -2,8 +2,9 @@
 
 The generic agent swarm engine, in Go (module `github.com/camfinc/stormo`). Read
 [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/instances.md](docs/instances.md) first.
-`gofmt -l .` (empty), `go vet ./...` and `go test ./...` must pass before committing; the suite runs
-on `examples/minimal` only.
+`gofmt -l .` (empty), `go vet ./...` and `CGO_ENABLED=0 go test ./...` must pass before committing (as
+every binary is built: on Linux the runtime confines all threads, which a cgo build cannot); the suite
+runs on `examples/minimal` only.
 
 - **Dependencies.** Few, pinned in go.mod/go.sum, std lib first. A new or upgraded module must be a
   release at least two weeks old (Go has no cooldown setting; check the date with

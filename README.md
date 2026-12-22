@@ -234,7 +234,7 @@ scripts/               release builds of the CLI and the needletail image
 ## Develop
 
 ```sh
-gofmt -l . && go vet ./... && go test ./...
+gofmt -l . && go vet ./... && CGO_ENABLED=0 go test ./...
 go build -o bin/stormo ./cmd/stormo && bin/stormo --instance examples/minimal check
 ```
 
