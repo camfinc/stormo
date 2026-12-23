@@ -42,8 +42,8 @@ func startDecay(rt *runtime) *decay.Decay {
 	}
 	rt.agent.Decay = func(ctx context.Context, tip string) {
 		endScreened(rt, d, tip)
-		if !d.Due(tip) {
-			return
+		if d.Confirm != nil || !d.Due(tip) {
+			return // a flag's confirmation takes longer than a person should wait: the sweep's
 		}
 		ctx, cancel := context.WithTimeout(ctx, decayTurnLimit)
 		defer cancel()

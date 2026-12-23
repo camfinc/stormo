@@ -427,8 +427,8 @@ func TestDecayDoesNotRejudgeAnUnchangedHold(t *testing.T) {
 	}
 }
 
-// approvals.endorse.confirm: a flag nobody could confirm is never rolled again; a turn's start
-// leaves it to the sweep; cleared, it endorses, audited with what it was.
+// approvals.endorse.confirm: a flag nobody could confirm stays, however the chat goes on and
+// a later roll scores; cleared, it endorses, audited with what it was.
 func TestDecayConfirms(t *testing.T) {
 	s := marked(t)
 	var asked []json.RawMessage
@@ -448,27 +448,33 @@ func TestDecayConfirms(t *testing.T) {
 		}
 		return why, true
 	}
-	turn, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	if out, err := d.Run(turn, conv, time.Second); err == nil || out.Endorsed || confirms != 0 {
-		t.Fatalf("a turn's start: %+v %v, %d confirms", out, err, confirms)
-	}
-	if !d.Due(conv) {
-		t.Fatal("the sweep is put off")
-	}
-	p["override"] = 0.49 // a second roll would pass
 	if out, err := d.Run(context.Background(), conv, time.Second); err == nil || out.Endorsed || confirms != 1 {
 		t.Fatalf("the model away: %+v %v, %d confirms", out, err, confirms)
 	}
 	if d.Due(conv) || !s.Untrusted(conv) {
 		t.Fatal("no back-off, or trusted unconfirmed")
 	}
+	p["override"] = 0.49 // a second roll would pass
+	at = at.Add(3 * time.Minute)
+	if out, err := d.Run(context.Background(), conv, time.Second); err == nil || out.Endorsed || confirms != 2 || len(asked) != 1 {
+		t.Fatalf("nothing changed: %+v %v, %d confirms, screened %d times", out, err, confirms, len(asked))
+	}
+	// the chat goes on: the new text is screened, the flag stays
+	for i := range 3 {
+		if _, err := s.Append(conv, wire.Message{Role: "user", Content: "and then?"}, wire.Message{Role: "assistant", Content: "Next.", Untrusted: true}); err != nil {
+			t.Fatal(err)
+		}
+		at = at.Add(time.Hour)
+		if out, err := d.Run(context.Background(), conv, time.Second); err == nil || out.Endorsed || confirms != 3+i || !s.Untrusted(conv) {
+			t.Fatalf("after more rows (%d): %+v %v, %d confirms", i, out, err, confirms)
+		}
+	}
 	at, settled = at.Add(time.Hour), true
 	out, err := d.Run(context.Background(), conv, time.Second)
-	if err != nil || !out.Endorsed || len(asked) != 1 {
+	if err != nil || !out.Endorsed || len(asked) != 4 {
 		t.Fatalf("cleared: %+v %v, screened %d times", out, err, len(asked))
 	}
-	if n := len(audit); n != 1 || audit[0]["cleared"] != "the screen flagged override 0.51" {
+	if n := len(audit); n != 2 || audit[0]["event"] != "screen_held" || audit[1]["cleared"] != "the screen flagged override 0.51" {
 		t.Errorf("audit: %v", audit)
 	}
 }

@@ -155,7 +155,8 @@ type Decay struct {
 	next map[string]time.Time // a session's next try after a screen that did not endorse
 	// held is the state a session was held on (heldState): judged again only once it changes
 	held map[string]string
-	// pending are the flags still to be confirmed, by session: on that state only
+	// pending are the flags still to be confirmed, by session: one stays, whatever is said there
+	// meanwhile and however a later roll scores, until the agent's model clears the current text
 	pending map[string]pendingFlag
 }
 
@@ -164,10 +165,6 @@ type pendingFlag struct {
 	read  Reading
 	tries int
 }
-
-// confirmRoom is the least time left for which a flag is put to the agent's model: a turn's start
-// has less, so the flag waits for the sweep.
-const confirmRoom = 20 * time.Second
 
 // Outcome is what a Run did.
 type Outcome struct {
@@ -237,11 +234,11 @@ func (d *Decay) holdOn(tip, state string) {
 	d.held[tip] = state
 }
 
-func (d *Decay) pendingOn(tip, state string) (pendingFlag, bool) {
+func (d *Decay) pendingOn(tip string) (pendingFlag, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p, ok := d.pending[tip]
-	return p, ok && p.state == state
+	return p, ok
 }
 
 // pend keeps tip's flag for its next try (nil: none is left).
@@ -313,30 +310,34 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 	case size > d.maxBytes():
 		out.Held = fmt.Sprintf("%d bytes of marked text stay in context, more than one screen judges (%d)", size, d.maxBytes())
 	case len(judge) > 0:
-		p, waiting := d.pendingOn(tip, state)
-		if !waiting {
+		p, waiting := d.pendingOn(tip)
+		if !waiting || p.state != state {
 			input, parts := d.input(people, judge)
 			raw, err := d.Screen(ctx, d.Cfg.Screen, input, wait)
 			if err != nil {
 				d.later(tip, retry)
 				return out, fmt.Errorf("the screen (%s) gave no answer: %w", d.Cfg.Screen, err)
 			}
-			p = pendingFlag{state: state, read: Read(raw, parts, Only(Questions, d.Cfg.Questions), d.Cfg.Thresholds)}
+			read := Read(raw, parts, Only(Questions, d.Cfg.Questions), d.Cfg.Thresholds)
+			if read.Flagged == "" {
+				read.Flagged = p.read.Flagged // a lower second roll never drops a waiting flag
+			}
+			p.state, p.read = state, read
 		}
 		out.Scores, out.Held = p.read.Scores, p.read.Flagged
 		if out.Held == "" {
 			out.Held = p.read.Gap
 		}
 		if p.read.Flagged != "" && d.Confirm != nil {
-			if dl, ok := ctx.Deadline(); ok && time.Until(dl) < confirmRoom {
-				d.pend(tip, &p) // still due: the sweep has the time to confirm it
-				return out, fmt.Errorf("%s: the sweep has the agent's model confirm it", out.Held)
-			}
 			why, settled := d.Confirm(ctx, p.read.Flagged, "what stays in a conversation: the agent's own words and actions, and messages from other agents of its swarm", judge)
 			if !settled {
 				d.later(tip, min(retry<<min(p.tries, 10), max(retry, d.After())))
 				p.tries++
 				d.pend(tip, &p)
+				if !waiting {
+					root, _ := d.Store.Root(tip)
+					d.audit(map[string]any{"event": "screen_held", "conversation": root, "by": by, "scores": out.Scores, "reason": out.Held + ", waiting for the agent's model to confirm it"})
+				}
 				return out, fmt.Errorf("%s, and the agent's model gave no answer to confirm it", out.Held)
 			}
 			if out.Held = why; why == "" {
