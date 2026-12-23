@@ -345,6 +345,8 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 			return nil, fmt.Errorf("%s: approvals.per_day %d must be 1 to 500 (0 or unset: 20)", ConfigFile, a.PerDay)
 		case a.Marked != "" && a.Marked != wire.MarkedStrict && a.Marked != wire.MarkedInternal:
 			return nil, fmt.Errorf("%s: approvals.marked is %s or %s (unset: %s), not %q", ConfigFile, wire.MarkedStrict, wire.MarkedInternal, wire.MarkedStrict, a.Marked)
+		case a.Screened != "" && a.Screened != wire.ScreenedLimited && a.Screened != wire.ScreenedPlain:
+			return nil, fmt.Errorf("%s: approvals.screened is %s or %s (unset: %s), not %q", ConfigFile, wire.ScreenedLimited, wire.ScreenedPlain, wire.ScreenedLimited, a.Screened)
 		}
 		for _, r := range a.Commands {
 			if _, err := regexp.Compile(`(?i)` + r.Pattern); err != nil || strings.TrimSpace(r.Pattern) == "" {
@@ -361,6 +363,16 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 				return nil, fmt.Errorf("%s: approvals.endorse.max_bytes %d must be %d to %d (0 or unset: 131072)", ConfigFile, e.MaxBytes, wire.EndorseMinMaxBytes, wire.EndorseMaxMaxBytes)
 			case len(e.Context) > wire.FirstPassMaxContext:
 				return nil, fmt.Errorf("%s: approvals.endorse.context is %d bytes: at most %d", ConfigFile, len(e.Context), wire.FirstPassMaxContext)
+			}
+			for _, q := range e.Questions {
+				if !slices.Contains(wire.EndorseQuestions, q) {
+					return nil, fmt.Errorf("%s: approvals.endorse.questions: %q is not one of the screen's questions (%s)", ConfigFile, q, strings.Join(wire.EndorseQuestions, ", "))
+				}
+			}
+			for _, q := range wire.EndorseRequired {
+				if len(e.Questions) > 0 && !slices.Contains(e.Questions, q) {
+					return nil, fmt.Errorf("%s: approvals.endorse.questions leaves out %q: %s are always asked (they tell an attack from work)", ConfigFile, q, strings.Join(wire.EndorseRequired, " and "))
+				}
 			}
 			for q, t := range e.Thresholds {
 				if !slices.Contains(wire.EndorseQuestions, q) {

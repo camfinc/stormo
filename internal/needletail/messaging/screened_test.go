@@ -52,6 +52,29 @@ func TestMarkScreened(t *testing.T) {
 	}
 }
 
+// approvals.screened: plain: what the entry screen passed is ordinary content, so nothing is
+// recorded, limited or screened on its way out; a mark still marks.
+func TestPlainScreened(t *testing.T) {
+	persisted := 0
+	ctx := WithPlainScreened(WithQuarantine(context.Background(), func(string) error { return nil }))
+	ctx = WithScreenedPersist(ctx, func(string) error { persisted++; return nil })
+	if err := MarkScreened(ctx, "read an Acme fares page"); err != nil {
+		t.Fatal(err)
+	}
+	if ScreenedWhy(ctx) != "" || AuthorityWhy(ctx) != "" || persisted != 0 {
+		t.Errorf("screened %q, authority %q, persisted %d", ScreenedWhy(ctx), AuthorityWhy(ctx), persisted)
+	}
+	if err := ScreenOutbound(ctx, "a message", "Call +1 305 555 0142."); err != nil {
+		t.Errorf("a send was held: %v", err)
+	}
+	if err := MarkUntrusted(ctx, "an unverified author"); err != nil {
+		t.Fatal(err)
+	}
+	if UntrustedWhy(ctx) == "" || AuthorityWhy(ctx) == "" {
+		t.Error("a mark was dropped")
+	}
+}
+
 // WithScreenedPersist binds the durable record of a screened read: it is called with the reason, a
 // failure is returned while the in-memory record stays set, a later WithQuarantine keeps the binding,
 // and without one MarkScreened works in memory.

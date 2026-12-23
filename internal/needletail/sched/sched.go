@@ -70,6 +70,8 @@ type Options struct {
 	// Outbound, when set, is the runtime's outbound screen (messaging.OutboundScreen): a run that
 	// took in screened web content has its report screened before it goes (else it is held).
 	Outbound func() messaging.OutboundScreen
+	// PlainScreened is approvals.screened: plain (messaging.WithPlainScreened) for every run.
+	PlainScreened bool
 	// OnDelivery records private transport evidence. It must not call back into the scheduler.
 	OnDelivery func(DeliveryEvent)
 
@@ -681,6 +683,9 @@ func (s *Scheduler) trusted(j *Job) bool {
 func (s *Scheduler) runContext(j *Job) context.Context {
 	// no person is in the loop of a scheduled run: what would need approval is refused there
 	ctx := withRunJob(messaging.WithScheduled(s.runCtx), j.ID())
+	if s.o.PlainScreened {
+		ctx = messaging.WithPlainScreened(ctx)
+	}
 	if s.o.Outbound != nil {
 		ctx = messaging.WithOutboundScreen(ctx, s.o.Outbound())
 	}

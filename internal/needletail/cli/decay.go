@@ -36,8 +36,9 @@ func startDecay(rt *runtime) *decay.Decay {
 		Screen: func(ctx context.Context, capability string, input json.RawMessage, wait time.Duration) (json.RawMessage, error) {
 			return screen(ctx, rt, capability, input, wait)
 		},
-		Audit: func(e map[string]any) { approvals.AppendAudit(audit, e, rt.logger.Printf) },
-		Log:   func(s string) { rt.logger.Println(s) },
+		Confirm: rt.confirmer(),
+		Audit:   func(e map[string]any) { approvals.AppendAudit(audit, e, rt.logger.Printf) },
+		Log:     func(s string) { rt.logger.Println(s) },
 	}
 	rt.agent.Decay = func(ctx context.Context, tip string) {
 		endScreened(rt, d, tip)

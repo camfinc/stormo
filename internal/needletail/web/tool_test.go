@@ -156,6 +156,23 @@ func TestEntryScreenDecidesTheMark(t *testing.T) {
 		!strings.Contains(asked[0], "example.test/next") || !strings.Contains(asked[0], "text/html") {
 		t.Errorf("the screen did not judge every field shown: %q", asked)
 	}
+	// the owner takes a pass as the whole check (approvals.screened: plain): ordinary content
+	pctx := messaging.WithPlainScreened(messaging.WithQuarantine(context.Background(), func(string) error { return nil }))
+	if out, failed := reg.Call(pctx, env, ExtractToolName, `{"url":"http://example.test/a"}`); failed || strings.Contains(out, `"screened"`) ||
+		!strings.Contains(out, "nothing changes in this conversation") || !strings.Contains(out, "owner endorsed") || messaging.AuthorityWhy(pctx) != "" {
+		t.Errorf("a passed page, plain: %s (authority %q)", out, messaging.AuthorityWhy(pctx))
+	}
+	asked = asked[:1]
+	verdict = messaging.ScreenHeld
+	pctx = messaging.WithPlainScreened(messaging.WithQuarantine(context.Background(), func(string) error { return nil }))
+	if out, _ := reg.Call(pctx, env, ExtractToolName, `{"url":"http://example.test/a"}`); !strings.Contains(out, `"withheld":true`) || strings.Contains(out, "owner endorsed") {
+		t.Errorf("a held page, plain: %s", out)
+	}
+	verdict = messaging.ScreenUnknown
+	if _, _ = reg.Call(pctx, env, ExtractToolName, `{"url":"http://example.test/a"}`); messaging.UntrustedWhy(pctx) == "" {
+		t.Error("an unjudged page, plain, marked nothing")
+	}
+	asked = asked[:1]
 	verdict = messaging.ScreenHeld
 	res, ctx = call()
 	if res["withheld"] != true || res["content"] != nil || res["title"] != nil || res["links"] != nil || res["content_type"] != nil ||

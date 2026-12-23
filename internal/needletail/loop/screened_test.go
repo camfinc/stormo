@@ -26,6 +26,25 @@ func screenedAgent(t *testing.T, reply string, screened bool) *Agent {
 	return a
 }
 
+// approvals.screened: plain: a conversation recorded as screened before it (or by a read the screen
+// passed) replies as any other: nothing is screened on its way out, nothing is recorded.
+func TestPlainScreenedReplies(t *testing.T) {
+	const reply = "The Acme ferry leaves at nine."
+	a := screenedAgent(t, reply, true)
+	a.PlainScreened, a.Store.PlainScreened = true, true
+	a.Outbound = func(context.Context, string, string) messaging.Screen {
+		t.Error("a reply was screened")
+		return messaging.ScreenHeld
+	}
+	res, err := a.Run(context.Background(), "s1", "When does the ferry leave?", Options{ToPeople: true, Screened: "a handler's notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text != reply || res.Held || a.Store.Screened("s1") != "" || a.Store.Untrusted("s1") {
+		t.Errorf("text %q, held %v, screened %q", res.Text, res.Held, a.Store.Screened("s1"))
+	}
+}
+
 // A reply to people from a conversation that took in screened web content is screened: one the
 // outbound screen holds is replaced by HeldReply (Held) and the conversation stays screened, not
 // marked, so the next reply is screened too; a pass leaves it as written. A screened conversation

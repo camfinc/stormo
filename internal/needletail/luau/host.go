@@ -77,7 +77,10 @@ type Runtime struct {
 	CoreURLs []string
 	// Internal is the agent's approvals.marked internal (messaging.MarkedRunMay).
 	Internal bool
-	Memory   *memory.Store
+	// PlainScreened is approvals.screened: plain (messaging.WithPlainScreened) for every script
+	// and handler.
+	PlainScreened bool
+	Memory        *memory.Store
 	// FollowUps are the agent's one-time follow-ups (follow_up, nt.followup; nil: unavailable).
 	FollowUps *followup.Queue
 	// Messenger sends send_message's messages under the runtime's messaging policy (the Slack
@@ -195,6 +198,9 @@ func (rt *Runtime) NewCall(tool, session string, caps Caps, dryRun bool) *Call {
 func (c *Call) runContext(ctx context.Context) context.Context {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.rt.PlainScreened {
+		ctx = messaging.WithPlainScreened(ctx)
+	}
 	if c.ctx == nil {
 		c.ctx = messaging.WithQuarantine(ctx, nil)
 	}

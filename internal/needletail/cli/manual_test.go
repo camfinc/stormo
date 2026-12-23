@@ -185,6 +185,15 @@ func TestManualEnvironmentPage(t *testing.T) {
 	if got := environmentPage(g); strings.Contains(got, "Screened,") || !strings.Contains(got, "Otherwise the file tools never write in `work/`: keep drafts") {
 		t.Errorf("no entry screen, no split:\n%s", got)
 	}
+	// approvals.screened: plain: a passed page is ordinary, and no page speaks of a screened conversation
+	g = fullGuide()
+	g.ScreenedWeb, g.PlainWeb = false, true
+	if got := environmentPage(g); !strings.Contains(got, "One it passes is ordinary content") || strings.Contains(got, "Screened,") || strings.Contains(got, "is screened first") {
+		t.Errorf("approvals.screened: plain:\n%s", got)
+	}
+	if got := swarmPage(g); strings.Contains(got, "screened") {
+		t.Errorf("approvals.screened: plain, the swarm page:\n%s", got)
+	}
 	// pip as a module is pip
 	g = fullGuide()
 	g.Machine.PythonExtra = []string{"pip"}

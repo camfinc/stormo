@@ -43,11 +43,29 @@ func WithScreenedPersist(ctx context.Context, persist func(string) error) contex
 	return context.WithValue(ctx, quarantineKey{}, &quarantine{state: q.state, persist: q.persist, persistScreened: persist})
 }
 
+type plainScreenedKey struct{}
+
+// WithPlainScreened is approvals.screened: plain for the runs under ctx: web content the entry
+// screen passed is ordinary content, so MarkScreened records nothing and ScreenedWhy is "". Marks
+// (MarkUntrusted) are untouched.
+func WithPlainScreened(ctx context.Context) context.Context {
+	return context.WithValue(ctx, plainScreenedKey{}, true)
+}
+
+// PlainScreened is whether web content the entry screen passed is ordinary content under ctx.
+func PlainScreened(ctx context.Context) bool {
+	on, _ := ctx.Value(plainScreenedKey{}).(bool)
+	return on
+}
+
 // MarkScreened must succeed before web content the entry screen passed is returned
 // (docs/needletail.md §7, "Screened web content"): the run is not marked, but from now on a page
 // never authorizes a durable change (AuthorityWhy) and what the run sends to people is screened
 // (ScreenOutbound). Even when persistence fails, the in-memory record stays set.
 func MarkScreened(ctx context.Context, why string) error {
+	if PlainScreened(ctx) {
+		return nil // the screen's pass was the whole check (approvals.screened: plain)
+	}
 	q, ok := ctx.Value(quarantineKey{}).(*quarantine)
 	if !ok {
 		return fmt.Errorf("quarantine provenance is unavailable")
@@ -75,7 +93,7 @@ const ScreenedConversation = "this conversation has read web content the screen 
 // ScreenedWhy is why the run ctx belongs to has taken in screened web content ("" when it has
 // none, or when the runtime runs an action a person approved).
 func ScreenedWhy(ctx context.Context) string {
-	if Endorsed(ctx) != "" {
+	if Endorsed(ctx) != "" || PlainScreened(ctx) {
 		return ""
 	}
 	if q, ok := ctx.Value(quarantineKey{}).(*quarantine); ok {
@@ -146,8 +164,8 @@ func IsScreenedMark(why string) bool {
 }
 
 // DestructiveCoreTool is a core write that removes shared data and leaves nothing for the next
-// reader to judge (a table's rows): a run holding screened web content does it only once the
-// screen passes the action itself (docs/needletail.md §7, "Screened web content").
+// reader to judge (a table's rows): a run holding screened web content does it only once a
+// person approves it (docs/needletail.md §7, "Screened web content").
 func DestructiveCoreTool(name string) bool { return name == "table_delete" }
 
 // OutboundCoreTool is a core write that reaches people outside the swarm, which ScreenOutbound

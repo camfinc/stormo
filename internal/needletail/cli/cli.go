@@ -216,6 +216,8 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	plain := cfg.Approvals.PlainScreened()
+	store.PlainScreened = plain
 	// The memory (§4.6): RECORDS.md read and reconciled with the hot files rehydrate wrote, before
 	// the first turn. Secret values are refused in it, as in skills.
 	mem := &memory.Store{Home: cfg.Home, Limits: map[string]int{memory.TargetMemory: cfg.Memory.MemoryCharLimit, memory.TargetUser: cfg.Memory.UserCharLimit},
@@ -299,7 +301,8 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 		}
 		return agent.Tools.Names()
 	}
-	opts := sched.Options{Outbound: func() messaging.OutboundScreen { return agent.Outbound }, Home: cfg.Home, Skills: env.Skills, Tools: jobTools, Env: env,
+	agent.PlainScreened = plain
+	opts := sched.Options{Outbound: func() messaging.OutboundScreen { return agent.Outbound }, PlainScreened: plain, Home: cfg.Home, Skills: env.Skills, Tools: jobTools, Env: env,
 		End: store.End, Location: cfg.Location, Log: logf, RepoJobs: cfg.Schedules.Repo, OnDelivery: deliveryLearning(agent, logf),
 		Model: jobModels(cfg, sec, client)}
 	if lr != nil {
@@ -358,7 +361,7 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 			ScriptTimeout: cfg.Limits.ScriptTimeout, Recall: recall.Auto, Voice: speaker != nil, VoiceSeconds: voiceSeconds(speaker),
 			CommandTimeout: cfg.Limits.CommandTimeout, BackgroundLifetime: cfg.BackgroundLifetime(), Machine: machineProbe(cfg.Home),
 			MarkedInternal: cfg.Approvals.Internal(), TaintedCommands: js.launcher != nil && js.abi >= jail.TaintedABI,
-			ScreenedWeb: cfg.Approvals != nil && cfg.Approvals.Endorse != nil && cfg.Approvals.Endorse.Filter, ScreenedMinutes: screenedMinutes(cfg.Approvals),
+			ScreenedWeb: webFilter(cfg.Approvals) && !plain, PlainWeb: webFilter(cfg.Approvals) && plain, ScreenedMinutes: screenedMinutes(cfg.Approvals),
 			Agent: cfg.Agent, Unit: cfg.Unit, Core: cfg.Core != nil, Clock: cfg.Location.String(), TerminalTZ: os.Getenv("TZ"),
 			StateRoot: stateRoot(cfg.StateRoot)}}
 	rt.jobOrigin = origin(store)
@@ -394,11 +397,16 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 	return rt, nil
 }
 
+// webFilter is whether the owner's screen judges what the web brings in (approvals.endorse.filter).
+func webFilter(a *wire.ApprovalsConfig) bool { return a != nil && a.Endorse != nil && a.Endorse.Filter }
+
 // recaller is the per-turn recall (§4.6) as needletail.yaml's memory.recall sets it: on for user
 // turns and off for scheduled runs unless it says otherwise.
 func recaller(c *wire.RecallConfig, mem *memory.Store, store *sessions.Store, logf func(string)) *memory.Recaller {
 	rc := &memory.Recaller{Store: mem, Root: store.Root, Auto: true, Log: logf,
-		NoWeb: func(session string) bool { return handOff(store, session) && store.Screened(session) == "" }}
+		NoWeb: func(session string) bool {
+			return !store.PlainScreened && handOff(store, session) && store.Screened(session) == ""
+		}}
 	if c != nil {
 		rc.Auto = c.Auto == nil || *c.Auto
 		rc.Jobs, rc.Max, rc.Budget = c.Jobs, c.Max, c.Budget
@@ -646,7 +654,7 @@ func startLuau(cfg *config.Config, sec *secrets.Secrets, red *secrets.Redactor, 
 	if cfg.Unit != "" {
 		layers = append(layers, cfg.Unit)
 	}
-	lr := &luau.Runtime{Runner: eng, Home: cfg.Home, SharedDir: cfg.SharedDir, Layers: layers, Grants: cfg.Luau.Grants,
+	lr := &luau.Runtime{Runner: eng, PlainScreened: cfg.Approvals.PlainScreened(), Home: cfg.Home, SharedDir: cfg.SharedDir, Layers: layers, Grants: cfg.Luau.Grants,
 		HTTPSecrets: cfg.Luau.HTTPSecrets, AskFor: cfg.Luau.Approve, Secret: sec.Get, Memory: mem, Redact: red.Redact, Log: logf,
 		Agent: cfg.Agent, Untrusted: agent.Env.Untrusted, Screened: agent.Env.Screened, Conversation: agent.Env.Conversation,
 		LuauTimeout: time.Duration(cfg.Limits.LuauTimeout) * time.Second, ScriptTimeout: time.Duration(cfg.Limits.ScriptTimeout) * time.Second}

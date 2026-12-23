@@ -398,6 +398,9 @@ type Verdict = messaging.Verdict
 func (rt *Runtime) Dispatch(ctx context.Context, event, session string, ev map[string]any, serves func(*Header) bool) (v Verdict) {
 	// an approval endorses the action a person saw, never the agent's handlers around it
 	ctx = messaging.WithQuarantine(messaging.WithoutEndorsed(ctx), nil)
+	if rt.PlainScreened {
+		ctx = messaging.WithPlainScreened(ctx)
+	}
 	defer func() {
 		v.Untrusted, v.Screened = messaging.UntrustedWhy(ctx), messaging.ScreenedWhy(ctx)
 	}()

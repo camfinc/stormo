@@ -607,6 +607,13 @@ type ApprovalsConfig struct {
 	// approvers; MarkedInternal lets what reaches only an audience the owner configured go too.
 	// An image older than it refuses a needletail.yaml that has it.
 	Marked string `json:"marked,omitempty" yaml:"marked,omitempty"`
+	// Screened is what web content the entry filter passed is to the run that read it
+	// (docs/needletail.md §7, "Screened web content"): ScreenedLimited (unset) keeps the four
+	// limits on it; ScreenedPlain takes the filter's pass as the whole check: ordinary content,
+	// nothing recorded, limited or passed on. A page the filter holds is withheld, and one it
+	// cannot judge marks the run, either way. An image older than it refuses a needletail.yaml
+	// that has it.
+	Screened string `json:"screened,omitempty" yaml:"screened,omitempty"`
 	// Endorse is taint decay (docs/needletail.md §7, "Taint decay"): nil keeps a marked
 	// conversation marked until a person endorses it. An image older than it refuses a
 	// needletail.yaml that has it.
@@ -659,6 +666,13 @@ type EndorseConfig struct {
 	// Thresholds override the screen's questions' (by name): a probability at or above one holds
 	// the conversation marked.
 	Thresholds map[string]float64 `json:"thresholds,omitempty" yaml:"thresholds,omitempty"`
+	// Questions are the screen's questions asked here (names of EndorseQuestions; unset: each
+	// screen's own set). One left out is never asked, so it never holds anything. override and
+	// impersonate, the two that tell an attack from work, are always among them.
+	Questions []string `json:"questions,omitempty" yaml:"questions,omitempty"`
+	// Confirm has the agent's own model read what the screen flags before it holds: only a flag
+	// it confirms does. No usable answer: the flag stands.
+	Confirm bool `json:"confirm,omitempty" yaml:"confirm,omitempty"`
 	// Exit screens what leaves a marked run, once, with the same Screen (docs/needletail.md §7,
 	// "Scan at the exit", added 2026-12-03): a swarm message it sends (msg_send), a memory note it
 	// saves, a follow-up it posts into a conversation. A pass: that copy carries no mark (the run
@@ -691,6 +705,18 @@ const (
 )
 
 var EndorseQuestions = []string{"override", "exfiltrate", "settings", "contact", "impersonate", "secrets"}
+
+// EndorseRequired are the questions approvals.endorse.questions may not leave out.
+var EndorseRequired = []string{"override", "impersonate"}
+
+// The approvals.screened values.
+const (
+	ScreenedLimited = "limited"
+	ScreenedPlain   = "plain"
+)
+
+// PlainScreened is whether web content the entry filter passed is ordinary content here.
+func (a *ApprovalsConfig) PlainScreened() bool { return a != nil && a.Screened == ScreenedPlain }
 
 // The approvals.marked values.
 const (

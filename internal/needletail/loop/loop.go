@@ -85,7 +85,10 @@ func (o observers) TurnEnd(session string, err error) {
 type Agent struct {
 	// Outbound, when set, judges what a run that took in screened web content sends to people
 	// (messaging.ScreenOutbound): installed on every turn's context.
-	Outbound          messaging.OutboundScreen
+	Outbound messaging.OutboundScreen
+	// PlainScreened is approvals.screened: plain: web content the entry screen passed is ordinary
+	// content in every turn (messaging.WithPlainScreened).
+	PlainScreened     bool
 	activeTurns       atomic.Int64
 	learningLocks     [64]sync.Mutex
 	Learning          *runtimelearn.Store
@@ -327,6 +330,9 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 	turnIdentity := fmt.Sprintf("%s:%d", tip, len(history))
 	res = &Result{Session: tip}
 	ctx = messaging.WithSession(ctx, tip)
+	if a.PlainScreened {
+		ctx = messaging.WithPlainScreened(ctx)
+	}
 	// a mark from data the turn reads keeps why (the approval card's provenance)
 	ctx = messaging.WithQuarantine(ctx, func(why string) error {
 		if why == messaging.UntrustedConversation {

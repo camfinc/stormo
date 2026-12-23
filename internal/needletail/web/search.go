@@ -271,6 +271,10 @@ func SearchTool(s *Searcher, neutralise Neutralise) tools.Tool {
 					return nil, fmt.Errorf("the results cannot be shown: this run could not record having read web content: %w", err)
 				}
 				out["untrusted"], out["screened"], out["note"] = false, true, screenedNote
+				if messaging.PlainScreened(ctx) {
+					out["note"] = plainNote
+					delete(out, "screened")
+				}
 				return out, nil
 			}
 			if err := messaging.MarkUntrusted(ctx, whySearch); err != nil {

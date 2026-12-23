@@ -145,6 +145,11 @@ func TestGuideGolden(t *testing.T) {
 	if g := plain.render(); !strings.Contains(g, "An unmarked one's file tools never write in `work/`, nor can its commands reach it; keep drafts in $TMPDIR or your home.") || strings.Contains(g, "when it is screened") {
 		t.Errorf("the guide without the entry screen:\n%s", g)
 	}
+	// approvals.screened: plain: a page the screen passes changes nothing, and nothing is ever screened
+	plain.PlainWeb = true
+	if g := plain.render(); !strings.Contains(g, "but a page the owner's screen passes does not: keep working") || strings.Contains(g, "when it is screened") || len(g) > MaxGuide {
+		t.Errorf("the guide with approvals.screened: plain:\n%s", g)
+	}
 	// reusable tools and job scripts belong in skills as Luau (tested with luau_test); the terminal
 	// is for one-off inspection; the manual has how
 	if !strings.Contains(got, "Write reusable tools and job scripts as Luau tools in skills") || !strings.Contains(got, "terminal for one-off inspection") ||

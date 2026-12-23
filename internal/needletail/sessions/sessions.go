@@ -92,6 +92,11 @@ type Store struct {
 	// epoch tells this process's mark counts from another's (TrustPoint)
 	epoch string
 
+	// PlainScreened is approvals.screened: plain: no conversation is recorded, or read, as having
+	// taken in screened web content (one recorded before it is ended by the decay sweep). Set
+	// before the first turn.
+	PlainScreened bool
+
 	mu    sync.Mutex
 	metas map[string]*meta
 	// gone are told when a conversation ends for good or is deleted (OnGone)
@@ -438,6 +443,9 @@ func (s *Store) addTaint(id string, t wire.Taint, fresh, outside bool) error {
 // Screened is why the conversation id belongs to has taken in web content the entry screen
 // passed ("" when it has none since a person last endorsed it): see wire.Session.Screened.
 func (s *Store) Screened(id string) string {
+	if s.PlainScreened {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l, ok := s.lineage(id)
@@ -452,6 +460,9 @@ func (s *Store) Screened(id string) string {
 // the conversation, and counts as new input for an approval's trust part (TrustAt), never for
 // taint decay's wait.
 func (s *Store) MarkScreened(id, why string) error {
+	if s.PlainScreened {
+		return nil
+	}
 	if why == "" {
 		why = "read web content the screen passed"
 	}

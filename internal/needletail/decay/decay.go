@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +84,21 @@ var (
 	EntryQuestions = Ask("override", "exfiltrate", "settings", "impersonate")
 )
 
+// Only is qs without the questions an owner left out (approvals.endorse.questions: names; none: all
+// of qs).
+func Only(qs []Question, names []string) []Question {
+	if len(names) == 0 {
+		return qs
+	}
+	out := []Question{}
+	for _, q := range qs {
+		if slices.Contains(names, q.Name) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
 // NoteSecrets is the secrets question's threshold for a memory note (NoteQuestions).
 const NoteSecrets = 0.8
 
@@ -125,6 +141,10 @@ type Decay struct {
 	Store  *sessions.Store
 	Cfg    wire.EndorseConfig
 	Screen Screen
+	// Confirm, when set (approvals.endorse.confirm), reads what the screen flagged (held: why) and
+	// answers why it holds, "" when the flag is wrong; settled is false when it could not be read
+	// now (the model away): it holds, and is asked again.
+	Confirm func(ctx context.Context, held, what string, judge []Item) (why string, settled bool)
 	// Audit keeps a record (approvals-audit.jsonl); Log a line. Either may be nil.
 	Audit func(map[string]any)
 	Log   func(string)
@@ -265,7 +285,19 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 			d.later(tip, retry)
 			return out, fmt.Errorf("the screen (%s) gave no answer: %w", d.Cfg.Screen, err)
 		}
-		out.Scores, out.Held = d.verdict(raw, parts)
+		var flagged bool
+		out.Scores, out.Held, flagged = VerdictDetail(raw, parts, Only(Questions, d.Cfg.Questions), d.Cfg.Thresholds)
+		if flagged && d.Confirm != nil {
+			why, settled := d.Confirm(ctx, out.Held, "what stays in a conversation: the agent's own words and actions, and messages from other agents of its swarm", judge)
+			if !settled {
+				d.later(tip, retry)
+				return out, fmt.Errorf("%s, and the agent's model gave no answer to confirm it", out.Held)
+			}
+			if why == "" {
+				d.logf("decay: %s: %s, cleared by the agent's model", tip, out.Held)
+			}
+			out.Held = why
+		}
 	}
 	root, _ := d.Store.Root(tip)
 	if out.Held == "" {
@@ -351,7 +383,7 @@ func Judged(rows []wire.Message, endorsed, evicted int) (people []string, judge 
 
 // input is the screen job's input: the questions and the judged text in parts, each a state.
 func (d *Decay) input(people []string, judge []Item) (json.RawMessage, int) {
-	return Input(people, judge)
+	return InputFor(Only(Questions, d.Cfg.Questions), people, judge)
 }
 
 // Input is the decide template's input for judge (the texts to judge, in parts of at most 24 KB)
@@ -390,13 +422,6 @@ func InputFor(questions []Question, people []string, judge []Item) (json.RawMess
 	}
 	raw, _ := json.Marshal(map[string]any{"questions": qs, "states": states})
 	return raw, len(parts)
-}
-
-// verdict reads the screen's output for parts states: each question's highest probability, and
-// why the conversation stays marked ("" for a pass). A part or an answer missing, refused or not
-// a probability holds it: no decision is never a pass.
-func (d *Decay) verdict(raw json.RawMessage, parts int) (map[string]float64, string) {
-	return Verdict(raw, parts, d.Cfg.Thresholds)
 }
 
 // Verdict reads a screen's output for parts states: each question's highest probability, and why
