@@ -35,7 +35,7 @@ var toolsets = map[string][]string{
 // neverInCron are tools a scheduled run is never offered, as in Hermes: scheduling (a job that
 // makes jobs loops), messaging (the run's reply is what gets delivered; no_reply has no
 // conversation to stay out of), follow-ups (no conversation to come back to) and voice.
-var neverInCron = []string{CronJobTool, messaging.SendTool, messaging.NoReplyTool, FollowUpTool, voiceTool, RecheckTool}
+var neverInCron = []string{CronJobTool, messaging.SendTool, messaging.NoReplyTool, FollowUpTool, voiceTool, RecheckTool, NextLookTool}
 
 // voiceTool is the voice tool (voice.ToolName): a scheduled run's reply is delivered as text, and
 // picking a voice needs a conversation.
@@ -105,6 +105,9 @@ func (s *Scheduler) toolsFor(j *Job) []string {
 	out := ExpandToolsets(j.Strings("enabled_toolsets"), all)
 	if s.allowsRechecks(j) > 0 && slices.Contains(all, RecheckTool) {
 		out = append(out, RecheckTool) // offered by name: the owner's opt-in (rechecks)
+	}
+	if steered(j) && slices.Contains(all, NextLookTool) {
+		out = append(out, NextLookTool)
 	}
 	if len(out) == 0 {
 		return noTools

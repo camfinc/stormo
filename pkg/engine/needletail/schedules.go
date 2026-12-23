@@ -318,6 +318,7 @@ func (n *Needletail) ReadSchedules(body []byte) ([]manifest.Schedule, error) {
 			return nil, fmt.Errorf("job %s: schedule kind %v has no agent.yaml form (every, cron, at)", s.ID, sch["kind"])
 		}
 		s.Done = j["state"] == "completed"
+		s.Steered = str("goal") != ""
 		if r, ok := j["repeat"].(map[string]any); ok {
 			if t, ok := r["times"].(float64); ok {
 				s.Times = int(t)

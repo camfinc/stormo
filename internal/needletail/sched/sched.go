@@ -124,6 +124,7 @@ type Options struct {
 type Scheduler struct {
 	budget                recheckBudget // rechecks made per run (RecheckTool)
 	tombMu                sync.Mutex    // the recheck tombstones' file
+	looks                 looks         // what each self-steering run decided (NextLookTool)
 	o                     Options
 	path, state, tmp, out string
 	deliverySendMu        sync.Mutex
@@ -445,7 +446,7 @@ func (s *Scheduler) nextRun(j *Job, from time.Time) (time.Time, error) {
 // for that moment, so it does not run weeks late. True when it changed the job.
 func (s *Scheduler) expireOnce(j *Job, now time.Time) bool {
 	sch := j.Schedule()
-	if sch.Kind != "once" || !j.Enabled() || j.Bool("running") || rerunPending(j) {
+	if sch.Kind != "once" || steered(j) || !j.Enabled() || j.Bool("running") || rerunPending(j) { // a goal outlives a late look
 		return false
 	}
 	if _, done := j.Repeat(); done > 0 {
@@ -468,7 +469,7 @@ func (s *Scheduler) at(t time.Time) string { return stamp(t.In(s.o.Location)) }
 // definitionKeys are what a job's gate result depends on: what it runs and how (its scripts,
 // prompt, skills, schedule), and what its on_schedule handlers are told about it.
 var definitionKeys = []string{"name", "prompt", "skills", "skill", "script", "script_args", "monitor_script", "no_agent", "schedule",
-	"enabled_toolsets", "deliver", "failure_deliver", "model", "provider"}
+	"enabled_toolsets", "deliver", "failure_deliver", "model", "provider", "goal"}
 
 // sameDefinition is whether a and b are the same job definition (definitionKeys, as stored).
 func sameDefinition(a, b *Job) bool {
@@ -506,7 +507,9 @@ func (s *Scheduler) Boot() error {
 				j.Set("last_status", wire.StatusError)
 				j.Set("last_error", "interrupted: the runtime stopped before the run finished")
 				j.Set("failure_streak", j.Int("failure_streak")+1)
-				if j.Schedule().Kind == "once" {
+				if steered(j) {
+					s.cutLook(j, now)
+				} else if j.Schedule().Kind == "once" {
 					// a one-time job runs at most once: its run may have acted or reported before
 					// the stop, so it is not run again (the health note tells; a person reruns it)
 					interruptOnce(j, "interrupted: the runtime stopped during its one run; not run again (it may have acted)")
@@ -1345,7 +1348,7 @@ func (s *Scheduler) buildPrompt(j *Job, session, prompt, scriptBlock, runContext
 	if runContext != "" {
 		p += "\n\n## Run Context\n" + runContext
 	}
-	p = cronHint + s.recheckHint(j) + lateNote(j, s.o.Now(), s.o.Location) + scriptBlock + p
+	p = cronHint + s.recheckHint(j) + s.steerHint(j) + lateNote(j, s.o.Now(), s.o.Location) + scriptBlock + p
 	names := j.Skills()
 	if len(names) == 0 {
 		return p
@@ -1420,6 +1423,7 @@ func (s *Scheduler) monitorGate(j *Job, out string) (string, bool, func()) {
 // (re-anchored on the end of the run; none once repeat.times runs are done).
 func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 	id, now := j.ID(), s.o.Now()
+	decision, decided := s.looks.take(runTokenOf(ctx))
 	settled := false
 	settle := func() bool { settled = true; return s.settleRun(id) }
 	defer func() {
@@ -1461,6 +1465,10 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 			settle()
 			if live := f.Find(id); live != nil {
 				live.Set("running", false)
+				if steered(live) {
+					s.cutLook(live, now)
+					return true, nil
+				}
 				if live.Schedule().Kind == "once" {
 					interruptOnce(live, "interrupted: the runtime stopped during its one run; not run again (it may have acted)")
 					return true, nil
@@ -1488,6 +1496,12 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 	}
 	if o.pause != "" {
 		o.text = fmt.Sprintf("⚠ Job '%s' was paused: %s", j.Name(), o.pause)
+	}
+	steers := steered(j)
+	if steers && o.pause == "" {
+		if decision = settleLook(j, decision, decided, o.failed(), now); decision.done {
+			o = closing(j, o, decision)
+		}
 	}
 	deliveryErr, heldNote := "", ""
 	reported := o.text != "" && (o.status == wire.StatusOK || o.failed())
@@ -1555,6 +1569,10 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 		times, completed := live.Repeat()
 		completed++
 		live.SetCompleted(completed)
+		stillSteers := steers && steered(live) && o.pause == ""
+		if stillSteers {
+			s.applyLook(live, j, decision, requested, now)
+		}
 		switch {
 		case o.pause == "" && ownJob && held >= heldPauseAt:
 			live.Set("enabled", false)
@@ -1567,6 +1585,7 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 			live.Set("state", "paused")
 			live.Set("paused_at", s.at(now))
 			live.Set("paused_reason", "Auto-paused by the scheduler: "+publicPause)
+		case stillSteers: // applyLook set its next look, or closed it
 		case times > 0 && completed >= times:
 			live.Set("enabled", false)
 			live.Set("state", "completed")

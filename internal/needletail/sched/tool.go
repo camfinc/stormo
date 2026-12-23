@@ -25,6 +25,8 @@ const toolDescription = `Manage scheduled jobs: action 'create' schedules a job 
 
 A job can be one-time ('once at <time>', any date up to 400 days ahead): use it for a dated check or reminder further off than follow_up reaches.
 
+A one-time job with a goal steers itself: give it for a matter that develops (a sale, a launch, an answer you wait for). Its schedule is only its first look; each run then picks its next date or closes the job, and keeps short notes for the next. Keep one per matter: when news about it reaches you, update that job (notes, or schedule to look sooner) instead of making another.
+
 Jobs run in a fresh session with no chat context, so prompts must be self-contained, and the run's FINAL REPLY is what gets delivered; a run cannot ask questions. Prefer updating a job over creating a near-duplicate.`
 
 const toolSchema = `{"type":"object","properties":{
@@ -33,7 +35,10 @@ const toolSchema = `{"type":"object","properties":{
 "prompt":{"type":"string","description":"create/update: the job's whole, self-contained prompt (paired with any skills as the task), at most 8 KB."},
 "schedule":{"type":"string","description":"Required for create. A recurring interval ('30m', 'every 2h', 'every hour'), a day and time ('every monday 9am', 'weekdays at 9am', 'every day at 14:00') a 5-field cron expression ('0 9 * * 1-5'), or one time: 'once at <time>' ('once at 2027-03-13 09:00', 'once at monday 9am'; your clock; 5 minutes to 400 days ahead; it runs once and completes). Something soon in this conversation is follow_up's; nothing recurs more often than every 5 minutes."},
 "name":{"type":"string","description":"Optional human-friendly name."},
-"repeat":{"type":"integer","description":"Optional number of runs, after which the job completes. Omit for forever."},
+"repeat":{"type":"integer","description":"Optional number of runs, after which the job completes. Omit for forever. With a goal: the most looks it may take (default 8, at most 24)."},
+"goal":{"type":"string","description":"Makes a one-time job steer itself: what it is for and when it is finished, in a sentence or two (\"Tell Dana when tickets for the May concert can be sold with a trip; finished when they decide or the date passes\"). On update, '' makes it an ordinary one-time job."},
+"notes":{"type":"string","description":"With a goal: what is known so far, for its next look (at most 2 KB; replaces the job's notes: list first and keep what still holds)."},
+"until":{"type":"string","description":"With a goal: the date it must end by, in the forms 'once at' takes. Default 400 days."},
 "deliver":{"type":"string","description":"Where the output is posted. Omit for the chat the job was made from (else the home channel); 'local' (record only), 'slack' (the home channel), 'slack:<channel>' or 'slack:<channel>:<thread>'. Comma-combine targets. On update, '' resets."},
 "failure_deliver":{"type":"string","description":"Optional target for failure notices only (same grammar); 'local' keeps them out of chat. Omit: failures follow deliver. On update, '' clears."},
 "skills":{"type":"array","items":{"type":"string"},"description":"Optional skills loaded before the prompt, in order. On update, [] clears."},
@@ -58,6 +63,9 @@ type cronArgs struct {
 	Schedule        *string   `json:"schedule"`
 	Name            *string   `json:"name"`
 	Repeat          *int      `json:"repeat"`
+	Goal            *string   `json:"goal"`
+	Notes           *string   `json:"notes"`
+	Until           *string   `json:"until"`
 	Deliver         *string   `json:"deliver"`
 	FailureDeliver  *string   `json:"failure_deliver"`
 	Skills          *[]string `json:"skills"`
@@ -175,6 +183,11 @@ type jobView struct {
 	FailureDeliver    string         `json:"failure_deliver,omitempty"`
 	Toolsets          []string       `json:"enabled_toolsets,omitempty"`
 	Repeat            string         `json:"repeat,omitempty"`
+	Goal              string         `json:"goal,omitempty"`
+	Notes             string         `json:"notes,omitempty"`
+	NextCheck         string         `json:"next_check,omitempty"`
+	Until             string         `json:"until,omitempty"`
+	Closed            string         `json:"closed,omitempty"`
 	NextRunAt         string         `json:"next_run_at,omitempty"`
 	LastRunAt         string         `json:"last_run_at,omitempty"`
 	LastStatus        string         `json:"last_status,omitempty"`
@@ -191,7 +204,8 @@ func view(j *Job) jobView {
 		Prompt: clip(j.Str("prompt"), 300), Skills: j.Skills(), Script: j.Str("script"), Args: j.Strings("script_args"), Monitor: j.Str("monitor_script"),
 		NoAgent: j.Bool("no_agent"), Deliver: j.Str("deliver"), FailureDeliver: j.Str("failure_deliver"), Toolsets: j.Strings("enabled_toolsets"),
 		NextRunAt: j.Str("next_run_at"), LastRunAt: j.Str("last_run_at"), LastStatus: j.Str("last_status"), LastError: clip(j.Str("last_error"), 300),
-		LastDeliveryError: clip(j.Str("last_delivery_error"), 300), FailureStreak: j.Int("failure_streak"), Running: j.Bool("running"), PausedReason: j.Str("paused_reason")}
+		LastDeliveryError: clip(j.Str("last_delivery_error"), 300), FailureStreak: j.Int("failure_streak"), Running: j.Bool("running"), PausedReason: j.Str("paused_reason"),
+		Goal: j.Str("goal"), Notes: j.Str("goal_notes"), NextCheck: j.Str("next_check"), Until: j.Str("goal_until"), Closed: j.Str("goal_closed")}
 	if v.Schedule == "" {
 		v.Schedule = j.Schedule().Expr
 	}
@@ -328,6 +342,9 @@ func (s *Scheduler) manage(a cronArgs, origin json.RawMessage, untrusted string)
 			j.Set("paused_at", s.at(now))
 			j.Set("paused_reason", nullable(a.Reason))
 		case "resume":
+			if steered(j) && finishedOnce(j) {
+				return false, fmt.Errorf("job %s closed (%s): update it with a schedule to open it again", a.JobID, orDefault(j.Str("goal_closed"), "its looks are used"))
+			}
 			if finishedOnce(j) {
 				return false, fmt.Errorf("job %s was one-time and has finished: make a new one-time job to run it again", a.JobID)
 			}
@@ -404,6 +421,9 @@ func (s *Scheduler) create(a cronArgs, origin json.RawMessage) (any, error) {
 		return nil, errors.New("schedule is required for create")
 	}
 	noAgent := a.NoAgent != nil && *a.NoAgent
+	if a.Goal != nil && (a.Prompt == nil || strings.TrimSpace(*a.Prompt) == "") {
+		a.Prompt = a.Goal // the goal alone says what to do
+	}
 	if !noAgent && (a.Prompt == nil || strings.TrimSpace(*a.Prompt) == "") && (a.Skills == nil || len(*a.Skills) == 0) {
 		return nil, errors.New("prompt is required for create (or skills, or no_agent with a script)")
 	}
@@ -476,7 +496,10 @@ func finishedOnce(j *Job) bool {
 	if j.Schedule().Kind != "once" {
 		return false
 	}
-	_, done := j.Repeat()
+	times, done := j.Repeat()
+	if steered(j) {
+		return j.Str("state") == "completed" || times > 0 && done >= times // it runs until it closes
+	}
 	return j.Str("state") == "completed" || done > 0
 }
 
@@ -511,7 +534,8 @@ func repoFixed(a cronArgs) []string {
 		name string
 		set  bool
 	}{{"prompt", a.Prompt != nil}, {"skills", a.Skills != nil}, {"script", a.Script != nil}, {"args", a.Args != nil}, {"monitor", a.Monitor != nil},
-		{"no_agent", a.NoAgent != nil}, {"enabled_toolsets", a.EnabledToolsets != nil}, {"name", a.Name != nil}} {
+		{"no_agent", a.NoAgent != nil}, {"enabled_toolsets", a.EnabledToolsets != nil}, {"name", a.Name != nil},
+		{"goal", a.Goal != nil}, {"notes", a.Notes != nil}, {"until", a.Until != nil}} {
 		if f.set {
 			out = append(out, f.name)
 		}
@@ -543,12 +567,16 @@ func (s *Scheduler) checkLanes(a cronArgs, origin json.RawMessage) error {
 // apply sets the fields a create or update names ("" and [] clear on update). The targets are
 // checked before (checkLanes), outside the file's lock; apply reads them for their grammar only.
 func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) error {
-	wasOnce := j.Schedule().Kind == "once"
+	wasOnce, was := j.Schedule().Kind == "once", steered(j)
+	steer := was
+	if a.Goal != nil {
+		steer = strings.TrimSpace(*a.Goal) != ""
+	}
 	if a.Schedule != nil {
 		var sch wire.JobSchedule
 		var err error
 		if IsOnce(*a.Schedule) {
-			if _, done := j.Repeat(); !creating && done > 0 {
+			if _, done := j.Repeat(); !creating && !steer && wasOnce && done > 0 {
 				return errors.New("this job has already run: a one-time time is set when it is made (create another job)")
 			}
 			sch, err = ParseOnce(*a.Schedule, now, s.o.Location)
@@ -565,7 +593,7 @@ func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) erro
 		j.Set("next_run_at", nil)
 	}
 	once := j.Schedule().Kind == "once"
-	if once && a.Repeat != nil && *a.Repeat != 1 {
+	if once && !steer && a.Repeat != nil && *a.Repeat != 1 {
 		return errors.New("a one-time job runs once: leave repeat out (or make a recurring job with repeat)")
 	}
 	if a.Prompt != nil {
@@ -577,7 +605,7 @@ func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) erro
 	if a.Name != nil {
 		j.Set("name", strings.TrimSpace(*a.Name))
 	}
-	if a.Repeat != nil {
+	if a.Repeat != nil && !steer {
 		var times any
 		if *a.Repeat > 0 {
 			times = *a.Repeat
@@ -586,6 +614,7 @@ func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) erro
 		j.Set("repeat", json.RawMessage(fmt.Sprintf(`{"times":%s,"completed":%d}`, mustJSON(times), done)))
 	}
 	switch _, done := j.Repeat(); {
+	case steer: // applySteer, below
 	case once:
 		j.Set("repeat", json.RawMessage(fmt.Sprintf(`{"times":1,"completed":%d}`, done)))
 	case wasOnce && a.Repeat == nil: // a one-time job made recurring: no longer one run
@@ -667,6 +696,9 @@ func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) erro
 	}
 	if j.Schedule().Kind == "" {
 		return errors.New("the job has no schedule")
+	}
+	if err := s.applySteer(j, a, now, was, steer); err != nil {
+		return err
 	}
 	if !creating && a.Schedule == nil {
 		return nil

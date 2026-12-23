@@ -326,7 +326,8 @@ func boot(home string, stderr io.Writer) (*runtime, error) {
 		return policy, nil
 	}
 	agent.Tools.Add(s.Tool(origin(store)))
-	agent.Tools.Add(s.RecheckToolDef()) // job-only: offered to the runs of jobs agent.yaml allows (rechecks)
+	agent.Tools.Add(s.NextLookToolDef()) // job-only: offered to the runs of a self-steering job
+	agent.Tools.Add(s.RecheckToolDef())  // job-only: offered to the runs of jobs agent.yaml allows (rechecks)
 	// skill_models (§4.6): a pinned skill's work runs on its own model, handed over by skill_run;
 	// skill_view tells the agent so, except in the hand-off's own run
 	if len(cfg.SkillModels) > 0 {

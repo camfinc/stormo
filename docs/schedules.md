@@ -61,6 +61,21 @@ proposal for review. (Needletail never lets the agent change what a repo job run
   (its run state lost), it completes as `expired` without running. A finished one-time job the agent
   made holds no slot of its 20 jobs, is pruned 30 days after it ran (never with a report held), and
   is not proposed for agent.yaml.
+- **once, with a goal** (needletail; `cronjob_manage` create or update with `goal`, never agent.yaml): a
+  one-time job of the agent's own that **steers itself**. Each run, a *look*, is given the goal, the job's
+  notes and what the last look planned, and ends with `next_look` (offered to such runs only): the next
+  date (1 hour to 400 days ahead) with what to check then, or `done` and why; either way it may rewrite
+  the notes (2 KB, scanned as a prompt is). The decision is kept in memory and written as the run
+  finishes, with its record. Bounds: `repeat` is its most looks (8 by default, at most 24) and `until`
+  its end date (400 days by default); the last look is told it is the last. A look that decides nothing, or
+  fails, is followed by another a day later, and counts. A close always reaches the job's reader: the
+  run's `why` is added to its report, or is the report when the run was silent. A run marked untrusted
+  cannot plan or write notes (as `schedule_recheck`), and screened web content stays with the job. A look
+  the runtime cut short counts and is followed by one 15 minutes later, told that the last may have
+  reported already. A date or notes a conversation changes during a look are kept. A closed one opens
+  again when it is updated with a `schedule`; it is never proposed for agent.yaml, and does not expire.
+  On the job: `goal`, `goal_notes`, `next_check`, `goal_until`, `goal_closed` (additive; its `schedule` is
+  the next look as `once`, so an older runtime runs it once and completes it).
 - The scheduler ticks (needletail every 30 s). A due job whose time has passed runs **once**, even
   when several of its times passed while the agent was down: the backlog collapses into one run,
   and the next time is computed from then.

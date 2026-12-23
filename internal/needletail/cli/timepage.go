@@ -12,6 +12,7 @@ func timePage(g guide) string {
 		"| You need | Use |\n|---|---|\n" +
 		"| Once, soon, in this conversation (5 s to 30 days) | `follow_up` (`in` or `at`; `text` is sent as it is, `prompt` gives you a turn here) |\n" +
 		"| Once on a date, or later than 30 days (up to 400) | `cronjob_manage` create, schedule `once at 2027-03-13 09:00` (or `once at monday 9am`): it runs once and completes |\n" +
+		"| Follow one matter until it is settled (a sale that opens, an answer you wait for, a trip to prepare) | `cronjob_manage` create, `once at <first look>` with a `goal`: each run picks its next date or closes the job |\n" +
 		"| A recurring check or report | `cronjob_manage` create with `every 2h`, `weekdays at 9am` or a cron expression; one you start unasked gets `repeat` |\n" +
 		"| Act only when something changed | a job with `monitor`: a script that prints the state (no timestamps); unchanged output skips the run, changed output runs it with the diff |\n" +
 		"| No reasoning needed (fetch and post) | a job with `script` and `no_agent: true`: its output is delivered as it is, empty output sends nothing |\n")
@@ -22,6 +23,15 @@ func timePage(g guide) string {
 	if g.Luau {
 		b.WriteString("| A cheap decision before a scheduled turn | a Luau `on_schedule` handler: it can answer, silence or annotate the run |\n")
 	}
+	b.WriteString("\n## A job that steers itself\n" +
+		"- `goal` says what it is for and when it is finished; `prompt`, how to check it; `notes`, what you know now; `repeat`, the most looks " +
+		"(8 unless you say, at most 24); `until`, its last date.\n" +
+		"- Put the first look at the next moment something can change (the sale opening, the day an answer is due), not at a fixed distance " +
+		"from the event: each run then moves the date by what it finds.\n" +
+		"- One per matter. `cronjob_manage list` first; when news about it reaches you, `update` that job: `notes` (they replace the old ones: " +
+		"keep what still holds), and `schedule` to look sooner. Do not add a second reminder for it.\n" +
+		"- In its runs, `next_look` sets the next date and the notes, or closes the job. When it closes, its reader is told why; " +
+		"`update` with a `schedule` opens it again.\n")
 	b.WriteString("\n## A script as a job's callback\n" +
 		"- Write it in `scripts/` (it is kept across restarts), then name it in the job: `script` (runs first; its output goes into the prompt, " +
 		"or is the delivery with `no_agent`) or `monitor` (decides whether the job runs).\n" +
@@ -48,7 +58,7 @@ func timePage(g guide) string {
 		"delivers where the person reads it. Prefer updating a job to making a near-duplicate.\n\n")
 	b.WriteString("## In a scheduled run\n" +
 		"- A run does not create or change jobs: if your findings call for a later check, say in the report what to check, when, and who. " +
-		"A job its owner allowed to plan may set one later recheck with `schedule_recheck` (the run's prompt says so when it may).\n\n")
+		"A job its owner allowed to plan may set one later recheck with `schedule_recheck` (the run's prompt says so when it may); one with a `goal` plans its own next look with `next_look`.\n\n")
 	b.WriteString("## When a job goes wrong\n" +
 		"- A runtime note tells you once, in the conversation the job was made in (all of them in the owner's), when a job fails 3 runs " +
 		"in a row, is auto-paused or holds a report: fix it (`cronjob_manage update`), pause it, or tell the person.\n\n")

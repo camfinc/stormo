@@ -145,7 +145,7 @@ func (g guide) render() string {
 	b.WriteString("## Time and triggers\n" +
 		"Something here later: follow_up (`in` \"2h\" or `at` \"tomorrow 9am\", your clock, up to 30 days; `text` or `prompt`); " +
 		"tell them the due time. A dated or recurring need is a job (cronjob_manage; list first, update, never duplicate): " +
-		"`once at <time>` for one date up to 400 days ahead, an interval or a day and time for a recurring one; a script of yours " +
+		"`once at <time>` for one date up to 400 days ahead, an interval or a day and time for a recurring one, a `goal` for a matter to follow until it is settled (it picks its own next dates; one per matter, updated when news comes); a script of yours " +
 		"in `scripts/` can run first, be the job (no_agent) or wake it only on change (monitor). " +
 		"Don't wait to be asked: when your work turns up something with a date or a condition that changes what someone should do " +
 		"(a sale opening, an expiry, a recheck after a launch), set the check if acting on it is yours, else tell who should. " +

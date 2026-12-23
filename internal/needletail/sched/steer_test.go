@@ -1,0 +1,250 @@
+package sched
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/camfinc/stormo/internal/needletail/messaging"
+	"github.com/camfinc/stormo/internal/needletail/tools"
+	"github.com/camfinc/stormo/internal/needletail/wire"
+)
+
+type steerRig struct {
+	*rig
+	cron func(map[string]any) map[string]any
+	id   string
+	last map[string]any // the last next_look result
+	bad  bool           // it was refused
+}
+
+// newSteerRig has one self-steering job, its first look 2026-10-22 09:00.
+func newSteerRig(t *testing.T, more map[string]any) *steerRig {
+	t0, _ := time.Parse(time.RFC3339, t0String)
+	r := &steerRig{rig: bareRig(t, t0)}
+	r.s.o.Tools = func() []string { return append(slices.Clone(allTools), NextLookTool, RecheckTool) }
+	r.cron = onceTool(t, r.rig)
+	args := map[string]any{"action": "create", "name": "Concert trip", "goal": "Tell Dana when a trip can be sold; finished when they decide.",
+		"notes": "Announced in October.", "schedule": "once at 2026-10-22 09:00", "deliver": "slack:C0000000009"}
+	for k, v := range more {
+		args[k] = v
+	}
+	out := r.cron(args)
+	if out["failed"] == true {
+		t.Fatalf("create: %v", out)
+	}
+	r.id = out["job"].(map[string]any)["job_id"].(string)
+	return r
+}
+
+func (k *sink) texts() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var out []string
+	for _, d := range k.got {
+		out = append(out, d.Text)
+	}
+	return out
+}
+
+// look runs the job's due look, which calls next_look with args (nil: it does not) and replies.
+func (r *steerRig) look(args map[string]any, reply string) string {
+	r.t.Helper()
+	next, ok := parseStamp(r.job(r.id).Str("next_run_at"))
+	if !ok {
+		r.t.Fatal("no next look")
+	}
+	r.advance(next.Sub(r.s.o.Now()))
+	reg := tools.NewRegistry(r.s.NextLookToolDef())
+	r.turns.onCtx = func(ctx context.Context) {
+		if args == nil {
+			return
+		}
+		b, _ := json.Marshal(args)
+		out, failed := reg.Call(ctx, &tools.Env{Session: "s"}, NextLookTool, string(b))
+		r.last, r.bad = map[string]any{}, failed
+		_ = json.Unmarshal([]byte(out), &r.last)
+	}
+	r.turns.reply(r.id, reply)
+	r.tick()
+	calls := r.turns.taken()
+	if len(calls) != 1 {
+		r.t.Fatalf("%d turns", len(calls))
+	}
+	return calls[0].input
+}
+
+func (r *steerRig) wantNext(at string) {
+	r.t.Helper()
+	j := r.job(r.id)
+	next, _ := parseStamp(j.Str("next_run_at"))
+	run, _ := time.Parse(time.RFC3339, j.Schedule().RunAt)
+	if want, _ := time.Parse(time.RFC3339, at); !next.Equal(want) || !run.Equal(want) || !j.Enabled() {
+		r.t.Fatalf("next look %s (run_at %s, enabled %v), want %s", next, run, j.Enabled(), at)
+	}
+}
+
+// A job's whole life: a look plans the next one and leaves notes, the next reads them, a silent
+// close still reaches the reader, and a new date opens it again.
+func TestSteeredJobLife(t *testing.T) {
+	r := newSteerRig(t, nil)
+	in := r.look(map[string]any{"at": "2026-11-20 10:00", "check": "are the May dates sold out", "notes": "On sale since today; Dana told."}, "On sale.")
+	if r.bad || !strings.Contains(in, "Goal: Tell Dana") || !strings.Contains(in, "Announced in October.") || !strings.Contains(in, "Look 1 of at most 8") {
+		t.Fatalf("first look: %v\n%s", r.last, in)
+	}
+	r.wantNext("2026-11-20T10:00:00Z")
+	if j := r.job(r.id); finishedOnce(j) || j.Str("last_status") != wire.StatusOK {
+		t.Fatalf("after a look: %s", r.state(r.id))
+	}
+	in = r.look(map[string]any{"done": true, "why": "Dana decided against it."}, "[SILENT]")
+	if !strings.Contains(in, "On sale since today") || !strings.Contains(in, "are the May dates sold out") || strings.Contains(in, "Announced in October.") {
+		t.Fatalf("second look: %s", in)
+	}
+	j := r.job(r.id)
+	if j.Enabled() || j.Str("state") != "completed" || j.Str("goal_closed") != "Dana decided against it." || j.Str("next_run_at") != "" {
+		t.Fatalf("closed: %v", j.raw)
+	}
+	got := r.sink.texts()
+	if len(got) != 2 || !strings.Contains(got[1], "Concert trip: Dana decided against it.") {
+		t.Fatalf("delivered: %q", got)
+	}
+	if out := r.cron(map[string]any{"action": "resume", "job_id": r.id}); out["failed"] != true {
+		t.Fatal("a closed job resumed without a date")
+	}
+	if out := r.cron(map[string]any{"action": "update", "job_id": r.id, "schedule": "once at 2026-12-01 09:00"}); out["failed"] == true {
+		t.Fatalf("reopen: %v", out)
+	}
+	r.wantNext("2026-12-01T09:00:00Z")
+	if _, done := r.job(r.id).Repeat(); done != 0 || r.job(r.id).Str("goal_closed") != "" {
+		t.Fatal("not opened afresh")
+	}
+}
+
+// A look that decides nothing, or fails, is followed by another a day later; the looks are bounded.
+func TestSteeredJobBounds(t *testing.T) {
+	r := newSteerRig(t, map[string]any{"repeat": 3})
+	r.look(nil, "[SILENT]")
+	r.wantNext("2026-10-23T09:00:00Z")
+	r.look(map[string]any{"done": true, "why": "over"}, "!err") // a failed run closes nothing
+	r.wantNext("2026-10-24T09:00:00Z")
+	in := r.look(map[string]any{"at": "2026-11-20 10:00", "check": "x"}, "[SILENT]")
+	if !r.bad || !strings.Contains(in, "its last look") {
+		t.Fatalf("the last look planned another: %v\n%s", r.last, in)
+	}
+	if j := r.job(r.id); j.Str("state") != "completed" || !strings.Contains(j.Str("goal_closed"), "after its 3 looks") {
+		t.Fatalf("not closed: %v", j.raw)
+	}
+	if got := r.sink.texts(); !strings.Contains(got[len(got)-1], "after its 3 looks") {
+		t.Fatalf("the close was silent: %q", got)
+	}
+}
+
+func TestNextLookRefusals(t *testing.T) {
+	r := newSteerRig(t, map[string]any{"until": "2026-12-01 09:00"})
+	reg := tools.NewRegistry(r.s.NextLookToolDef())
+	call := func(ctx context.Context, args map[string]any) (string, bool) {
+		b, _ := json.Marshal(args)
+		return reg.Call(ctx, &tools.Env{Session: "s"}, NextLookTool, string(b))
+	}
+	ok := map[string]any{"at": "2026-11-20 10:00", "check": "x"}
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		args map[string]any
+	}{
+		"a conversation":  {context.Background(), ok},
+		"a marked run":    {messaging.WithUntrusted(runCtx(r.id), "read a web page"), ok},
+		"after its end":   {runCtx(r.id), map[string]any{"at": "2026-12-05 10:00", "check": "x"}},
+		"too soon":        {runCtx(r.id), map[string]any{"at": "2026-10-21 09:20", "check": "x"}},
+		"no check":        {runCtx(r.id), map[string]any{"at": "2026-11-20 10:00"}},
+		"done and at":     {runCtx(r.id), map[string]any{"at": "2026-11-20 10:00", "done": true, "why": "x"}},
+		"done, no why":    {runCtx(r.id), map[string]any{"done": true}},
+		"long notes":      {runCtx(r.id), map[string]any{"at": "2026-11-20 10:00", "check": "x", "notes": strings.Repeat("n", maxNotes+1)}},
+		"nothing decided": {runCtx(r.id), map[string]any{}},
+	} {
+		if out, failed := call(c.ctx, c.args); !failed {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+	if out, failed := call(runCtx(r.id), ok); failed {
+		t.Fatalf("a good one: %s", out)
+	}
+	if !slices.Contains(r.s.toolsFor(r.job(r.id)), NextLookTool) || slices.Contains(ExpandToolsets(nil, r.s.o.Tools()), NextLookTool) {
+		t.Fatal("offered to the wrong runs")
+	}
+}
+
+// What a conversation changes while a look runs is kept: its date, its notes beside the look's.
+func TestSteeredJobChangedWhileItRuns(t *testing.T) {
+	r := newSteerRig(t, nil)
+	r.turns.onTurn = func() {
+		if out := r.cron(map[string]any{"action": "update", "job_id": r.id, "schedule": "once at 2026-10-25 09:00", "notes": "Presale moved up."}); out["failed"] == true {
+			t.Errorf("update: %v", out)
+		}
+	}
+	r.look(map[string]any{"at": "2026-11-20 10:00", "check": "x", "notes": "Nothing new."}, "[SILENT]")
+	r.wantNext("2026-10-25T09:00:00Z")
+	if n := r.job(r.id).Str("goal_notes"); !strings.Contains(n, "Nothing new.") || !strings.Contains(n, "Presale moved up.") {
+		t.Fatalf("notes: %q", n)
+	}
+}
+
+// A look a crash cut short counts and is followed by another soon, told so; the last one closes.
+func TestSteeredJobInterrupted(t *testing.T) {
+	r := newSteerRig(t, map[string]any{"repeat": 2})
+	crash := func() {
+		_ = r.s.mutate(func(f *File) (bool, error) {
+			f.Find(r.id).Set("running", true)
+			f.Find(r.id).Set("next_run_at", nil)
+			return true, nil
+		})
+		if err := r.s.Boot(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	crash()
+	r.wantNext("2026-10-21T09:15:00Z")
+	if !strings.Contains(r.s.steerHint(r.job(r.id)), "may have reported") {
+		t.Fatal("the next look is not told")
+	}
+	crash()
+	if j := r.job(r.id); j.Str("state") != "completed" {
+		t.Fatalf("its looks are used: %v", j.raw)
+	}
+	if k, _ := healthState(r.job(r.id)); k == "" {
+		t.Fatal("nobody is told")
+	}
+}
+
+// An existing one-time job takes a goal and keeps its date; what does not fit is refused.
+func TestSteerFromAndToOneTime(t *testing.T) {
+	r := newSteerRig(t, nil)
+	plain := r.cron(map[string]any{"action": "create", "prompt": "Check the sale.", "schedule": "once at 2026-11-01 09:00"})
+	id := plain["job"].(map[string]any)["job_id"].(string)
+	if out := r.cron(map[string]any{"action": "update", "job_id": id, "goal": "Know when it sells."}); out["failed"] == true {
+		t.Fatalf("goal: %v", out)
+	}
+	if j := r.job(id); !steered(j) || j.Str("prompt") != "Check the sale." || fmt.Sprint(j.Repeat()) != fmt.Sprint(DefaultLooks, 0) {
+		t.Fatalf("converted: %v", j.raw)
+	}
+	for name, args := range map[string]map[string]any{
+		"recurring":  {"schedule": "every 2h"},
+		"too many":   {"repeat": MaxLooks + 1},
+		"until past": {"until": "2026-10-30 09:00"},
+		"no agent":   {"no_agent": true, "script": "collect.sh"},
+	} {
+		args["action"], args["job_id"] = "update", id
+		if out := r.cron(args); out["failed"] != true {
+			t.Errorf("%s: %v", name, out)
+		}
+	}
+	if out := r.cron(map[string]any{"action": "update", "job_id": id, "goal": ""}); out["failed"] == true {
+		t.Fatalf("back: %v", out)
+	}
+	if times, done := r.job(id).Repeat(); steered(r.job(id)) || times != 1 || done != 0 || !r.job(id).Enabled() {
+		t.Fatalf("back to one-time: %v", r.job(id).raw)
+	}
+}

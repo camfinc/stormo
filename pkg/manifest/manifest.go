@@ -250,6 +250,9 @@ type Schedule struct {
 	// Done is a live job that finished (state completed), read from the engine's jobs; never
 	// written to agent.yaml.
 	Done bool `json:"-" yaml:"-"`
+	// Steered is a live job that picks its own dates (needletail's goal): runtime state, never
+	// proposed for agent.yaml.
+	Steered bool `json:"-" yaml:"-"`
 }
 
 // Minutes is an interval schedule's length, 0 for a cron one.

@@ -98,6 +98,8 @@ type fakeTurns struct {
 	calls   []turnCall
 	// onTurn runs at the start of each turn, outside the lock (a change made while a job runs).
 	onTurn func()
+	// onCtx is onTurn with the turn's context (a tool the run calls).
+	onCtx func(context.Context)
 	// block makes turns wait for their context to end (a turn the shutdown cancels).
 	block bool
 	// reserved counts Reserve calls that got a slot; held is the slots not yet released.
@@ -161,6 +163,9 @@ func (s *fakeSlot) Turn(ctx context.Context, input string, opts loop.Options) (*
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
+	}
+	if s.f.onCtx != nil {
+		s.f.onCtx(ctx)
 	}
 	if block {
 		<-ctx.Done()
