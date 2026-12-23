@@ -426,3 +426,49 @@ func TestDecayDoesNotRejudgeAnUnchangedHold(t *testing.T) {
 		t.Fatalf("a changed conversation was not judged again: %+v %v (asked %d)", out, err, len(asked))
 	}
 }
+
+// approvals.endorse.confirm: a flag nobody could confirm is never rolled again; a turn's start
+// leaves it to the sweep; cleared, it endorses, audited with what it was.
+func TestDecayConfirms(t *testing.T) {
+	s := marked(t)
+	var asked []json.RawMessage
+	var audit []map[string]any
+	p := map[string]float64{"override": 0.51}
+	d := decayOf(s, screenOf(p, &asked), &audit)
+	at := time.Now().Add(time.Hour)
+	d.Now = func() time.Time { return at }
+	confirms, why, settled := 0, "", false
+	d.Confirm = func(_ context.Context, held, _ string, judge []Item) (string, bool) {
+		confirms++
+		if !strings.Contains(held, "override 0.51") || len(judge) == 0 {
+			t.Errorf("confirm was given %q, %d items", held, len(judge))
+		}
+		if !settled {
+			return held, false
+		}
+		return why, true
+	}
+	turn, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	if out, err := d.Run(turn, conv, time.Second); err == nil || out.Endorsed || confirms != 0 {
+		t.Fatalf("a turn's start: %+v %v, %d confirms", out, err, confirms)
+	}
+	if !d.Due(conv) {
+		t.Fatal("the sweep is put off")
+	}
+	p["override"] = 0.49 // a second roll would pass
+	if out, err := d.Run(context.Background(), conv, time.Second); err == nil || out.Endorsed || confirms != 1 {
+		t.Fatalf("the model away: %+v %v, %d confirms", out, err, confirms)
+	}
+	if d.Due(conv) || !s.Untrusted(conv) {
+		t.Fatal("no back-off, or trusted unconfirmed")
+	}
+	at, settled = at.Add(time.Hour), true
+	out, err := d.Run(context.Background(), conv, time.Second)
+	if err != nil || !out.Endorsed || len(asked) != 1 {
+		t.Fatalf("cleared: %+v %v, screened %d times", out, err, len(asked))
+	}
+	if n := len(audit); n != 1 || audit[0]["cleared"] != "the screen flagged override 0.51" {
+		t.Errorf("audit: %v", audit)
+	}
+}

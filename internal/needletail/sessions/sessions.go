@@ -875,7 +875,7 @@ func (s *Store) WithTrusted(id string, fn func() error) error {
 	if m.Untrusted {
 		return fmt.Errorf("untrusted conversation cannot persist learning")
 	}
-	if m.Screened != "" {
+	if m.Screened != "" && !s.PlainScreened {
 		return fmt.Errorf("a conversation holding screened web content cannot persist learning")
 	}
 	return fn()

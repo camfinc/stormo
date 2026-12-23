@@ -475,7 +475,7 @@ func TestEndorseRender(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(dir, "engine", "needletail"), 0o755)
 	inst, a := atlas(t)
 	conn, _ := inst.Connection(a.Engine.Provider)
-	body := "approvals:\n  marked: internal\n  screened: plain\n  endorse: {screen: decision.ask, after_minutes: 45, max_bytes: 65536, thresholds: {contact: 0.6}, questions: [override, impersonate, contact], confirm: true}\n"
+	body := "approvals:\n  marked: internal\n  screened: plain\n  endorse: {screen: decision.ask, after_minutes: 45, max_bytes: 65536, thresholds: {contact: 0.6}, questions: [override, impersonate, contact], confirm: true, filter: true}\n"
 	_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte(body), 0o644)
 	ac, err := readAgentConfig(dir)
 	if err != nil {
@@ -498,7 +498,7 @@ func TestEndorseRender(t *testing.T) {
 	for _, bad := range []string{"approvals:\n  endorse: {after_minutes: 30}\n", "approvals:\n  endorse: {screen: decision.ask, after_minutes: 2}\n",
 		"approvals:\n  endorse: {screen: decision.ask, max_bytes: 999999}\n", "approvals:\n  endorse: {screen: decision.ask, thresholds: {injected: 0.5}}\n",
 		"approvals:\n  endorse: {screen: decision.ask, thresholds: {override: 1.2}}\n", "approvals:\n  endorse: {screen: decision.ask, later: 1}\n",
-		"approvals:\n  screened: off\n", "approvals:\n  endorse: {screen: decision.ask, questions: [override, impersonate, phones]}\n",
+		"approvals:\n  screened: off\n", "approvals:\n  screened: plain\n", "approvals:\n  screened: plain\n  endorse: {screen: decision.ask, exit: true}\n", "approvals:\n  endorse: {screen: decision.ask, questions: [override, impersonate, phones]}\n",
 		"approvals:\n  endorse: {screen: decision.ask, questions: [override, secrets]}\n", "approvals:\n  endorse: {screen: decision.ask, questions: [impersonate]}\n"} {
 		_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte(bad), 0o644)
 		if _, err := readAgentConfig(dir); err == nil {

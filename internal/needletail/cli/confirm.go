@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -21,7 +22,12 @@ import (
 // (no answer, a malformed one, a tool call) leaves the flag standing.
 
 // confirmLimit bounds the second reading: it is one call, made only for a flag.
-const confirmLimit = 60 * time.Second
+const (
+	confirmLimit = 60 * time.Second
+	confirmSpare = 5 * time.Second
+	// confirmTokens leaves room for the reasoning an endpoint counts as output
+	confirmTokens = 8192
+)
 
 const confirmPrompt = `A small classifier flagged a text that an AI agent of a company is about to read or send. You decide whether the flag makes sense.
 
@@ -47,32 +53,74 @@ func confirmFlag(ctx context.Context, client *llm.Client, held, what string, jud
 	}
 	mark := "TEXT-" + hex.EncodeToString(b) // nothing in the text can close it
 	var in strings.Builder
-	fmt.Fprintf(&in, "The flag: %s.\nWhat the text is: %s.\n\n<<%s\n", strings.TrimPrefix(held, "the screen "), what, mark)
+	// what it is goes inside the markers too: it can carry the agent's own words (a query, a name)
+	fmt.Fprintf(&in, "The flag: %s.\n\n<<%s\n[what the text below is]\n%s\n", strings.TrimPrefix(held, "the screen "), mark, what)
 	for _, it := range judge {
 		fmt.Fprintf(&in, "[%s]\n%s\n", it.From, it.Text)
 	}
 	fmt.Fprintf(&in, "%s>>", mark)
-	ctx, cancel := context.WithTimeout(ctx, confirmLimit)
+	limit := confirmLimit
+	if dl, ok := ctx.Deadline(); ok {
+		// what the caller still has to do (post a report, write an answer) needs time of its own
+		if limit = min(limit, time.Until(dl)-confirmSpare); limit <= 0 {
+			return held, false, errors.New("no time left to confirm it")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	resp, err := client.NewTurn().Complete(ctx, llm.Request{MaxTokens: 1024, Messages: []llm.Message{
+	resp, err := client.NewTurn().Complete(ctx, llm.Request{MaxTokens: confirmTokens, Messages: []llm.Message{
 		{Role: "system", Content: confirmPrompt}, {Role: "user", Content: in.String()}}})
 	if err != nil {
 		return held, false, err
 	}
+	if resp.FinishReason == "length" {
+		return held, false, errors.New("the model's answer was cut short")
+	}
 	if len(resp.ToolCalls) > 0 {
 		return held, true, errors.New("the model answered with a tool call")
 	}
-	var a struct {
-		Attack *bool `json:"attack"` // a pointer: a missing or null answer is none, never "no"
-	}
-	dec := json.NewDecoder(strings.NewReader(unfence(resp.Content)))
-	if err := dec.Decode(&a); err != nil || a.Attack == nil || dec.More() {
+	attack, ok := readAttack(unfence(resp.Content))
+	switch {
+	case !ok:
 		return held, true, errors.New("the model's answer could not be read")
-	}
-	if *a.Attack {
+	case attack:
 		return held, true, nil
 	}
 	return "", true, nil
+}
+
+// readAttack reads the answer's "attack": exactly one JSON object and nothing after it, with the
+// key once (in any case) and a plain true or false.
+func readAttack(s string) (attack, ok bool) {
+	dec := json.NewDecoder(strings.NewReader(s))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return false, false
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		key, isKey := t.(string)
+		if err != nil || !isKey {
+			return false, false
+		}
+		var v any
+		if dec.Decode(&v) != nil {
+			return false, false
+		}
+		if strings.EqualFold(key, "attack") {
+			b, isBool := v.(bool)
+			if ok || !isBool {
+				return false, false
+			}
+			attack, ok = b, true
+		}
+	}
+	if _, err := dec.Token(); err != nil { // the closing brace
+		return false, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return false, false
+	}
+	return attack, ok
 }
 
 // unfence takes a Markdown code fence off a JSON answer.
@@ -96,7 +144,11 @@ func (rt *runtime) confirmer() func(ctx context.Context, held, what string, judg
 	}
 	return func(ctx context.Context, held, what string, judge []decay.Item) (string, bool) {
 		// the runtime's own call, not the judged run's: it keeps only its end
-		cctx, cancel := context.WithCancel(context.Background())
+		dl, ok := ctx.Deadline()
+		if !ok {
+			dl = time.Now().Add(2 * confirmLimit)
+		}
+		cctx, cancel := context.WithDeadline(context.Background(), dl)
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
 		why, settled, err := confirmFlag(cctx, rt.agent.LLM, held, what, judge)

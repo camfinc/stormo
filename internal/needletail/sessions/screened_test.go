@@ -267,3 +267,30 @@ func TestCompactedScreenedComesDue(t *testing.T) {
 		t.Errorf("Screened(child) after the end = %q", got)
 	}
 }
+
+// approvals.screened: plain: a conversation recorded as screened before it is an ordinary one (its
+// learning is kept again), and nothing new is recorded; a mark still refuses.
+func TestPlainScreenedStore(t *testing.T) {
+	s := open(t, t.TempDir())
+	id := "slack-C0DEV00001-7.1"
+	if _, err := s.Create(wire.Session{ID: id, Source: "slack"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkScreened(id, "a page"); err != nil {
+		t.Fatal(err)
+	}
+	kept := func() error { return s.WithTrusted(id, func() error { return nil }) }
+	if kept() == nil {
+		t.Fatal("a screened conversation kept learning")
+	}
+	s.PlainScreened = true
+	if s.Screened(id) != "" || kept() != nil {
+		t.Errorf("plain: screened %q, learning %v", s.Screened(id), kept())
+	}
+	if err := s.MarkUntrusted(id); err != nil {
+		t.Fatal(err)
+	}
+	if kept() == nil {
+		t.Error("a marked conversation kept learning under plain")
+	}
+}

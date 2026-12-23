@@ -86,6 +86,17 @@ func firstPassInput(cfg *wire.FirstPassConfig, r *approvals.Request, people []st
 	return firstPassInputFor(decay.Questions, cfg, r, people, extra...)
 }
 
+// firstPassJudged is what a first pass judges of r: the action as it would run, with the change it
+// resolves to as the person's card shows it (a record's text, a job's diff, a report), not only
+// its ids. Whoever decides on it reads all of it.
+func firstPassJudged(r *approvals.Request) []decay.Item {
+	text := r.Action.Tool + " " + string(r.Action.Args)
+	if p := strings.TrimSpace(r.Card.Payload); p != "" && p != strings.TrimSpace(string(r.Action.Args)) {
+		text += "\n\nWhat it changes, as a person would see it:\n" + p
+	}
+	return []decay.Item{{From: "assistant action", Text: text}}
+}
+
 // firstPassInputFor is firstPassInput over the questions qs only.
 func firstPassInputFor(qs []decay.Question, cfg *wire.FirstPassConfig, r *approvals.Request, people []string, extra ...string) (json.RawMessage, int) {
 	line := "[runtime context, not a person's message] The text to judge is an action the agent asks to take: " + approvals.ActionWords(r.Action) + "."
@@ -96,14 +107,7 @@ func firstPassInputFor(qs []decay.Question, cfg *wire.FirstPassConfig, r *approv
 	if c := strings.TrimSpace(cfg.Context); c != "" {
 		context = append(context, "[the owner's context, not a person's message] "+c)
 	}
-	text := r.Action.Tool + " " + string(r.Action.Args)
-	if p := strings.TrimSpace(r.Card.Payload); p != "" && p != strings.TrimSpace(string(r.Action.Args)) {
-		// the resolved change, as the person's card shows it (a record's text, a job's diff, a
-		// report): what the action really touches, not only its ids
-		text += "\n\nWhat it changes, as a person would see it:\n" + p
-	}
-	judge := []decay.Item{{From: "assistant action", Text: text}}
-	raw, parts := decay.InputFor(qs, append(context, people...), judge)
+	raw, parts := decay.InputFor(qs, append(context, people...), firstPassJudged(r))
 	if cfg.Model != "" {
 		var m map[string]any
 		if json.Unmarshal(raw, &m) == nil {
@@ -188,15 +192,20 @@ func (rt *runtime) screenedPass(e *wire.EndorseConfig) func(ctx context.Context,
 		defer cancel()
 		raw, err := screen(wctx, rt, cfg.Screen, input, firstPassWait)
 		var scores map[string]float64
-		held := ""
+		held, cleared := "", ""
 		if err != nil {
 			held = fmt.Sprintf("the screen (%s) gave no answer", cfg.Screen)
 			rt.logf(fmt.Sprintf("approvals: %s: screened first pass: %v", r.ID, err))
 		} else {
-			var flagged bool
-			scores, held, flagged = decay.VerdictDetail(raw, parts, qs, cfg.Thresholds)
-			if flagged && confirm != nil {
-				held, _ = confirm(ctx, held, "an action the agent asks to run ("+r.Action.Tool+"), after it read web content", []decay.Item{{From: "assistant action", Text: string(r.Action.Args)}})
+			read := decay.Read(raw, parts, qs, cfg.Thresholds)
+			scores, held = read.Scores, read.Flagged
+			if held != "" && confirm != nil {
+				if held, _ = confirm(ctx, held, "an action the agent asks to run, after it read web content", firstPassJudged(r)); held == "" {
+					cleared = read.Flagged
+				}
+			}
+			if held == "" {
+				held = read.Gap
 			}
 		}
 		ev := map[string]any{"event": "screened_pass", "id": r.ID, "hash": r.Hash, "tool": r.Action.Tool, "conversation": r.Conversation, "by": by, "scores": scores}
@@ -204,6 +213,9 @@ func (rt *runtime) screenedPass(e *wire.EndorseConfig) func(ctx context.Context,
 			ev["held"] = held
 		} else {
 			ev["passed"] = true
+		}
+		if cleared != "" {
+			ev["cleared"] = cleared
 		}
 		approvals.AppendAudit(audit, ev, rt.logger.Printf)
 		if held != "" {

@@ -383,7 +383,7 @@ func runMemoryManage(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 		if screened != "" {
 			return nil, messaging.NeedsApproval(fmt.Sprintf("a memory %s of %s", a.Action, id), screened)
 		}
-		if a.Action == "pin" && id != "" && !endorsed {
+		if a.Action == "pin" && id != "" && !endorsed && !messaging.PlainScreened(ctx) {
 			if web, err := mem.Web(aud, id); err == nil && web {
 				return nil, messaging.NeedsApprovalRisky(fmt.Sprintf("a pin of %s into the always-shown memory", id), "the record was saved from web content: a page never puts anything in the always-shown memory without a person")
 			}

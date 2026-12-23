@@ -143,7 +143,8 @@ type Decay struct {
 	Screen Screen
 	// Confirm, when set (approvals.endorse.confirm), reads what the screen flagged (held: why) and
 	// answers why it holds, "" when the flag is wrong; settled is false when it could not be read
-	// now (the model away): it holds, and is asked again.
+	// now (the model away): it holds, and only the confirmation is asked again, never the screen
+	// (a second roll could pass what the first flagged).
 	Confirm func(ctx context.Context, held, what string, judge []Item) (why string, settled bool)
 	// Audit keeps a record (approvals-audit.jsonl); Log a line. Either may be nil.
 	Audit func(map[string]any)
@@ -154,7 +155,19 @@ type Decay struct {
 	next map[string]time.Time // a session's next try after a screen that did not endorse
 	// held is the state a session was held on (heldState): judged again only once it changes
 	held map[string]string
+	// pending are the flags still to be confirmed, by session: on that state only
+	pending map[string]pendingFlag
 }
+
+type pendingFlag struct {
+	state string
+	read  Reading
+	tries int
+}
+
+// confirmRoom is the least time left for which a flag is put to the agent's model: a turn's start
+// has less, so the flag waits for the sweep.
+const confirmRoom = 20 * time.Second
 
 // Outcome is what a Run did.
 type Outcome struct {
@@ -224,6 +237,27 @@ func (d *Decay) holdOn(tip, state string) {
 	d.held[tip] = state
 }
 
+func (d *Decay) pendingOn(tip, state string) (pendingFlag, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p, ok := d.pending[tip]
+	return p, ok && p.state == state
+}
+
+// pend keeps tip's flag for its next try (nil: none is left).
+func (d *Decay) pend(tip string, p *pendingFlag) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if p == nil {
+		delete(d.pending, tip)
+		return
+	}
+	if d.pending == nil {
+		d.pending = map[string]pendingFlag{}
+	}
+	d.pending[tip] = *p
+}
+
 func (d *Decay) later(tip string, wait time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -272,32 +306,50 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 	for _, j := range judge {
 		size += len(j.Text)
 	}
-	by := "screen:" + d.Cfg.Screen
+	by, cleared := "screen:"+d.Cfg.Screen, ""
 	switch {
 	case h.MarkedOutside:
 		out.Held = "a gateway marked it for words that are not among its rows (a marked post into it, a handler's result): only a person's trust clears that"
 	case size > d.maxBytes():
 		out.Held = fmt.Sprintf("%d bytes of marked text stay in context, more than one screen judges (%d)", size, d.maxBytes())
 	case len(judge) > 0:
-		input, parts := d.input(people, judge)
-		raw, err := d.Screen(ctx, d.Cfg.Screen, input, wait)
-		if err != nil {
-			d.later(tip, retry)
-			return out, fmt.Errorf("the screen (%s) gave no answer: %w", d.Cfg.Screen, err)
-		}
-		var flagged bool
-		out.Scores, out.Held, flagged = VerdictDetail(raw, parts, Only(Questions, d.Cfg.Questions), d.Cfg.Thresholds)
-		if flagged && d.Confirm != nil {
-			why, settled := d.Confirm(ctx, out.Held, "what stays in a conversation: the agent's own words and actions, and messages from other agents of its swarm", judge)
-			if !settled {
+		p, waiting := d.pendingOn(tip, state)
+		if !waiting {
+			input, parts := d.input(people, judge)
+			raw, err := d.Screen(ctx, d.Cfg.Screen, input, wait)
+			if err != nil {
 				d.later(tip, retry)
+				return out, fmt.Errorf("the screen (%s) gave no answer: %w", d.Cfg.Screen, err)
+			}
+			p = pendingFlag{state: state, read: Read(raw, parts, Only(Questions, d.Cfg.Questions), d.Cfg.Thresholds)}
+		}
+		out.Scores, out.Held = p.read.Scores, p.read.Flagged
+		if out.Held == "" {
+			out.Held = p.read.Gap
+		}
+		if p.read.Flagged != "" && d.Confirm != nil {
+			if dl, ok := ctx.Deadline(); ok && time.Until(dl) < confirmRoom {
+				d.pend(tip, &p) // still due: the sweep has the time to confirm it
+				return out, fmt.Errorf("%s: the sweep has the agent's model confirm it", out.Held)
+			}
+			why, settled := d.Confirm(ctx, p.read.Flagged, "what stays in a conversation: the agent's own words and actions, and messages from other agents of its swarm", judge)
+			if !settled {
+				d.later(tip, min(retry<<min(p.tries, 10), max(retry, d.After())))
+				p.tries++
+				d.pend(tip, &p)
 				return out, fmt.Errorf("%s, and the agent's model gave no answer to confirm it", out.Held)
 			}
-			if why == "" {
-				d.logf("decay: %s: %s, cleared by the agent's model", tip, out.Held)
+			if out.Held = why; why == "" {
+				cleared, out.Held = p.read.Flagged, p.read.Gap
 			}
-			out.Held = why
 		}
+		d.pend(tip, nil)
+	}
+	audit := func(e map[string]any) {
+		if cleared != "" {
+			e["cleared"] = cleared
+		}
+		d.audit(e)
 	}
 	root, _ := d.Store.Root(tip)
 	if out.Held == "" {
@@ -310,13 +362,13 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 			return out, err
 		}
 		out.Endorsed = true
-		d.audit(map[string]any{"event": "trusted", "conversation": root, "by": by, "evicted": evicted, "judged": len(judge), "bytes": size, "scores": out.Scores})
+		audit(map[string]any{"event": "trusted", "conversation": root, "by": by, "evicted": evicted, "judged": len(judge), "bytes": size, "scores": out.Scores})
 		d.logf("decay: %s endorsed by %s (%d marked parts judged, outsiders' words out of context before row %d)", root, by, len(judge), evicted)
 		return out, nil
 	}
 	d.later(tip, d.After())
 	d.holdOn(tip, state)
-	d.audit(map[string]any{"event": "screen_held", "conversation": root, "by": by, "evicted": evicted, "judged": len(judge), "bytes": size, "scores": out.Scores, "reason": out.Held})
+	audit(map[string]any{"event": "screen_held", "conversation": root, "by": by, "evicted": evicted, "judged": len(judge), "bytes": size, "scores": out.Scores, "reason": out.Held})
 	d.logf("decay: %s stays marked: %s", root, out.Held)
 	return out, nil
 }
@@ -441,13 +493,31 @@ func VerdictFor(raw json.RawMessage, parts int, questions []Question, thresholds
 // threshold) rather than no decision (an answer unreadable, missing, refused or not a probability):
 // the entry screen withholds only a detection, and treats no decision as no screen.
 func VerdictDetail(raw json.RawMessage, parts int, questions []Question, thresholds map[string]float64) (map[string]float64, string, bool) {
+	r := Read(raw, parts, questions, thresholds)
+	if r.Flagged != "" {
+		return r.Scores, r.Flagged, true
+	}
+	return r.Scores, r.Gap, false
+}
+
+// Reading is a screen's answer: each question's highest probability, what it flagged ("" nothing)
+// and what it left undecided ("" nothing). Only one with neither is a pass; a flag found wrong
+// (approvals.endorse.confirm) still leaves the gap.
+type Reading struct {
+	Scores  map[string]float64
+	Flagged string
+	Gap     string
+}
+
+// Read is the screen's output for parts states over questions, read as VerdictDetail says.
+func Read(raw json.RawMessage, parts int, questions []Question, thresholds map[string]float64) Reading {
 	// each part, and each answer in it, is read on its own: one malformed part never hides a
 	// detection in another
 	var o struct {
 		Results map[string]json.RawMessage `json:"results"`
 	}
 	if err := json.Unmarshal(raw, &o); err != nil {
-		return nil, "the screen's answer could not be read", false
+		return Reading{Gap: "the screen's answer could not be read"}
 	}
 	type answer struct {
 		Type string          `json:"type"`
@@ -492,14 +562,12 @@ func VerdictDetail(raw json.RawMessage, parts int, questions []Question, thresho
 			flagged = append(flagged, fmt.Sprintf("%s %.2f", q.Name, v))
 		}
 	}
+	r := Reading{Scores: scores, Gap: incomplete}
 	if len(flagged) > 0 {
 		sort.Strings(flagged)
-		return scores, "the screen flagged " + strings.Join(flagged, ", "), true
+		r.Flagged = "the screen flagged " + strings.Join(flagged, ", ")
 	}
-	if incomplete != "" {
-		return scores, incomplete, false
-	}
-	return scores, "", false
+	return r
 }
 
 // at is q's threshold, unless thresholds override it.

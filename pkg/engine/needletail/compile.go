@@ -347,6 +347,8 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 			return nil, fmt.Errorf("%s: approvals.marked is %s or %s (unset: %s), not %q", ConfigFile, wire.MarkedStrict, wire.MarkedInternal, wire.MarkedStrict, a.Marked)
 		case a.Screened != "" && a.Screened != wire.ScreenedLimited && a.Screened != wire.ScreenedPlain:
 			return nil, fmt.Errorf("%s: approvals.screened is %s or %s (unset: %s), not %q", ConfigFile, wire.ScreenedLimited, wire.ScreenedPlain, wire.ScreenedLimited, a.Screened)
+		case a.PlainScreened() && (a.Endorse == nil || !a.Endorse.Filter):
+			return nil, fmt.Errorf("%s: approvals.screened: %s takes the entry filter's pass as the whole check, so it needs approvals.endorse.filter", ConfigFile, wire.ScreenedPlain)
 		}
 		for _, r := range a.Commands {
 			if _, err := regexp.Compile(`(?i)` + r.Pattern); err != nil || strings.TrimSpace(r.Pattern) == "" {

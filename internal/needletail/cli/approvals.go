@@ -369,6 +369,9 @@ func (rt *runtime) runApproved(ctx context.Context, r *approvals.Request) (strin
 	env := rt.agent.Env
 	env.Session = session
 	ctx = messaging.WithSession(messaging.WithQuarantine(ctx, nil), session)
+	if rt.store.PlainScreened {
+		ctx = messaging.WithPlainScreened(ctx)
+	}
 	if r.Action.Filtered {
 		ctx = messaging.WithFiltered(ctx) // posted exactly as approved: before_send already ran
 	}
