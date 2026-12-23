@@ -1497,7 +1497,8 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 	if o.pause != "" {
 		o.text = fmt.Sprintf("⚠ Job '%s' was paused: %s", j.Name(), o.pause)
 	}
-	report := o // what is delivered: a look that closes its job adds why
+	report := o          // what is delivered: a look that closes its job adds why
+	var failure *outcome // and its failure, when failures have their own lane
 	var seen *Job
 	if steered(j) && o.pause == "" {
 		// settled on the job as it is now: a conversation may have changed it meanwhile
@@ -1507,13 +1508,16 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 		if seen == nil || !steered(seen) {
 			seen = nil
 		} else if decision = settleLook(seen, j, decision, decided, o.failed(), now); decision.done {
-			report = closing(j, o, decision)
+			report, failure = closing(j, o, decision)
 		}
 	}
 	deliveryErr, heldNote := "", ""
 	reported := report.text != "" && (report.status == wire.StatusOK || report.failed())
 	if reported {
 		deliveryErr, heldNote = s.deliver(ctx, j, report)
+	}
+	if failure != nil && deliveryErr == "" && heldNote == "" {
+		deliveryErr, heldNote = s.deliver(ctx, j, *failure)
 	}
 	// only a job the agent made pauses on held reports: a repo job's state is agent.yaml's (a
 	// rehydrate would undo the pause), and under marked: internal its reports are not held
@@ -1646,7 +1650,10 @@ func (s *Scheduler) rerun(j *Job, o outcome, now time.Time, settle func() bool) 
 			at = next
 		}
 		if steered(live) && rescheduled(live, j) && !requested {
-			return true, nil // a conversation set its next look meanwhile: that stands
+			if next, ok := parseStamp(live.Str("next_run_at")); ok {
+				at = next
+				return true, nil // a conversation set its next look meanwhile: that stands
+			}
 		}
 		live.Set("next_run_at", s.at(at))
 		live.Set(rerunKey, s.at(at))

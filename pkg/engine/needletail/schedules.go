@@ -432,12 +432,14 @@ func overlayDefinition(live, base json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	// a job that steers itself (a goal) picked its own dates since the repo took it: they, its looks
-	// and its close stand; the repo can still switch it off
-	var goal string
+	// and its close stand; the repo still switches an open one off and on
+	var goal, state string
 	_ = json.Unmarshal(lObj["goal"], &goal)
-	steers := goal != "" && string(bytes.TrimSpace(bObj["enabled"])) != "false"
+	_ = json.Unmarshal(lObj["state"], &state)
+	steers, closed := goal != "", state == "completed"
 	for _, k := range bKeys {
-		if !definitionKeys[k] || steers && (k == "schedule" || k == "schedule_display" || k == "enabled" || k == "state" || k == "paused_reason") {
+		if !definitionKeys[k] || steers && (k == "schedule" || k == "schedule_display") ||
+			steers && closed && (k == "enabled" || k == "state" || k == "paused_reason") {
 			continue
 		}
 		if _, ok := lObj[k]; !ok {

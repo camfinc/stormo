@@ -72,7 +72,8 @@ proposal for review. (Needletail never lets the agent change what a repo job run
   run's `why` is added to its report, or is the report when the run was silent. A run marked untrusted
   cannot plan or write notes (as `schedule_recheck`), and screened web content stays with the job. A look
   the runtime cut short counts and is followed by one 15 minutes later, told that the last may have
-  reported already (a cut last look gets one more, once). A date, notes, goal or limits a conversation changes during a look are kept, and that look closes nothing. A closed one opens
+  reported already (a cut last look gets one more, once). A date, notes, goal or limits a conversation changes during a look are kept, and that look closes
+  nothing the change concerns (an end date moved closer is the next look). A closed one opens
   again when it is updated with a `schedule`; it is never proposed for agent.yaml, and does not expire.
   On the job: `goal`, `goal_notes`, `next_check`, `goal_until`, `goal_closed` (additive; its `schedule` is
   the next look as `once`, so an older runtime runs it once and completes it).

@@ -20,6 +20,7 @@ type steerRig struct {
 	id   string
 	last map[string]any // the last next_look result
 	bad  bool           // it was refused
+	then func()         // runs after the look decided, before it ends
 }
 
 // newSteerRig has one self-steering job, its first look 2026-10-22 09:00.
@@ -61,6 +62,9 @@ func (r *steerRig) look(args map[string]any, reply string) string {
 	r.advance(next.Sub(r.s.o.Now()))
 	reg := tools.NewRegistry(r.s.NextLookToolDef())
 	r.turns.onCtx = func(ctx context.Context) {
+		if r.then != nil {
+			defer r.then()
+		}
 		if args == nil {
 			return
 		}
@@ -417,5 +421,58 @@ func TestSteerLeavesRecurringJobsAlone(t *testing.T) {
 	}
 	if times, done := r.job(r.id).Repeat(); times != 3 || done != 0 || !r.job(r.id).Enabled() {
 		t.Fatalf("a dead job: %d of %d", done, times)
+	}
+}
+
+// A last look told to close does not when a conversation gave it room meanwhile, and what it
+// concluded reaches the next one; an end date moved closer is the next look, not a close.
+func TestSteeredRoomGivenOrTakenWhileItRuns(t *testing.T) {
+	r := newSteerRig(t, map[string]any{"repeat": 1})
+	r.during(map[string]any{"repeat": 6})
+	r.look(map[string]any{"done": true, "why": "Still not on sale."}, "[SILENT]")
+	r.wantNext("2026-10-22T10:00:00Z")
+	if c := r.job(r.id).Str("next_check"); !strings.Contains(c, "Still not on sale.") {
+		t.Fatalf("its reason is lost: %q", c)
+	}
+	for name, change := range map[string]map[string]any{
+		"until":           {"until": "2026-11-10 09:00"},
+		"until and notes": {"until": "2026-11-10 09:00", "notes": "News."},
+	} {
+		r := newSteerRig(t, nil)
+		r.during(change)
+		r.then, r.turns.onTurn = r.turns.onTurn, nil // once it picked a date
+		r.look(map[string]any{"at": "2026-11-20 10:00", "check": "x"}, "[SILENT]")
+		if got := r.job(r.id).Str("next_run_at"); got != "2026-11-10T09:00:00Z" {
+			t.Errorf("%s: %q, %q", name, got, r.job(r.id).Str("goal_closed"))
+		}
+	}
+	// a run asked for early that decides nothing keeps the planned date, whatever changed
+	r = newSteerRig(t, nil)
+	r.look(map[string]any{"at": "2026-11-20 10:00", "check": "x"}, "[SILENT]")
+	r.cron(map[string]any{"action": "run", "job_id": r.id})
+	r.during(map[string]any{"notes": "News."})
+	r.look(nil, "[SILENT]")
+	r.wantNext("2026-11-20T10:00:00Z")
+}
+
+// Each lane hears its part when a last look fails; a job past 24 looks (a cut one) still updates.
+func TestSteeredFailureLaneAndExtraLook(t *testing.T) {
+	r := newSteerRig(t, map[string]any{"repeat": 1, "failure_deliver": "slack:C0000000008"})
+	r.look(nil, "!err")
+	var got []string
+	for _, d := range r.sink.got {
+		got = append(got, d.Target.String()+" "+d.Text)
+	}
+	if len(got) != 2 || !strings.Contains(got[0], "C0000000009 ✓") || !strings.Contains(got[1], "C0000000008 ⚠") {
+		t.Fatalf("delivered: %q", got)
+	}
+	r = newSteerRig(t, map[string]any{"repeat": MaxLooks})
+	_ = r.s.mutate(func(f *File) (bool, error) {
+		f.Find(r.id).SetCompleted(MaxLooks - 1)
+		r.s.cutLook(f.Find(r.id), r.s.o.Now())
+		return true, nil
+	})
+	if out := r.cron(map[string]any{"action": "update", "job_id": r.id, "notes": "News."}); out["failed"] == true {
+		t.Fatalf("notes refused: %v", out)
 	}
 }

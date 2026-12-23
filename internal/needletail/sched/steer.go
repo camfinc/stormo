@@ -223,61 +223,71 @@ func rescheduled(live, ran *Job) bool {
 // settleLook is what the live job does after a look: the run's decision, or, when it made none
 // (or failed), another look a day later (its planned date when that is still ahead: a run asked
 // for early); closed once its looks are used or its end date leaves no room for another. The
-// limits are the live job's: a conversation may have moved them meanwhile.
+// limits are the live job's: a conversation may have moved them meanwhile, and what it changed
+// gets a look of its own before anything closes.
 func settleLook(live, ran *Job, d look, decided, failed bool, now time.Time) look {
 	if !decided || failed && d.done {
 		// a failed run finishes nothing
 		d = look{check: live.Str("next_check"), screened: d.screened}
 	}
-	if changedInLook(live, ran) {
-		if d.done {
-			d.done, d.why = false, ""
-			d.at = now.Add(MinLookGap) // what changed gets its own look
-		} else if d.at.IsZero() {
-			d.at = now.Add(lookFallback)
-		}
-		return d
+	changed := changedInLook(live, ran)
+	if d.done && (changed || lastLook(ran, now) && !lastLook(live, now)) {
+		d = d.keptOpen(now)
 	}
 	if d.done {
 		return d
 	}
-	limit := ""
+	why := ""
 	if failed {
-		limit = "; its last look failed"
+		why = "; its last look failed"
 	}
-	times, done := live.Repeat()
-	if times > 0 && done+1 >= times {
-		d.done, d.why = true, fmt.Sprintf("closed after its %d looks, its goal not reported as met%s", times, limit)
+	if times, done := live.Repeat(); times > 0 && done+1 >= times && !changed {
+		d.done, d.why = true, fmt.Sprintf("closed after its %d looks, its goal not reported as met%s", times, why)
 		return d
 	}
-	until := lookUntil(live)
 	switch planned, err := time.Parse(time.RFC3339, live.Schedule().RunAt); {
 	case d.at.IsZero() && err == nil && planned.After(now):
 		d.at = planned
 	case d.at.IsZero():
 		d.at = now.Add(lookFallback)
-		if !until.IsZero() && d.at.After(until) && until.Sub(now) >= MinLookGap {
-			d.at = until
-		}
 	case !d.at.After(now):
 		d.at = now.Add(lookAfterCut) // the look outlasted the date it picked
 	}
-	if !until.IsZero() && d.at.After(until) {
-		d.done, d.why = true, "closed at its end date, its goal not reported as met"+limit
+	if until := lookUntil(live); !until.IsZero() && d.at.After(until) {
+		switch {
+		case until.Sub(now) >= MinLookGap:
+			d.at = until
+		case changed:
+			d.at = now.Add(MinLookGap) // its last: lastLook says so
+		default:
+			d.done, d.why = true, "closed at its end date, its goal not reported as met"+why
+		}
 	}
 	return d
 }
 
-// closing is what is delivered when a look closes its job: the closing line always reaches the
-// job's reader, even when the run had nothing to say, or failed with failures going elsewhere.
-func closing(j *Job, o outcome, d look) outcome {
+// keptOpen is a decision to close that does not stand, because a conversation changed the job
+// under it: the next look is soon, and is told what the last one concluded.
+func (d look) keptOpen(now time.Time) look {
+	return look{at: now.Add(MinLookGap), notes: d.notes, screened: d.screened,
+		check: "The last look wanted to close the job (" + d.why + "), but it was changed meanwhile: see what still holds."}
+}
+
+// closing splits what a look that closes its job delivers: to the job's reader, always with why
+// it closed, and, when the run failed and failures go elsewhere, that failure to their own lane.
+func closing(j *Job, o outcome, d look) (report outcome, failure *outcome) {
 	line := "✓ " + j.Name() + ": " + d.why
-	if o.text != "" && (o.status == wire.StatusOK || o.failed() && strings.TrimSpace(j.Str("failure_deliver")) == "") {
+	apart := o.failed() && strings.TrimSpace(j.Str("failure_deliver")) != ""
+	if o.text != "" && (o.status == wire.StatusOK || o.failed()) && !apart {
 		o.text = strings.TrimRight(o.text, "\n") + "\n\n" + line
-		return o
+		return o, nil
 	}
-	o.status, o.text = wire.StatusOK, line
-	return o
+	report = o
+	report.status, report.text = wire.StatusOK, line
+	if apart {
+		failure = &o
+	}
+	return report, failure
 }
 
 // applyLook writes a look's settled decision on the live job. ran is the job as the run started
@@ -285,7 +295,7 @@ func closing(j *Job, o outcome, d look) outcome {
 // meanwhile are kept, and a job changed since it was settled as closed stays open.
 func (s *Scheduler) applyLook(live, ran, seen *Job, d look, requested bool, now time.Time) {
 	if d.done && changedInLook(live, seen) {
-		d.done, d.at = false, now.Add(MinLookGap)
+		d = d.keptOpen(now)
 	}
 	if d.notes != nil {
 		notes := *d.notes
@@ -307,10 +317,10 @@ func (s *Scheduler) applyLook(live, ran, seen *Job, d look, requested bool, now 
 	}
 	if !rescheduled(live, ran) {
 		s.setLook(live, d.at)
-		live.Set("next_check", nullable(d.check))
 	} else if t, err := s.nextRun(live, now); err == nil {
 		live.Set("next_run_at", s.at(t))
 	}
+	live.Set("next_check", nullable(d.check))
 	if requested {
 		live.Set("next_run_at", s.at(now))
 		live.Set("run_now", true)
@@ -407,7 +417,7 @@ func (s *Scheduler) applySteer(j *Job, a cronArgs, now time.Time, was, steer boo
 	}
 	if j.Str("state") == "completed" && a.Schedule != nil {
 		// a new date opens a closed one (or a finished one-time job) again, with its looks afresh
-		done = 0
+		times, done = min(times, MaxLooks), 0 // a cut last look may have had one more
 		j.Set("state", "scheduled")
 		j.Set("enabled", true)
 		j.Set("goal_closed", nil)
@@ -419,7 +429,7 @@ func (s *Scheduler) applySteer(j *Job, a cronArgs, now time.Time, was, steer boo
 	if a.Repeat != nil {
 		times = *a.Repeat
 	}
-	if times < 1 || times > MaxLooks {
+	if a.Repeat != nil && (times < 1 || times > MaxLooks) {
 		return fmt.Errorf("repeat is the most looks a job with a goal may take: 1 to %d (default %d)", MaxLooks, DefaultLooks)
 	}
 	if times <= done && j.Str("state") != "completed" {
