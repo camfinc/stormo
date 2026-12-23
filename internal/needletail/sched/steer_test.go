@@ -248,3 +248,41 @@ func TestSteerFromAndToOneTime(t *testing.T) {
 		t.Fatalf("back to one-time: %v", r.job(id).raw)
 	}
 }
+
+// Jobs with a goal have their own limit, beside the agent's other jobs'.
+func TestSteeredJobsHaveTheirOwnLimit(t *testing.T) {
+	r := newSteerRig(t, nil)
+	make := func(goal string) (string, bool) {
+		args := map[string]any{"action": "create", "prompt": "x", "schedule": "once at 2026-11-01 09:00"}
+		if goal != "" {
+			args["goal"] = goal
+		}
+		out := r.cron(args)
+		if out["failed"] == true {
+			return "", false
+		}
+		return out["job"].(map[string]any)["job_id"].(string), true
+	}
+	var plain string
+	for range MaxAgentJobs {
+		id, ok := make("")
+		if !ok {
+			t.Fatal("a plain job refused under the limit")
+		}
+		plain = id
+	}
+	if _, ok := make(""); ok {
+		t.Fatal("over the plain limit")
+	}
+	for range MaxGoalJobs - 1 { // the rig has one
+		if _, ok := make("g"); !ok {
+			t.Fatal("a goal refused under the limit")
+		}
+	}
+	if _, ok := make("g"); ok {
+		t.Fatal("over the goal limit")
+	}
+	if out := r.cron(map[string]any{"action": "update", "job_id": plain, "goal": "g"}); out["failed"] != true || steered(r.job(plain)) {
+		t.Fatalf("an update went past the limit: %v", out)
+	}
+}

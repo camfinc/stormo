@@ -226,15 +226,12 @@ func (s *Scheduler) recheck(parent, run string, a recheckArgs, screened string) 
 		}
 		took = true
 		day := now.In(s.loc()).Format("2006-01-02")
-		today, own := tomb.createdOn(day, s.loc()), 0
+		today, own := tomb.createdOn(day, s.loc()), s.ownJobs(f, false, "")
 		for _, j := range f.Jobs {
 			if strings.HasPrefix(j.Str("made_by"), "job:") {
 				if c, ok := parseStamp(j.Str("created_at")); ok && c.In(s.loc()).Format("2006-01-02") == day {
 					today++
 				}
-			}
-			if !s.trusted(j) && !finishedOnce(j) {
-				own++
 			}
 		}
 		if today >= MaxRunMadePerDay {

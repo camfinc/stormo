@@ -125,6 +125,7 @@ func (s *Scheduler) Tool(origin func(session string) json.RawMessage) tools.Tool
 // a prompt may be and how often a job may run.
 const (
 	MaxAgentJobs   = 20
+	MaxGoalJobs    = 40 // self-steering jobs, counted apart
 	MaxPromptBytes = 8 << 10
 	MinEvery       = 5 * time.Minute
 )
@@ -388,8 +389,15 @@ func (s *Scheduler) manage(a cronArgs, origin json.RawMessage, untrusted string)
 						"its schedule, repeat and targets can be updated, and it can be paused, resumed and run", a.JobID, strings.Join(fields, ", "))
 				}
 			}
+			held, was := !finishedOnce(j), steered(j)
 			if err := s.apply(j, a, now, false); err != nil {
 				return false, err
+			}
+			if !s.trusted(j) && !finishedOnce(j) && (!held || steered(j) != was) {
+				// it now takes a slot it did not hold: opened again, or given (or rid of) a goal
+				if err := s.slotFor(f, j); err != nil {
+					return false, err
+				}
 			}
 		}
 		if action == "update" || action == "remove" || action == "pause" {
@@ -466,16 +474,8 @@ func (s *Scheduler) create(a cronArgs, origin json.RawMessage) (any, error) {
 	}
 	err := s.mutate(func(f *File) (bool, error) {
 		pruneOnce(f, now)
-		n := 0
-		for _, x := range f.Jobs {
-			// the agent's own (not the repo's, even one promoted from its own), a finished
-			// one-time job aside: it is kept a while (its outcome, a dedupe) but holds no slot
-			if !s.trusted(x) && !finishedOnce(x) {
-				n++
-			}
-		}
-		if n >= MaxAgentJobs {
-			return false, fmt.Errorf("you have %d jobs of your own, the most there may be (%d): update or remove one first", n, MaxAgentJobs)
+		if err := s.slotFor(f, j); err != nil {
+			return false, err
 		}
 		f.Jobs = append(f.Jobs, j)
 		return true, nil
@@ -484,6 +484,34 @@ func (s *Scheduler) create(a cronArgs, origin json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"job": view(j), "note": "Created. It runs on its schedule in a fresh session; its final reply is delivered."}, nil
+}
+
+// ownJobs counts the agent's own jobs that hold a slot, with a goal or without, skip aside: not
+// the repo's (even one promoted from its own), nor a finished one-time job, kept a while for its
+// outcome and as a dedupe.
+func (s *Scheduler) ownJobs(f *File, goal bool, skip string) int {
+	n := 0
+	for _, x := range f.Jobs {
+		if !s.trusted(x) && !finishedOnce(x) && steered(x) == goal && x.ID() != skip {
+			n++
+		}
+	}
+	return n
+}
+
+// slotFor refuses j when the agent's own jobs of its kind are at their limit. Jobs with a goal
+// have their own: one per matter followed, each bounded in looks and time.
+func (s *Scheduler) slotFor(f *File, j *Job) error {
+	if steered(j) {
+		if n := s.ownJobs(f, true, j.ID()); n >= MaxGoalJobs {
+			return fmt.Errorf("you follow %d matters with a goal, the most there may be (%d): finish or remove one first", n, MaxGoalJobs)
+		}
+		return nil
+	}
+	if n := s.ownJobs(f, false, j.ID()); n >= MaxAgentJobs {
+		return fmt.Errorf("you have %d jobs of your own, the most there may be (%d): update or remove one first", n, MaxAgentJobs)
+	}
+	return nil
 }
 
 // OnceKeep is how long a finished one-time job the agent made stays listed (its outcome, its

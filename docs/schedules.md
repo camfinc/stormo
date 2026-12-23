@@ -67,7 +67,7 @@ proposal for review. (Needletail never lets the agent change what a repo job run
   date (1 hour to 400 days ahead) with what to check then, or `done` and why; either way it may rewrite
   the notes (2 KB, scanned as a prompt is). The decision is kept in memory and written as the run
   finishes, with its record. Bounds: `repeat` is its most looks (8 by default, at most 24) and `until`
-  its end date (400 days by default); the last look is told it is the last. A look that decides nothing, or
+  its end date (400 days by default); an agent has at most 40 of them, beside its 20 other jobs; the last look is told it is the last. A look that decides nothing, or
   fails, is followed by another a day later, and counts. A close always reaches the job's reader: the
   run's `why` is added to its report, or is the report when the run was silent. A run marked untrusted
   cannot plan or write notes (as `schedule_recheck`), and screened web content stays with the job. A look
