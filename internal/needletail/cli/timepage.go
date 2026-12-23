@@ -63,7 +63,7 @@ func timePage(g guide) string {
 		"- A runtime note tells you once, in the conversation the job was made in (all of them in the owner's), when a job fails 3 runs " +
 		"in a row, is auto-paused or holds a report: fix it (`cronjob_manage update`), pause it, or tell the person.\n\n")
 	b.WriteString("## Limits\n" +
-		"- 20 jobs of your own, and 40 more with a `goal` (a finished one-time job holds no slot and is removed 30 days after it ran); nothing recurs more often than " +
+		"- 20 jobs of your own, and 100 more with a `goal` (a finished one-time job holds no slot and is removed 30 days after it ran); nothing recurs more often than " +
 		"every 5 minutes; a job's prompt is at most 8 KB (long instructions go in a skill the job loads).\n" +
 		"- `follow_up`: 5 seconds to 30 days ahead, 20 pending per conversation; a follow-up's own turn cannot make another (use a one-time job).\n" +
 		"- A one-time job missed while you were down runs when you start, told it is late; missed by more than 7 days, it expires.\n")

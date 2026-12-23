@@ -272,6 +272,9 @@ func writeSchedules(dir string, live, repo []manifest.Schedule, scripts []runtim
 				continue // a one-time job of its own that ran: nothing left for agent.yaml to keep
 			}
 			runtime = append(runtime, s.ID)
+		} else if s.Steered {
+			// accepted before it got its goal: its dates are not a change to agent.yaml
+			s = repo[slices.IndexFunc(repo, func(r manifest.Schedule) bool { return r.ID == s.ID })]
 		}
 		kept = append(kept, s)
 	}

@@ -125,7 +125,7 @@ func (s *Scheduler) Tool(origin func(session string) json.RawMessage) tools.Tool
 // a prompt may be and how often a job may run.
 const (
 	MaxAgentJobs   = 20
-	MaxGoalJobs    = 40 // self-steering jobs, counted apart
+	MaxGoalJobs    = 100 // self-steering jobs, counted apart
 	MaxPromptBytes = 8 << 10
 	MinEvery       = 5 * time.Minute
 )
@@ -604,7 +604,7 @@ func (s *Scheduler) apply(j *Job, a cronArgs, now time.Time, creating bool) erro
 		var sch wire.JobSchedule
 		var err error
 		if IsOnce(*a.Schedule) {
-			if _, done := j.Repeat(); !creating && !steer && wasOnce && done > 0 {
+			if _, done := j.Repeat(); !creating && !steer && done > 0 {
 				return errors.New("this job has already run: a one-time time is set when it is made (create another job)")
 			}
 			sch, err = ParseOnce(*a.Schedule, now, s.o.Location)

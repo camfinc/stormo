@@ -210,35 +210,69 @@ func checkNotes(n string) (string, error) {
 	return n, nil
 }
 
-// settleLook is what the job does after a look: the run's decision, or, when it made none (or
-// failed), another look a day later; closed once its looks are used or its end date is reached.
-func settleLook(j *Job, d look, decided, failed bool, now time.Time) look {
+// changedInLook is whether a conversation changed what live is about, or when it looks, since ran
+// (the job as the look started it): the look did not know, so it closes nothing.
+func changedInLook(live, ran *Job) bool {
+	return live.Str("goal") != ran.Str("goal") || live.Str("goal_notes") != ran.Str("goal_notes") || rescheduled(live, ran)
+}
+
+func rescheduled(live, ran *Job) bool {
+	return string(live.raw["schedule"]) != string(ran.raw["schedule"])
+}
+
+// settleLook is what the live job does after a look: the run's decision, or, when it made none
+// (or failed), another look a day later (its planned date when that is still ahead: a run asked
+// for early); closed once its looks are used or its end date leaves no room for another. The
+// limits are the live job's: a conversation may have moved them meanwhile.
+func settleLook(live, ran *Job, d look, decided, failed bool, now time.Time) look {
 	if !decided || failed && d.done {
 		// a failed run finishes nothing
-		d = look{check: j.Str("next_check"), screened: d.screened}
+		d = look{check: live.Str("next_check"), screened: d.screened}
+	}
+	if changedInLook(live, ran) {
+		if d.done {
+			d.done, d.why = false, ""
+			d.at = now.Add(MinLookGap) // what changed gets its own look
+		} else if d.at.IsZero() {
+			d.at = now.Add(lookFallback)
+		}
+		return d
 	}
 	if d.done {
 		return d
 	}
-	times, done := j.Repeat()
+	limit := ""
+	if failed {
+		limit = "; its last look failed"
+	}
+	times, done := live.Repeat()
 	if times > 0 && done+1 >= times {
-		d.done, d.why = true, fmt.Sprintf("closed after its %d looks, its goal not reported as met", times)
+		d.done, d.why = true, fmt.Sprintf("closed after its %d looks, its goal not reported as met%s", times, limit)
 		return d
 	}
-	if d.at.IsZero() || !d.at.After(now) {
+	until := lookUntil(live)
+	switch planned, err := time.Parse(time.RFC3339, live.Schedule().RunAt); {
+	case d.at.IsZero() && err == nil && planned.After(now):
+		d.at = planned
+	case d.at.IsZero():
 		d.at = now.Add(lookFallback)
+		if !until.IsZero() && d.at.After(until) && until.Sub(now) >= MinLookGap {
+			d.at = until
+		}
+	case !d.at.After(now):
+		d.at = now.Add(lookAfterCut) // the look outlasted the date it picked
 	}
-	if until := lookUntil(j); !until.IsZero() && d.at.After(until) {
-		d.done, d.why = true, "closed at its end date, its goal not reported as met"
+	if !until.IsZero() && d.at.After(until) {
+		d.done, d.why = true, "closed at its end date, its goal not reported as met"+limit
 	}
 	return d
 }
 
-// closing is a look's outcome with the closing line its reader always gets, even when the run
-// itself had nothing to say.
+// closing is what is delivered when a look closes its job: the closing line always reaches the
+// job's reader, even when the run had nothing to say, or failed with failures going elsewhere.
 func closing(j *Job, o outcome, d look) outcome {
 	line := "✓ " + j.Name() + ": " + d.why
-	if o.text != "" && (o.status == wire.StatusOK || o.failed()) {
+	if o.text != "" && (o.status == wire.StatusOK || o.failed() && strings.TrimSpace(j.Str("failure_deliver")) == "") {
 		o.text = strings.TrimRight(o.text, "\n") + "\n\n" + line
 		return o
 	}
@@ -247,8 +281,12 @@ func closing(j *Job, o outcome, d look) outcome {
 }
 
 // applyLook writes a look's settled decision on the live job. ran is the job as the run started
-// it: a date or notes a conversation changed meanwhile are kept.
-func (s *Scheduler) applyLook(live, ran *Job, d look, requested bool, now time.Time) {
+// it, seen as it was when the decision was settled: a date or notes a conversation changed
+// meanwhile are kept, and a job changed since it was settled as closed stays open.
+func (s *Scheduler) applyLook(live, ran, seen *Job, d look, requested bool, now time.Time) {
+	if d.done && changedInLook(live, seen) {
+		d.done, d.at = false, now.Add(MinLookGap)
+	}
 	if d.notes != nil {
 		notes := *d.notes
 		if newer := live.Str("goal_notes"); newer != ran.Str("goal_notes") && newer != "" {
@@ -259,8 +297,7 @@ func (s *Scheduler) applyLook(live, ran *Job, d look, requested bool, now time.T
 	if d.screened != "" {
 		live.Set("screened", d.screened)
 	}
-	moved := string(live.raw["schedule"]) != string(ran.raw["schedule"])
-	if d.done && !moved && !requested {
+	if d.done {
 		live.Set("enabled", false)
 		live.Set("state", "completed")
 		live.Set("next_run_at", nil)
@@ -268,10 +305,7 @@ func (s *Scheduler) applyLook(live, ran *Job, d look, requested bool, now time.T
 		live.Set("goal_closed", d.why)
 		return
 	}
-	if !moved {
-		if d.done {
-			d.at = now // closed, but a run was asked for meanwhile: that one looks again
-		}
+	if !rescheduled(live, ran) {
 		s.setLook(live, d.at)
 		live.Set("next_check", nullable(d.check))
 	} else if t, err := s.nextRun(live, now); err == nil {
@@ -281,7 +315,7 @@ func (s *Scheduler) applyLook(live, ran *Job, d look, requested bool, now time.T
 		live.Set("next_run_at", s.at(now))
 		live.Set("run_now", true)
 	}
-	// a look still to come needs one left, whatever closed or moved meanwhile
+	// a look still to come needs one left
 	if times, done := live.Repeat(); times > 0 && done >= times {
 		live.Set("repeat", json.RawMessage(fmt.Sprintf(`{"times":%d,"completed":%d}`, done+1, done)))
 	}
@@ -297,17 +331,32 @@ func (s *Scheduler) setLook(j *Job, at time.Time) {
 const cutNote = "The last look was cut short by a restart and may have reported or asked something already: check before repeating it. "
 
 // cutLook settles a look the runtime cut short: it counts, and the job looks again soon, told so
-// (a plain one-time job is never run again: interruptOnce).
+// (a plain one-time job is never run again: interruptOnce), or at the date a conversation set
+// meanwhile. A cut last look gets one more, once, so its reader hears where it ended.
 func (s *Scheduler) cutLook(j *Job, now time.Time) {
+	j.Set("last_run_at", s.at(now))
 	times, done := j.Repeat()
 	if times > 0 && done+1 >= times {
-		interruptOnce(j, "interrupted: the runtime stopped during its last look")
-		j.Set("goal_closed", "its last look was interrupted")
-		return
+		if j.Bool("goal_extra") {
+			interruptOnce(j, "interrupted: the runtime stopped during its last look, twice")
+			j.Set("goal_closed", "its last look was interrupted")
+			return
+		}
+		j.Set("goal_extra", true)
+		times = done + 2
 	}
-	j.SetCompleted(done + 1)
-	s.setLook(j, now.Add(lookAfterCut))
+	j.Set("repeat", json.RawMessage(fmt.Sprintf(`{"times":%s,"completed":%d}`, timesJSON(times), done+1)))
+	if _, set := parseStamp(j.Str("next_run_at")); !set { // the run's start cleared it
+		s.setLook(j, now.Add(lookAfterCut))
+	}
 	j.Set("next_check", cutNote+strings.TrimPrefix(j.Str("next_check"), cutNote))
+}
+
+func timesJSON(times int) string {
+	if times <= 0 {
+		return "null"
+	}
+	return fmt.Sprint(times)
 }
 
 // applySteer sets what makes j steer itself from a create or update (a.Goal, a.Notes, a.Until,
@@ -318,11 +367,13 @@ func (s *Scheduler) applySteer(j *Job, a cronArgs, now time.Time, was, steer boo
 			return errors.New("notes and until are for a job with a goal: give it one")
 		}
 		if was {
-			for _, k := range []string{"goal", "goal_notes", "next_check", "goal_until", "goal_closed"} {
+			for _, k := range []string{"goal", "goal_notes", "next_check", "goal_until", "goal_closed", "goal_extra"} {
 				j.Set(k, nil)
 			}
 			if j.Schedule().Kind == "once" {
 				j.Set("repeat", json.RawMessage(`{"times":1,"completed":0}`))
+			} else {
+				j.SetCompleted(0) // its looks are not runs of the job it becomes
 			}
 		}
 		return nil
@@ -360,6 +411,7 @@ func (s *Scheduler) applySteer(j *Job, a cronArgs, now time.Time, was, steer boo
 		j.Set("state", "scheduled")
 		j.Set("enabled", true)
 		j.Set("goal_closed", nil)
+		j.Set("goal_extra", nil)
 		if a.Until == nil {
 			j.Set("goal_until", nil)
 		}

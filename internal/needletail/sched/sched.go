@@ -1497,16 +1497,23 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 	if o.pause != "" {
 		o.text = fmt.Sprintf("⚠ Job '%s' was paused: %s", j.Name(), o.pause)
 	}
-	steers := steered(j)
-	if steers && o.pause == "" {
-		if decision = settleLook(j, decision, decided, o.failed(), now); decision.done {
-			o = closing(j, o, decision)
+	report := o // what is delivered: a look that closes its job adds why
+	var seen *Job
+	if steered(j) && o.pause == "" {
+		// settled on the job as it is now: a conversation may have changed it meanwhile
+		if err := s.mutate(func(f *File) (bool, error) { seen = f.Find(id); return false, nil }); err != nil {
+			s.logf("job %s: %v", id, err)
+		}
+		if seen == nil || !steered(seen) {
+			seen = nil
+		} else if decision = settleLook(seen, j, decision, decided, o.failed(), now); decision.done {
+			report = closing(j, o, decision)
 		}
 	}
 	deliveryErr, heldNote := "", ""
-	reported := o.text != "" && (o.status == wire.StatusOK || o.failed())
+	reported := report.text != "" && (report.status == wire.StatusOK || report.failed())
 	if reported {
-		deliveryErr, heldNote = s.deliver(ctx, j, o)
+		deliveryErr, heldNote = s.deliver(ctx, j, report)
 	}
 	// only a job the agent made pauses on held reports: a repo job's state is agent.yaml's (a
 	// rehydrate would undo the pause), and under marked: internal its reports are not held
@@ -1569,12 +1576,17 @@ func (s *Scheduler) finish(ctx context.Context, j *Job, o outcome) {
 		times, completed := live.Repeat()
 		completed++
 		live.SetCompleted(completed)
-		stillSteers := steers && steered(live) && o.pause == ""
+		stillSteers := steered(live) && o.pause == ""
 		if stillSteers {
-			s.applyLook(live, j, decision, requested, now)
+			if seen == nil {
+				// given its goal while it ran as an ordinary job: that run was no look
+				seen, decision = live, look{at: now.Add(lookFallback), check: live.Str("next_check")}
+			}
+			s.applyLook(live, j, seen, decision, requested, now)
 		}
+		closed := stillSteers && live.Str("state") == "completed"
 		switch {
-		case o.pause == "" && ownJob && held >= heldPauseAt:
+		case o.pause == "" && ownJob && held >= heldPauseAt && !closed:
 			live.Set("enabled", false)
 			live.Set("state", "paused")
 			live.Set("paused_at", s.at(now))
@@ -1632,6 +1644,9 @@ func (s *Scheduler) rerun(j *Job, o outcome, now time.Time, settle func() bool) 
 			at = now
 		} else if ok && next.Before(at) {
 			at = next
+		}
+		if steered(live) && rescheduled(live, j) && !requested {
+			return true, nil // a conversation set its next look meanwhile: that stands
 		}
 		live.Set("next_run_at", s.at(at))
 		live.Set(rerunKey, s.at(at))

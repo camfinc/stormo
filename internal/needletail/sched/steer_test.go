@@ -192,7 +192,7 @@ func TestSteeredJobChangedWhileItRuns(t *testing.T) {
 	}
 }
 
-// A look a crash cut short counts and is followed by another soon, told so; the last one closes.
+// A look a crash cut short counts and is followed by another soon, told so, and someone hears of the end.
 func TestSteeredJobInterrupted(t *testing.T) {
 	r := newSteerRig(t, map[string]any{"repeat": 2})
 	crash := func() {
@@ -210,9 +210,10 @@ func TestSteeredJobInterrupted(t *testing.T) {
 	if !strings.Contains(r.s.steerHint(r.job(r.id)), "may have reported") {
 		t.Fatal("the next look is not told")
 	}
+	crash() // its last: one more, once
 	crash()
 	if j := r.job(r.id); j.Str("state") != "completed" {
-		t.Fatalf("its looks are used: %v", j.raw)
+		t.Fatalf("its looks are used: %s", r.state(r.id))
 	}
 	if k, _ := healthState(r.job(r.id)); k == "" {
 		t.Fatal("nobody is told")
@@ -284,5 +285,137 @@ func TestSteeredJobsHaveTheirOwnLimit(t *testing.T) {
 	}
 	if out := r.cron(map[string]any{"action": "update", "job_id": plain, "goal": "g"}); out["failed"] != true || steered(r.job(plain)) {
 		t.Fatalf("an update went past the limit: %v", out)
+	}
+}
+
+// during runs change on the job while its next look runs.
+func (r *steerRig) during(args map[string]any) {
+	args["action"], args["job_id"] = "update", r.id
+	r.turns.onTurn = func() {
+		if out := r.cron(args); out["failed"] == true {
+			r.t.Errorf("update: %v", out)
+		}
+	}
+}
+
+// Limits, a goal or notes a conversation changes during a look hold: it closes nothing.
+func TestSteeredLimitsAndGoalChangedWhileItRuns(t *testing.T) {
+	for name, c := range map[string]struct{ job, change, look map[string]any }{
+		"repeat": {map[string]any{"repeat": 1}, map[string]any{"repeat": 6}, map[string]any{"at": "2026-11-20 10:00", "check": "x"}},
+		"until":  {map[string]any{"until": "2026-10-22 09:30"}, map[string]any{"until": "2026-12-20 09:00"}, map[string]any{"at": "2026-11-20 10:00", "check": "x"}},
+		"goal":   {nil, map[string]any{"goal": "Another matter."}, map[string]any{"done": true, "why": "old goal met"}},
+		"notes":  {nil, map[string]any{"notes": "News."}, map[string]any{"done": true, "why": "old news"}},
+	} {
+		r := newSteerRig(t, c.job)
+		r.during(c.change)
+		r.look(c.look, "[SILENT]")
+		if j := r.job(r.id); r.bad || !j.Enabled() || j.Str("next_run_at") == "" || len(r.sink.texts()) != 0 {
+			t.Errorf("%s: closed: %v %q %v", name, r.last, r.sink.texts(), j.Str("goal_closed"))
+		}
+	}
+}
+
+// A cut last look gets one more; a second cut closes the job, which is not pruned at once.
+func TestSteeredCutLooks(t *testing.T) {
+	r := newSteerRig(t, map[string]any{"repeat": 2})
+	r.look(map[string]any{"at": "2027-01-10 09:00", "check": "x"}, "[SILENT]")
+	crash := func(next any) {
+		next2, _ := parseStamp(r.job(r.id).Str("next_run_at"))
+		if d := next2.Sub(r.s.o.Now()); d > 0 {
+			r.advance(d)
+		}
+		_ = r.s.mutate(func(f *File) (bool, error) {
+			f.Find(r.id).Set("running", true)
+			f.Find(r.id).Set("next_run_at", next)
+			if at, ok := next.(string); ok { // as cronjob_manage update leaves it
+				moved, _ := time.Parse(time.RFC3339, at)
+				f.Find(r.id).Set("schedule", OnceAt(moved))
+			}
+			return true, nil
+		})
+		if err := r.s.Boot(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	crash(nil)
+	r.wantNext("2027-01-10T09:15:00Z")
+	if in := r.s.steerHint(r.job(r.id)); !strings.Contains(in, "its last look") {
+		t.Fatalf("not told it is the last: %s", in)
+	}
+	crash(nil)
+	_ = r.s.Boot()
+	if j := r.job(r.id); j.Str("state") != "completed" { // still listed after another boot
+		t.Fatal("not closed")
+	}
+	// a date a conversation set while the look ran outlives the cut
+	r = newSteerRig(t, nil)
+	crash("2026-11-05T09:00:00Z")
+	if got := r.job(r.id).Str("next_run_at"); got != "2026-11-05T09:00:00Z" {
+		t.Fatalf("the conversation's date is gone: %s", got)
+	}
+}
+
+// A failed last look tells the reader the job closed even when failures go elsewhere, and a
+// failed look close to the end date is followed by one at that date.
+func TestSteeredFailedLooks(t *testing.T) {
+	r := newSteerRig(t, map[string]any{"repeat": 1, "failure_deliver": "local"})
+	r.look(nil, "!err")
+	if got := r.sink.texts(); len(got) != 1 || !strings.Contains(got[0], "its last look failed") || strings.Contains(got[0], "⚠") {
+		t.Fatalf("delivered: %q", got)
+	}
+	if j := r.job(r.id); j.Str("last_status") != wire.StatusError || j.Str("state") != "completed" {
+		t.Fatalf("recorded: %s", r.state(r.id))
+	}
+	r = newSteerRig(t, map[string]any{"until": "2026-10-23 08:00"})
+	r.look(nil, "!err")
+	r.wantNext("2026-10-23T08:00:00Z")
+}
+
+// A job closed by its run stays closed when its reports are waiting for a person.
+func TestSteeredCloseBeatsHeldPause(t *testing.T) {
+	r := newSteerRig(t, nil)
+	j, ran := r.job(r.id), r.job(r.id)
+	r.s.applyLook(j, ran, r.job(r.id), look{done: true, why: "over"}, true, r.s.o.Now())
+	if j.Str("state") != "completed" || !finishedOnce(j) {
+		t.Fatalf("closed: %v", j.raw)
+	}
+}
+
+// An ordinary one-time job given a goal while it runs is not run again at once.
+func TestGoalGivenWhileAnOrdinaryJobRuns(t *testing.T) {
+	r := newSteerRig(t, nil)
+	out := r.cron(map[string]any{"action": "update", "job_id": r.id, "goal": ""})
+	if out["failed"] == true {
+		t.Fatal(out)
+	}
+	r.during(map[string]any{"goal": "Know when it sells."})
+	r.look(nil, "On sale?")
+	r.turns.onTurn = nil
+	r.wantNext("2026-10-23T09:00:00Z")
+	r.tick()
+	if n := len(r.turns.taken()); n != 0 {
+		t.Fatalf("ran again: %d", n)
+	}
+}
+
+// An ordinary recurring job is still not made one-time after it ran; a goal removed for a
+// recurring schedule starts its runs afresh.
+func TestSteerLeavesRecurringJobsAlone(t *testing.T) {
+	r := newSteerRig(t, nil)
+	out := r.cron(map[string]any{"action": "create", "prompt": "x", "schedule": "every 1h", "deliver": "local"})
+	id := out["job"].(map[string]any)["job_id"].(string)
+	_ = r.s.mutate(func(f *File) (bool, error) { f.Find(id).SetCompleted(2); return true, nil })
+	if out := r.cron(map[string]any{"action": "update", "job_id": id, "schedule": "once at 2026-11-01 09:00"}); out["failed"] != true || !r.job(id).Enabled() {
+		t.Fatalf("made one-time: %v", out)
+	}
+	r.cron(map[string]any{"action": "pause", "job_id": id})
+	for range 3 {
+		r.look(nil, "[SILENT]")
+	}
+	if out := r.cron(map[string]any{"action": "update", "job_id": r.id, "goal": "", "schedule": "every 2h", "repeat": 3}); out["failed"] == true {
+		t.Fatal(out)
+	}
+	if times, done := r.job(r.id).Repeat(); times != 3 || done != 0 || !r.job(r.id).Enabled() {
+		t.Fatalf("a dead job: %d of %d", done, times)
 	}
 }
