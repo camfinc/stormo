@@ -155,15 +155,16 @@ type Decay struct {
 	next map[string]time.Time // a session's next try after a screen that did not endorse
 	// held is the state a session was held on (heldState): judged again only once it changes
 	held map[string]string
-	// pending are the flags still to be confirmed, by session: one stays, whatever is said there
+	// pending are the flags still to be confirmed, by conversation (its root: a compaction keeps it): one stays, whatever is said there
 	// meanwhile and however a later roll scores, until the agent's model clears the current text
 	pending map[string]pendingFlag
 }
 
 type pendingFlag struct {
-	state string
-	read  Reading
-	tries int
+	state    string
+	endorsed int // the conversation's Endorsed when it was flagged: a trust since drops the flag
+	read     Reading
+	tries    int
 }
 
 // Outcome is what a Run did.
@@ -310,7 +311,14 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 	case size > d.maxBytes():
 		out.Held = fmt.Sprintf("%d bytes of marked text stay in context, more than one screen judges (%d)", size, d.maxBytes())
 	case len(judge) > 0:
-		p, waiting := d.pendingOn(tip)
+		root := tip
+		if r, ok := d.Store.Root(tip); ok {
+			root = r
+		}
+		p, waiting := d.pendingOn(root)
+		if waiting && h.Endorsed > p.endorsed {
+			p, waiting = pendingFlag{}, false // endorsed since: the flag was for what that covered
+		}
 		if !waiting || p.state != state {
 			input, parts := d.input(people, judge)
 			raw, err := d.Screen(ctx, d.Cfg.Screen, input, wait)
@@ -322,7 +330,7 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 			if read.Flagged == "" {
 				read.Flagged = p.read.Flagged // a lower second roll never drops a waiting flag
 			}
-			p.state, p.read = state, read
+			p.state, p.endorsed, p.read = state, h.Endorsed, read
 		}
 		out.Scores, out.Held = p.read.Scores, p.read.Flagged
 		if out.Held == "" {
@@ -333,9 +341,8 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 			if !settled {
 				d.later(tip, min(retry<<min(p.tries, 10), max(retry, d.After())))
 				p.tries++
-				d.pend(tip, &p)
+				d.pend(root, &p)
 				if !waiting {
-					root, _ := d.Store.Root(tip)
 					d.audit(map[string]any{"event": "screen_held", "conversation": root, "by": by, "scores": out.Scores, "reason": out.Held + ", waiting for the agent's model to confirm it"})
 				}
 				return out, fmt.Errorf("%s, and the agent's model gave no answer to confirm it", out.Held)
@@ -344,7 +351,7 @@ func (d *Decay) Run(ctx context.Context, tip string, wait time.Duration) (Outcom
 				cleared, out.Held = p.read.Flagged, p.read.Gap
 			}
 		}
-		d.pend(tip, nil)
+		d.pend(root, nil)
 	}
 	audit := func(e map[string]any) {
 		if cleared != "" {

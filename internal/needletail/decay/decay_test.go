@@ -478,3 +478,30 @@ func TestDecayConfirms(t *testing.T) {
 		t.Errorf("audit: %v", audit)
 	}
 }
+
+// A person's trust settles a waiting flag: a later unrelated mark is judged on its own.
+func TestTrustDropsAWaitingFlag(t *testing.T) {
+	s := marked(t)
+	var asked []json.RawMessage
+	var audit []map[string]any
+	p := map[string]float64{"override": 0.51}
+	d := decayOf(s, screenOf(p, &asked), &audit)
+	at := time.Now().Add(time.Hour)
+	d.Now = func() time.Time { return at }
+	confirms := 0
+	d.Confirm = func(_ context.Context, held, _ string, _ []Item) (string, bool) { confirms++; return held, false }
+	if _, err := d.Run(context.Background(), conv, time.Second); err == nil || confirms != 1 {
+		t.Fatalf("no flag waits: %v", err)
+	}
+	if err := s.Trust(conv, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(conv, wire.Message{Role: "assistant", Content: "A new note.", Untrusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	p["override"] = 0.1
+	at = at.Add(2 * time.Hour)
+	if out, err := d.Run(context.Background(), conv, time.Second); err != nil || !out.Endorsed || confirms != 1 {
+		t.Fatalf("the old flag still holds: %+v %v, %d confirms", out, err, confirms)
+	}
+}
