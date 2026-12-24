@@ -696,6 +696,34 @@ func TestChatTurnsRender(t *testing.T) {
 	}
 }
 
+// limits.compact_tokens is the prompt size past which a conversation is compacted: needletail.yaml's
+// limits.compact_tokens, left out when unset (the runtime's 200,000; an older image refuses the
+// key), at least 100,000.
+func TestCompactTokensRender(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "engine", "needletail"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte("limits:\n  compact_tokens: 350000\n"), 0o644)
+	ac, err := readAgentConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, a := atlas(t)
+	conn, _ := inst.Connection(a.Engine.Provider)
+	if c := renderConfig(a, conn, manifest.AWS, manifest.CoreFor(inst, manifest.AWS), ac); c.Limits.CompactTokens != 350_000 {
+		t.Errorf("limits = %+v", c.Limits)
+	}
+	c := renderConfig(a, conn, manifest.AWS, manifest.CoreFor(inst, manifest.AWS), &agentConfig{})
+	if body, _ := yaml.Marshal(c); strings.Contains(string(body), "compact_tokens") {
+		t.Errorf("unset: %s", body)
+	}
+	for _, bad := range []string{"-1", "99999", "lots"} {
+		_ = os.WriteFile(filepath.Join(dir, filepath.FromSlash(ConfigFile)), []byte("limits:\n  compact_tokens: "+bad+"\n"), 0o644)
+		if _, err := readAgentConfig(dir); err == nil {
+			t.Errorf("limits.compact_tokens %s accepted", bad)
+		}
+	}
+}
+
 // web.search names a search provider (brave, tavily) and how many results a search gives (1 to
 // 20); Compile refuses it without the provider's key among the agent's secrets.
 func TestWebSearchRender(t *testing.T) {

@@ -206,6 +206,27 @@ func TestLoadChatTurns(t *testing.T) {
 	}
 }
 
+// limits.compact_tokens: the prompt size past which a conversation is compacted (200,000 when
+// unset, at least 100,000).
+func TestLoadCompactTokens(t *testing.T) {
+	dir := t.TempDir()
+	base := "version: 1\nmodel: {primary: {base_url: http://x, model: m}}\n"
+	_ = os.WriteFile(filepath.Join(dir, File), []byte(base), 0o644)
+	if c, err := Load(dir, env(nil)); err != nil || c.CompactTokens() != 200_000 {
+		t.Fatalf("default: %v %v", err, c)
+	}
+	_ = os.WriteFile(filepath.Join(dir, File), []byte(base+"limits: {compact_tokens: 350000}\n"), 0o644)
+	if c, err := Load(dir, env(nil)); err != nil || c.CompactTokens() != 350_000 {
+		t.Errorf("set: %v %+v", err, c)
+	}
+	for _, bad := range []string{"limits: {compact_tokens: 99999}\n", "limits: {compact_tokens: -1}\n"} {
+		_ = os.WriteFile(filepath.Join(dir, File), []byte(base+bad), 0o644)
+		if _, err := Load(dir, env(nil)); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
 // web.search: a provider this runtime has (brave, tavily), at most 20 results.
 func TestLoadWebSearch(t *testing.T) {
 	dir := t.TempDir()

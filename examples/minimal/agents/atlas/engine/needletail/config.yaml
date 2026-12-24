@@ -22,6 +22,7 @@ luau:
 
 # limits:
 #   chat_turns: 2               # chat turns (the API's and Slack's) at once (1 to 16)
+#   compact_tokens: 200000      # a conversation's older part is summarised past this prompt size (at least 100000)
 
 # schedules:
 #   turns: 2                    # scheduled runs that may hold a turn at once (1 to 4; unset: 1)

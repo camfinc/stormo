@@ -856,6 +856,10 @@ type Limits struct {
 	// besides (stormo.yaml core.llm_concurrency). An image older than the key refuses a
 	// needletail.yaml that has it.
 	ChatTurns int `json:"chat_turns,omitempty" yaml:"chat_turns,omitempty"`
+	// CompactTokens is the prompt size, in tokens, past which a conversation's older part is
+	// summarised (0: the runtime's 200,000; at least 100,000). 80% of the model's context window
+	// bounds it. An image older than the key refuses a needletail.yaml that has it.
+	CompactTokens int `json:"compact_tokens,omitempty" yaml:"compact_tokens,omitempty"`
 }
 
 // CoreConfig is the swarm core, set only when the agent runs on it.

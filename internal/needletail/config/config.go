@@ -37,8 +37,15 @@ const (
 	// MaxChatTurns the most it may say.
 	DefaultChatTurns = 2
 	MaxChatTurns     = 16
-	DefaultHome      = "/opt/data"
-	DefaultSharedDir = "/shared"
+	// DefaultCompactTokens is the prompt size past which a conversation is compacted when
+	// limits.compact_tokens is unset: every step sends the whole conversation again, so on a model
+	// with a large window its size, not the window, is what costs. MinCompactTokens is the least
+	// it may say: the system prompt, the tools and the part a compaction keeps must fit well under
+	// it, or every step would compact again.
+	DefaultCompactTokens = 200_000
+	MinCompactTokens     = 100_000
+	DefaultHome          = "/opt/data"
+	DefaultSharedDir     = "/shared"
 	// Hot-memory budgets when the config has none (UTF-16 units).
 	DefaultMemoryLimit = 2200
 	DefaultUserLimit   = 1375
@@ -200,6 +207,9 @@ func Load(home string, getenv func(string) string) (*Config, error) {
 	if c.Limits.ChatTurns < 0 || c.Limits.ChatTurns > MaxChatTurns {
 		return nil, fmt.Errorf("%s: limits.chat_turns %d must be 1 to %d", File, c.Limits.ChatTurns, MaxChatTurns)
 	}
+	if n := c.Limits.CompactTokens; n != 0 && n < MinCompactTokens {
+		return nil, fmt.Errorf("%s: limits.compact_tokens %d must be at least %d", File, n, MinCompactTokens)
+	}
 	if c.Model.Primary.BaseURL == "" || c.Model.Primary.Model == "" {
 		return nil, fmt.Errorf("%s: model.primary needs base_url and model", File)
 	}
@@ -295,6 +305,15 @@ func (c *Config) ChatTurns() int {
 		return c.Limits.ChatTurns
 	}
 	return DefaultChatTurns
+}
+
+// CompactTokens is the prompt size, in tokens, past which a conversation's older part is summarised
+// (limits.compact_tokens, else DefaultCompactTokens); the model's window may ask for it earlier.
+func (c *Config) CompactTokens() int {
+	if c.Limits.CompactTokens > 0 {
+		return c.Limits.CompactTokens
+	}
+	return DefaultCompactTokens
 }
 
 // BackgroundLifetime is how long a background process may run (0: the runtime's default).

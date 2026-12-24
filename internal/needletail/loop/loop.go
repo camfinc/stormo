@@ -91,6 +91,7 @@ type Agent struct {
 	PlainScreened     bool
 	activeTurns       atomic.Int64
 	learningLocks     [64]sync.Mutex
+	sizes             sizes
 	Learning          *runtimelearn.Store
 	MaintenancePolicy func() (skills.MaintenancePolicy, error)
 	Cfg               *config.Config
@@ -206,7 +207,7 @@ func silentReply(text string) bool {
 	return text == "[SILENT]" || text == "NO_REPLY"
 }
 
-// Compaction thresholds, as fractions of the context window.
+// Compaction thresholds, as fractions of the context window (compactLimits).
 const (
 	compactAt   = 0.80
 	keepRecent  = 0.30
@@ -415,7 +416,7 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 	}
 	var shown []shownImage
 	env.Sees = func() bool { return client.Sees(turn.Endpoint()) }
-	lastTotal, sinceTotal := 0, 0
+	lastTotal, sinceTotal := a.sizes.start(res.Session, history, a.Store.Evicted(res.Session))
 	shrunk := false // a context-length refusal was answered with a compaction
 
 	for step := 0; ; step++ {
@@ -426,9 +427,12 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 		window := a.window(ctx, turn)
 		// what taint decay took out of context reaches the model as stubs (and counts as them)
 		seen := sessions.View(history, a.Store.Evicted(res.Session))
-		estimate := max(estimateTokens(system, seen, specs)+len(recalled)/charsPerTok+(len(inputImages)+len(shown))*imageTokens, lastTotal+sinceTotal/charsPerTok)
-		if float64(estimate) > compactAt*float64(window) {
-			newTip, newHistory, err := a.compact(ctx, turn, res.Session, history, window, int(keepRecent*float64(window)))
+		guess := estimateTokens(system, seen, specs) + len(recalled)/charsPerTok + (len(inputImages)+len(shown))*imageTokens
+		estimate := max(guess, lastTotal+sinceTotal/charsPerTok)
+		if at, keep := a.compactLimits(window); estimate > at {
+			// cutPoint counts as the guess does: where the model counts more, keep that much less
+			keep = int(float64(keep) * float64(guess) / float64(estimate))
+			newTip, newHistory, err := a.compact(ctx, turn, res.Session, history, window, keep)
 			if err != nil {
 				a.logf("compaction skipped: %v", err)
 			} else {
@@ -479,6 +483,7 @@ func (a *Agent) Run(ctx context.Context, session, input string, opts Options) (r
 			return res, err
 		}
 		history = append(history, stored...)
+		a.sizes.set(res.Session, size{total: lastTotal, rows: len(history), evicted: a.Store.Evicted(res.Session)})
 		if resp.Content != "" {
 			obs.Text(res.Session, resp.Content)
 		}
@@ -811,6 +816,62 @@ func (a *Agent) SystemPrompt() string {
 	now := a.now().In(loc)
 	fmt.Fprintf(&b, "## Now\nThe current time is %s (%s, %s).\n", now.Format(time.RFC3339), now.Weekday(), loc)
 	return b.String()
+}
+
+// compactLimits is the prompt size past which a conversation is compacted, and how much of its recent
+// part then stays as written, in tokens: compactAt of the window, or limits.compact_tokens when that
+// is less. What is kept shrinks with it, so a compacted conversation has room to grow again.
+func (a *Agent) compactLimits(window int) (at, keep int) {
+	at = min(int(compactAt*float64(window)), a.Cfg.CompactTokens())
+	return at, int(keepRecent / compactAt * float64(at))
+}
+
+// size is a session's prompt as the model last counted it (its answer included), and what the
+// session held then: its rows, and how many of them taint decay had taken out of context.
+type size struct{ total, rows, evicted int }
+
+// sizes are the last counted prompts of the sessions that ran lately, so a turn starts from the
+// model's count and not from an estimate of its characters, which reads low. In memory only: the
+// first step after a restart is estimated.
+type sizes struct {
+	mu sync.Mutex
+	m  map[string]size
+}
+
+// maxSizes bounds sizes; a session it forgets is estimated again.
+const maxSizes = 256
+
+func (s *sizes) set(session string, z size) {
+	if z.total <= 0 {
+		return // the endpoint gave no usage
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m == nil {
+		s.m = map[string]size{}
+	}
+	if _, ok := s.m[session]; !ok && len(s.m) >= maxSizes {
+		for k := range s.m {
+			delete(s.m, k)
+			break
+		}
+	}
+	s.m[session] = z
+}
+
+// start is the last count of session and the characters of the rows history has had since (0, 0 when
+// it is not known, or taint decay has taken rows out of context since: the prompt is smaller now).
+func (s *sizes) start(session string, history []wire.Message, evicted int) (total, since int) {
+	s.mu.Lock()
+	z, ok := s.m[session]
+	s.mu.Unlock()
+	if !ok || z.evicted != evicted || z.rows > len(history) {
+		return 0, 0
+	}
+	for _, m := range history[z.rows:] {
+		since += rowChars(m)
+	}
+	return z.total, since
 }
 
 // compact summarises the older part of history into a new session (sessions.Store.Compact) and

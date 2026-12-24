@@ -168,7 +168,7 @@ The runtime is the process `needletail serve`, started as root by the image and 
 - `model`: `primary {base_url, key_env, model}`, `fallbacks[]` and `providers [{name, base_url, key_env}]`: the instance's API connections a scheduled job or a pinned skill may name (the agent's own, those agent.yaml's schedules name and those `skill_models` names; their keys the runtime's)
 - `skill_models {<skill>: {model, local, provider, reasoning}}`: skills pinned to a model of their own (§4.6, "Skill models"), from `engine/needletail/config.yaml`'s `skill_models`, keyed by a skill's directory under `skills/` or its last part; Compile refuses a key no skill of the agent answers to, a pin with no model, and a `reasoning` that is not a needletail level. Omitted when unset; an image older than the key refuses a `needletail.yaml` that has it
 - `reasoning`
-- `limits {turns, command_timeout, script_timeout, luau_timeout, background_lifetime, chat_turns}`: `chat_turns` (1 to 16; unset: 2) is how many chat turns run at once (§4.4); `script_timeout` (default 30 s) bounds a schedule's `.luau` script, `luau_timeout` (default 30 s) a Luau tool the model calls or `luau_test` runs, so an agent whose schedules need many minutes does not give every interactive tool call as long; `background_lifetime` (seconds, 1 to 86 400; unset: 7200, 2 h), from `engine/needletail/config.yaml`'s `limits.background_lifetime`, is how long a background process may run (§4.5). An image older than `background_lifetime` refuses a `needletail.yaml` that has it
+- `limits {turns, command_timeout, script_timeout, luau_timeout, background_lifetime, chat_turns, compact_tokens}`: `compact_tokens` (at least 100,000; unset: 200,000), from `engine/needletail/config.yaml`'s `limits.compact_tokens`, is the prompt size past which a conversation's older part is summarised (§4.4, "Compaction"); `chat_turns` (1 to 16; unset: 2) is how many chat turns run at once (§4.4); `script_timeout` (default 30 s) bounds a schedule's `.luau` script, `luau_timeout` (default 30 s) a Luau tool the model calls or `luau_test` runs, so an agent whose schedules need many minutes does not give every interactive tool call as long; `background_lifetime` (seconds, 1 to 86 400; unset: 7200, 2 h), from `engine/needletail/config.yaml`'s `limits.background_lifetime`, is how long a background process may run (§4.5). An image older than `background_lifetime` refuses a `needletail.yaml` that has it
 - `core {mcp_url, ingest_url, key_env: SWARM_CORE_KEY}`, only when on core
 - `channels`: the chat gateways the agent has (`slack`, `telegram`: agent.yaml's channels of those kinds); an image older than `telegram` there runs without it
 - `memory {memory_char_limit, user_char_limit, recall}`: the hot files' budgets (UTF-16 units), and `recall {auto, jobs, max, budget}`, config.yaml's `memory.recall` (§4.6: on for user turns, off for scheduled runs, 5 records, 1,200 units when unset; `max` 1 to 10, `budget` 200 to 4000), omitted when unset
@@ -237,7 +237,8 @@ A turn is `Run(ctx, session, input, opts{tools filter, model override})`.
 - Tool calls run sequentially in the MVP.
 
 **Compaction**
-- Triggered when the token estimate passes 80% of `context_length` (from `/v1/models`).
+- Triggered when the prompt's size (the model's own count for the conversation's last step plus an estimate of what came after it; an estimate alone, 4 characters a token, which reads low, for the first step after a restart) passes `limits.compact_tokens` (200,000 unset) or 80% of `context_length` (from `/v1/models`), whichever is less. Every step sends the whole conversation again, so on a model with a large window the size, not the window, is what costs.
+- The recent part stays as written: three eighths of that threshold (75,000 tokens at 200,000; 30% of the window when the window decides).
 - Older turns are summarised into a **new** session with `parent=<old id>`, and the old session ends with `end_reason=compression`.
 - This matches today's lineage, `Tip` and `Compacted` semantics.
 
@@ -944,6 +945,7 @@ Each is frozen at the first nap of a needletail agent and covered by golden test
 - `needletail.yaml` `slack.listen` (a list of channel ids, or `["*"]`): an image older than it refuses a `needletail.yaml` that has it
 - `needletail.yaml` `limits.background_lifetime` (seconds): an image older than it refuses a `needletail.yaml` that has it
 - `needletail.yaml` `limits.chat_turns` (1 to 16): an image older than it refuses a `needletail.yaml` that has it
+- `needletail.yaml` `limits.compact_tokens` (at least 100,000): an image older than it refuses a `needletail.yaml` that has it
 - `needletail.yaml` `model.providers [{name, base_url, key_env}]`: an image older than it refuses a `needletail.yaml` that has it
 - `needletail.yaml` `skill_models {<skill>: {model, local, provider, reasoning}}` and the tool `skill_run {skill, task}` (added 2026-12-17, §4.6 "Skill models"; its result `{skill, model, reasoning, conversation, steps, tokens, report}`, its conversations' source `skill`, with the session header's `caller`, which an older runtime ignores): an image older than the key refuses a `needletail.yaml` that has it
 - `needletail.yaml` `web.trusted_hosts` (added 2026-11-26): an image older than the key refuses a `needletail.yaml` that has it

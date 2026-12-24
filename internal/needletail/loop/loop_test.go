@@ -33,6 +33,8 @@ type stub struct {
 	pick     func(req map[string]any) string
 	// refuse, when set, answers a request with an HTTP error instead (status 0: no error).
 	refuse func(req map[string]any) (int, string)
+	// total is the tokens it says a request took (15 when 0).
+	total int
 }
 
 func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +58,11 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	fmt.Fprintf(w, "data: %s\n\n", s.pick(req))
-	fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\n")
+	total := s.total
+	if total == 0 {
+		total = 15
+	}
+	fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":5,\"total_tokens\":%d}}\n\n", total-5, total)
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
@@ -452,6 +458,81 @@ func TestDanglingToolCalls(t *testing.T) {
 	rows, _ = a.Store.Messages("s2")
 	if c := cutPoint(rows, 0); c <= 0 {
 		t.Errorf("no cut in %d rows", len(rows))
+	}
+}
+
+// The threshold is limits.compact_tokens, or 80% of the window when that is less, and what is kept
+// as written shrinks with it.
+func TestCompactLimits(t *testing.T) {
+	for _, c := range []struct{ limit, window, at, keep int }{
+		{0, 500_000, 200_000, 75_000},
+		{0, 200_000, 160_000, 60_000},
+		{400_000, 500_000, 400_000, 150_000},
+		{900_000, 200_000, 160_000, 60_000},
+	} {
+		a := &Agent{Cfg: &config.Config{}}
+		a.Cfg.Limits.CompactTokens = c.limit
+		at, keep := a.compactLimits(c.window)
+		if at != c.at || keep < c.keep-1 || keep > c.keep+1 {
+			t.Errorf("limit %d, window %d: compacts at %d keeping %d, want %d and %d", c.limit, c.window, at, keep, c.at, c.keep)
+		}
+	}
+}
+
+// A turn starts from the size the model counted in the conversation's last one, so a chat of
+// one-step turns compacts at the threshold and not when an estimate of its characters gets there.
+func TestCompactionStartsFromTheLastCount(t *testing.T) {
+	st := &stub{pick: func(req map[string]any) string {
+		if strings.HasPrefix(req["messages"].([]any)[0].(map[string]any)["content"].(string), "You compact") {
+			return say("Earlier: greetings.")
+		}
+		return say("Hi.")
+	}}
+	srv := httptest.NewServer(st)
+	defer srv.Close()
+	say2 := func(a *Agent, id string) string {
+		t.Helper()
+		res, err := a.Run(context.Background(), id, "hello again", Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Session
+	}
+	a := newAgent(t, srv)
+	a.ContextLength = 500_000
+	for _, id := range []string{"counted", "restarted", "decayed", "under"} {
+		if _, err := a.Store.Create(wire.Session{ID: id, Source: "api_server"}); err != nil {
+			t.Fatal(err)
+		}
+		st.total = 201_000
+		if id == "under" {
+			st.total = 150_000
+		}
+		if got := say2(a, id); got != id {
+			t.Fatalf("%s: the first turn compacted", id)
+		}
+	}
+	if got := say2(a, "under"); got != "under" {
+		t.Error("compacted under the threshold")
+	}
+	st.total = 201_000
+	if got := say2(a, "counted"); got == "counted" {
+		t.Error("not compacted at the model's count")
+	}
+	// what decay took out of context is not in the prompt any more: the old count says nothing
+	if _, err := a.Store.Evict("decayed"); err != nil {
+		t.Fatal(err)
+	}
+	if got := say2(a, "decayed"); got != "decayed" {
+		t.Error("compacted on a count from before the decay")
+	}
+	// a restart forgets the counts: the first turn is estimated, the next one counted again
+	a.sizes = sizes{}
+	if got := say2(a, "restarted"); got != "restarted" {
+		t.Error("compacted on an estimate this small")
+	}
+	if got := say2(a, "restarted"); got == "restarted" {
+		t.Error("not compacted once counted again")
 	}
 }
 

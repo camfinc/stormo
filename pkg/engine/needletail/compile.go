@@ -85,6 +85,9 @@ type agentConfig struct {
 		// ChatTurns is how many chat turns may run at once (needletail.yaml limits.chat_turns;
 		// the runtime's 2 when 0).
 		ChatTurns int `yaml:"chat_turns"`
+		// CompactTokens is the prompt size, in tokens, past which a conversation's older part is
+		// summarised (needletail.yaml limits.compact_tokens; the runtime's 200,000 when 0).
+		CompactTokens int `yaml:"compact_tokens"`
 	} `yaml:"limits"`
 	// Files are what the runtime does with the files people send (needletail.yaml files):
 	// retention_days (1 to 365; 14 when unset) and vision (auto, on/true, off/false).
@@ -264,6 +267,9 @@ const maxLuauTimeout = 600
 
 // maxChatTurns is the most chat turns limits.chat_turns may allow at once.
 const maxChatTurns = 16
+
+// minCompactTokens is the least limits.compact_tokens (the runtime's config.MinCompactTokens).
+const minCompactTokens = 100_000
 
 // maxBackgroundLifetime is the longest limits.background_lifetime (the runtime's
 // tools.MaxLifetime), in seconds.
@@ -454,6 +460,9 @@ func readAgentConfig(dir string) (*agentConfig, error) {
 	if c.Limits.ChatTurns < 0 || c.Limits.ChatTurns > maxChatTurns {
 		return nil, fmt.Errorf("%s: limits.chat_turns %d must be 1 to %d (0 or unset: the runtime's 2)", ConfigFile, c.Limits.ChatTurns, maxChatTurns)
 	}
+	if n := c.Limits.CompactTokens; n != 0 && n < minCompactTokens {
+		return nil, fmt.Errorf("%s: limits.compact_tokens %d must be at least %d (0 or unset: the runtime's 200000)", ConfigFile, n, minCompactTokens)
+	}
 	if c.Luau.Timeout < 0 || c.Luau.Timeout > maxLuauTimeout {
 		return nil, fmt.Errorf("%s: luau.timeout %d must be seconds, 1 to %d (0 or unset: the runtime's 30)", ConfigFile, c.Luau.Timeout, maxLuauTimeout)
 	}
@@ -497,7 +506,7 @@ func renderConfig(a *manifest.Agent, conn instance.Connection, target manifest.T
 	cloud := wire.Endpoint{BaseURL: conn.BaseURL, KeyEnv: conn.Key, Model: a.Engine.Model}
 	c := wire.Config{Version: wire.ConfigVersion, Agent: a.ID, Reasoning: a.Limits.Reasoning,
 		Limits: wire.Limits{Turns: a.Limits.Turns, CommandTimeout: a.Limits.CommandTimeout, ScriptTimeout: a.Limits.ScriptTimeout, LuauTimeout: ac.Luau.Timeout,
-			BackgroundLifetime: ac.Limits.BackgroundLifetime, ChatTurns: ac.Limits.ChatTurns},
+			BackgroundLifetime: ac.Limits.BackgroundLifetime, ChatTurns: ac.Limits.ChatTurns, CompactTokens: ac.Limits.CompactTokens},
 		Memory: wire.MemoryConfig{MemoryCharLimit: a.Learning.MemoryCharLimit, UserCharLimit: a.Learning.UserCharLimit, Recall: ac.Memory.Recall}}
 	c.Reflection = ac.Reflection
 	if len(ac.SkillModels) > 0 {
